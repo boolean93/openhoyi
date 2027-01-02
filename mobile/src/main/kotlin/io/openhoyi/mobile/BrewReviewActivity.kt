@@ -305,12 +305,17 @@ class BrewReviewActivity : ThemedActivity() {
         sections.chartHost.addView(kpiStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         Thread({
             val loaded = runCatching { app.samples.load(observation.id) }.getOrNull()
+            val persistedMarkers = runCatching { app.samples.loadStageMarkers(observation.id) }.getOrDefault(emptyList())
             reviewChart.post {
                 if (isFinishing || isDestroyed) return@post
                 val points = loaded.orEmpty()
                 if (points.isNotEmpty()) {
                     val recovered = app.recoverViewedSampleCoverage(observation.historySummary(), points)
-                    reviewChart.stageMarkersMs = if (CurveSequenceDocument.isSequenceId(observation.curveId)) SequenceStageMarkers.fromPoints(points) else emptyList()
+                    reviewChart.stageMarkersMs = when {
+                        persistedMarkers.isNotEmpty() -> persistedMarkers.map { m -> m.elapsedMs }
+                        CurveSequenceDocument.isSequenceId(observation.curveId) -> SequenceStageMarkers.fromPoints(points)
+                        else -> emptyList()
+                    }
                     reviewChart.points = points
                     recovered.timingValue?.let { kpiDuration.text = "${it}s" }
                     points.lastOrNull()?.waterTenthsMl?.let { water ->
@@ -321,7 +326,9 @@ class BrewReviewActivity : ThemedActivity() {
         }, "review-chart-reader").start()
         val card = sections.panels[0]
         val previousBean = entry.notes.beanId?.let { Bean(it, requireNotNull(entry.notes.beanName)) }
-        val beans = (listOfNotNull(previousBean) + app.beanInventoryResult.getOrNull()?.batches().orEmpty().map { it.batch.bean }).distinctBy { it.id }
+        val beans = (listOfNotNull(previousBean) + app.beanInventoryResult.getOrNull()?.batches().orEmpty()
+            .filterNot { app.isBatchDeleted(it.batch.id) }
+            .map { it.batch.bean }).distinctBy { it.id }
         selectedBeanId = if (savedInstanceState == null) seedNotes.beanId else savedInstanceState.getString("selectedBeanId")
         val beanLabel = style.label(HoyiUi.label(this, card, getString(R.string.journal_bean), 14), belowGap = true)
         val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES

@@ -196,6 +196,9 @@ class MobileApplication : Application() {
             },
             sequencesProvider = {
                 CurveSequenceCatalog.builtInItems(this) + curveSequencesResult.getOrNull()?.items().orEmpty()
+            },
+            advancedPresetsProvider = {
+                AdvancedCurveCatalog.builtInItems(this)
             })
     }
     internal val curveDeletionGuards = mutableMapOf<String, (String) -> Boolean>()
@@ -489,6 +492,33 @@ class MobileApplication : Application() {
 
     internal fun isBatchArchived(batchId: String?): Boolean =
         beanMetadataResult.getOrNull()?.isArchived(batchId) == true
+
+    internal fun isBatchDeleted(batchId: String?): Boolean =
+        beanMetadataResult.getOrNull()?.isDeleted(batchId) == true
+
+    @Volatile internal var pendingBeanDeletionUndo: BeanLifecycleOps.LifecycleUndo? = null
+        private set
+    @Volatile private var pendingBeanDeletionExpiresAtMs: Long = 0L
+
+    internal fun recordPendingBeanDeletion(undo: BeanLifecycleOps.LifecycleUndo, timeoutMs: Long = 6_000L) {
+        pendingBeanDeletionUndo = undo
+        pendingBeanDeletionExpiresAtMs = android.os.SystemClock.elapsedRealtime() + timeoutMs
+    }
+
+    internal fun pendingBeanDeletionRemainingMs(): Long? {
+        if (pendingBeanDeletionUndo == null) return null
+        val remaining = pendingBeanDeletionExpiresAtMs - android.os.SystemClock.elapsedRealtime()
+        if (remaining <= 0L) {
+            clearPendingBeanDeletion()
+            return null
+        }
+        return remaining
+    }
+
+    internal fun clearPendingBeanDeletion() {
+        pendingBeanDeletionUndo = null
+        pendingBeanDeletionExpiresAtMs = 0L
+    }
 
     internal fun effectiveBeanState(includeExplicitPending: Boolean = true): DefaultBeanResolver.EffectiveBeanState {
         val explicit = if (includeExplicitPending) {

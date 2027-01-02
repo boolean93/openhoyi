@@ -111,12 +111,14 @@ class AiRequestContractTest {
             assertTrue(body["tool_choice"] == null || body["tool_choice"]?.jsonPrimitive?.content in setOf("auto", "none"))
             val tools = body.getValue("tools").jsonArray
             assertEquals(setOf(
-                "current_status", "machine_context", "bean_inventory", "bean_detail",
+                "current_status", "machine_context", "bean_inventory", "bean_detail", "bean_ledger",
                 "curves", "curve_sequences", "curve_sequence_document",
                 "extraction_history", "extraction_samples", "web_search",
-                "custom_curve_document", "propose_custom_curve",
-                "propose_bean_entry", "propose_curve_sequence", "propose_brew_review",
-                "present_curve_cards",
+                "custom_curve_document", "propose_custom_curve", "propose_curve_meta",
+                "propose_delete_curve_or_sequence", "propose_preset_slot",
+                "propose_bean_entry", "propose_bean_stock_adjust", "propose_bean_lifecycle",
+                "propose_bean_preparation", "propose_curve_sequence", "propose_brew_review",
+                "propose_shot_cleanup", "present_curve_cards",
             ),
                 tools.map { it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content }.toSet())
             tools.forEach {
@@ -139,7 +141,11 @@ class AiRequestContractTest {
                     assertEquals("integer", properties.getValue("offset").jsonObject["type"]?.jsonPrimitive?.content)
                     assertEquals("integer", properties.getValue("limit").jsonObject["type"]?.jsonPrimitive?.content)
                     assertEquals(buildJsonArray { add("shotId") }, parameters["required"])
-                } else if (toolName in setOf("propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review")) {
+                } else if (toolName in setOf(
+                    "propose_custom_curve", "propose_curve_meta", "propose_delete_curve_or_sequence", "propose_preset_slot",
+                    "propose_bean_entry", "propose_bean_stock_adjust", "propose_bean_lifecycle", "propose_bean_preparation",
+                    "propose_curve_sequence", "propose_brew_review", "propose_shot_cleanup",
+                )) {
                     assertEquals(buildJsonArray { add("proposal_json") }, parameters["required"])
                 } else if (toolName in setOf("custom_curve_document", "curve_sequence_document", "bean_detail")) {
                     assertEquals(setOf("id"), properties.keys)
@@ -181,7 +187,11 @@ class AiRequestContractTest {
             } else if (toolName == "extraction_samples") {
                 assertEquals(buildJsonArray { add("shotId") }, parameters["required"])
                 tool
-            } else if (toolName in setOf("propose_custom_curve", "propose_bean_entry", "propose_curve_sequence", "propose_brew_review")) {
+            } else if (toolName in setOf(
+                "propose_custom_curve", "propose_curve_meta", "propose_delete_curve_or_sequence", "propose_preset_slot",
+                "propose_bean_entry", "propose_bean_stock_adjust", "propose_bean_lifecycle", "propose_bean_preparation",
+                "propose_curve_sequence", "propose_brew_review", "propose_shot_cleanup",
+            )) {
                 assertEquals(buildJsonArray { add("proposal_json") }, parameters["required"])
                 tool
             } else if (toolName in setOf("custom_curve_document", "curve_sequence_document", "bean_detail")) {
@@ -202,7 +212,7 @@ class AiRequestContractTest {
         assertEquals(streaming(expectedNoEmptyRequired(expected)), Json.parseToJsonElement(calls.last().sent.toString("UTF-8")))
         val first = Json.parseToJsonElement(original.first()).jsonObject
         assertEquals(streaming(expectedNoEmptyRequired(first)), Json.parseToJsonElement(calls.first().sent.toString("UTF-8")))
-        assertEquals(16, first.getValue("tools").jsonArray.size)
+        assertEquals(24, first.getValue("tools").jsonArray.size)
         val second = Json.parseToJsonElement(calls.last().sent.toString("UTF-8")).jsonObject.getValue("messages").jsonArray
         assertTrue(second.any { it.jsonObject["role"]?.jsonPrimitive?.content == "tool" && it.jsonObject["tool_call_id"]?.jsonPrimitive?.content == "synthetic-call" })
     }

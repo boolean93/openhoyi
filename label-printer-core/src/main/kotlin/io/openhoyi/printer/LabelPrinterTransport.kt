@@ -22,6 +22,13 @@ interface LabelPrinterTransport : AutoCloseable {
      */
     val acksDataFrames: Boolean
 
+    /**
+     * Whether this connected transport has an active notification / incoming byte channel
+     * (e.g. BLE Notify `FF03` subscribed). Protocols with optional flow-control notify
+     * characteristics inspect this flag to fall back to fixed inter-packet pacing.
+     */
+    val hasNotifyChannel: Boolean get() = true
+
     val isConnected: Boolean
 
     suspend fun connect(address: String, timeoutMs: Long = 6_000L)
@@ -30,6 +37,9 @@ interface LabelPrinterTransport : AutoCloseable {
 
     /** Reads the next chunk of incoming bytes from Notify / InputStream, or `null` on timeout. */
     suspend fun readNext(timeoutMs: Long): ByteArray?
+
+    /** Non-blocking poll of any queued incoming bytes; returns `null` if queue is currently empty. */
+    fun tryReadNext(): ByteArray? = null
 
     /** Discards stale queued bytes before issuing a new command (mirrors vendor `clear()`). */
     fun drainInput()

@@ -9,11 +9,24 @@ import java.security.MessageDigest
 import java.time.LocalDate
 import java.util.UUID
 
-/** Narrow proposal-only capability for bean, sequence and brew-review drafts. Never carries write authority. */
+/** Narrow proposal-only capability for bean, sequence, curve, slot and brew-review drafts. Never carries write authority. */
 internal interface AiActionProposalSink {
     fun proposeBean(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus = AiCurveProposalStatus.UNAVAILABLE
     fun proposeSequence(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus = AiCurveProposalStatus.UNAVAILABLE
     fun proposeReview(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus = AiCurveProposalStatus.UNAVAILABLE
+    fun proposeBeanStockAdjust(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus = AiCurveProposalStatus.UNAVAILABLE
+    fun proposeBeanLifecycle(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus = AiCurveProposalStatus.UNAVAILABLE
+    fun proposeBeanPreparation(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus = AiCurveProposalStatus.UNAVAILABLE
+    fun proposeShotCleanup(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus = AiCurveProposalStatus.UNAVAILABLE
+    fun proposeCurveMeta(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus = AiCurveProposalStatus.UNAVAILABLE
+    fun proposeCurveDelete(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus = AiCurveProposalStatus.UNAVAILABLE
+    fun proposePresetSlot(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus = AiCurveProposalStatus.UNAVAILABLE
+    fun lastError(credentialRevision: Long): String? = null
+    fun recordSeenBatchIds(ids: Collection<String>) {}
+    fun recordSeenBeanIds(ids: Collection<String>) {}
+    fun recordSeenShotIds(ids: Collection<String>) {}
+    fun recordSeenCurveIds(ids: Collection<String>) {}
+    fun recordSeenSequenceIds(ids: Collection<String>) {}
 }
 
 /** Display-only proposal evidence persisted in chat lines. Never carries confirmation tokens or write permits. */
@@ -23,19 +36,50 @@ internal class AiActionCard private constructor(
     private val payloadJson: String,
     private val baselineJson: String?,
 ) {
-    enum class Domain { BEAN, SEQUENCE, BREW_REVIEW }
+    enum class Domain { BEAN, SEQUENCE, BREW_REVIEW, CURVE, PRESET_SLOT }
     enum class Kind(val domain: Domain) {
         BEAN_CREATE(Domain.BEAN),
         BEAN_ADD_BATCH(Domain.BEAN),
         BEAN_FLAVOR(Domain.BEAN),
         BEAN_EDIT(Domain.BEAN),
+        BEAN_STOCK_ADJUST(Domain.BEAN),
+        BEAN_MARK_DONE(Domain.BEAN),
+        BEAN_RESTORE(Domain.BEAN),
+        BEAN_DELETE(Domain.BEAN),
+        BEAN_DEFAULT(Domain.BEAN),
+        BEAN_PREPARATION(Domain.BEAN),
         SEQUENCE_CREATE(Domain.SEQUENCE),
         SEQUENCE_REPLACE(Domain.SEQUENCE),
         SEQUENCE_COPY_PRESET(Domain.SEQUENCE),
         BREW_REVIEW(Domain.BREW_REVIEW),
+        SHOT_CLEANUP(Domain.BREW_REVIEW),
+        CURVE_META(Domain.CURVE),
+        CURVE_DELETE(Domain.CURVE),
+        PRESET_SLOT(Domain.PRESET_SLOT),
     }
 
     val domain: Domain get() = kind.domain
+
+    val isLightweightDirectApply: Boolean
+        get() = kind in setOf(
+            Kind.BEAN_STOCK_ADJUST,
+            Kind.BEAN_MARK_DONE,
+            Kind.BEAN_RESTORE,
+            Kind.BEAN_DEFAULT,
+            Kind.BEAN_PREPARATION,
+            Kind.CURVE_META,
+            Kind.PRESET_SLOT,
+        )
+
+    val isDangerConfirm: Boolean
+        get() = kind in setOf(
+            Kind.BEAN_DELETE,
+            Kind.SHOT_CLEANUP,
+            Kind.CURVE_DELETE,
+        )
+
+    val supportsInlineUndo: Boolean
+        get() = isLightweightDirectApply || isDangerConfirm
 
     data class BeanEditSnapshot(
         val beanName: String,
@@ -53,6 +97,7 @@ internal class AiActionCard private constructor(
         val peakDays: Int? = null,
         val brewStyle: String = "",
         val defaultDoseMg: Long? = null,
+        val lastGrind: String = "",
         val rating: Int? = null,
         val brewNotes: String = "",
         val lotCode: String = "",
@@ -90,6 +135,7 @@ internal class AiActionCard private constructor(
                     peakDays = beanMeta.peakDays,
                     brewStyle = beanMeta.brewStyle,
                     defaultDoseMg = beanMeta.defaultDoseMg?.takeIf { it > 0L },
+                    lastGrind = beanMeta.lastGrind,
                     rating = beanMeta.rating,
                     brewNotes = beanMeta.brewNotes,
                     lotCode = batchMeta.lotCode,
@@ -129,6 +175,7 @@ internal class AiActionCard private constructor(
         val peakDays: Int? = null,
         val brewStyle: String? = null,
         val defaultDoseMg: Long? = null,
+        val lastGrind: String? = null,
         val rating: Int? = null,
         val brewNotes: String? = null,
         val lotCode: String? = null,
@@ -140,7 +187,8 @@ internal class AiActionCard private constructor(
         val editBaseline: BeanEditSnapshot? = null,
     ) {
         fun hasV3RoastFields(): Boolean = !roaster.isNullOrBlank() || !roastLevel.isNullOrBlank() ||
-            agtron != null || !brewStyle.isNullOrBlank() || defaultDoseMg != null || defaultCurveId != null
+            agtron != null || !brewStyle.isNullOrBlank() || defaultDoseMg != null ||
+            !lastGrind.isNullOrBlank() || defaultCurveId != null
 
         fun hasV3OriginFields(): Boolean = !country.isNullOrBlank() || !region.isNullOrBlank() ||
             !farm.isNullOrBlank() || !altitude.isNullOrBlank() || !process.isNullOrBlank() ||
@@ -171,9 +219,30 @@ internal class AiActionCard private constructor(
         fingerprint == other.fingerprint && payloadJson == other.payloadJson && baselineJson == other.baselineJson
     override fun hashCode() = listOf(kind, fingerprint, payloadJson, baselineJson).hashCode()
 
-    fun beanProposal(): BeanProposal? = if (domain != Domain.BEAN) null else decodeBean(kind, JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+    fun beanProposal(): BeanProposal? = if (kind !in setOf(Kind.BEAN_CREATE, Kind.BEAN_ADD_BATCH, Kind.BEAN_FLAVOR, Kind.BEAN_EDIT)) null
+        else decodeBean(kind, JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+    fun stockAdjustProposal(): AiActionCardV2.StockAdjustProposal? = if (kind != Kind.BEAN_STOCK_ADJUST) null
+        else AiActionCardV2.decodeStockAdjust(JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+    fun beanLifecycleProposal(): AiActionCardV2.BeanLifecycleProposal? = when (kind) {
+        Kind.BEAN_MARK_DONE -> AiActionCardV2.decodeBeanLifecycle("mark_done", JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+        Kind.BEAN_RESTORE -> AiActionCardV2.decodeBeanLifecycle("restore", JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+        Kind.BEAN_DELETE -> AiActionCardV2.decodeBeanLifecycle("delete", JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+        else -> null
+    }
+    fun defaultBeanProposal(): AiActionCardV2.DefaultBeanProposal? = if (kind != Kind.BEAN_DEFAULT) null
+        else AiActionCardV2.decodeDefaultBean(JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+    fun beanPreparationProposal(): AiActionCardV2.BeanPreparationProposal? = if (kind != Kind.BEAN_PREPARATION) null
+        else AiActionCardV2.decodeBeanPreparation(JSONObject(payloadJson), baselineJson?.let(::JSONObject))
     fun sequenceProposal(): SequenceProposal? = if (domain != Domain.SEQUENCE) null else decodeSequence(kind, JSONObject(payloadJson), baselineJson?.let(::JSONObject))
-    fun reviewProposal(): BrewReviewProposal? = if (domain != Domain.BREW_REVIEW) null else decodeReview(JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+    fun reviewProposal(): BrewReviewProposal? = if (kind != Kind.BREW_REVIEW) null else decodeReview(JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+    fun shotCleanupProposal(): AiActionCardV2.ShotCleanupProposal? = if (kind != Kind.SHOT_CLEANUP) null
+        else AiActionCardV2.decodeShotCleanup(JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+    fun curveMetaProposal(): AiActionCardV2.CurveMetaProposal? = if (kind != Kind.CURVE_META) null
+        else AiActionCardV2.decodeCurveMeta(JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+    fun curveDeleteProposal(): AiActionCardV2.CurveDeleteProposal? = if (kind != Kind.CURVE_DELETE) null
+        else AiActionCardV2.decodeCurveDelete(JSONObject(payloadJson), baselineJson?.let(::JSONObject))
+    fun presetSlotProposal(): AiActionCardV2.PresetSlotProposal? = if (kind != Kind.PRESET_SLOT) null
+        else AiActionCardV2.decodePresetSlot(JSONObject(payloadJson), baselineJson?.let(::JSONObject))
 
     fun encode(): JSONObject = JSONObject()
         .put("schema", 1)
@@ -183,7 +252,7 @@ internal class AiActionCard private constructor(
         .put("baseline", baselineJson ?: JSONObject.NULL)
 
     companion object {
-        const val MAX_CARDS_PER_TURN = 2
+        const val MAX_CARDS_PER_TURN = 6
         const val MAX_PAYLOAD_BYTES = 48 * 1024
         const val MAX_BASELINE_BYTES = 48 * 1024
         const val MAX_ENCODED_BYTES = 96 * 1024
@@ -199,16 +268,16 @@ internal class AiActionCard private constructor(
         )
         private val OPTIONAL_BEAN_V3_KEYS = setOf(
             "batchId", "roaster", "country", "region", "farm", "process", "variety", "altitude",
-            "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultDoseMg", "rating",
-            "brewNotes", "lotCode", "priceCents", "currency", "storageStatus", "remark", "defaultCurveId",
+            "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultDoseMg", "lastGrind",
+            "rating", "brewNotes", "lotCode", "priceCents", "currency", "storageStatus", "remark", "defaultCurveId",
         )
         private val ALLOWED_BEAN_PAYLOAD_KEYS = REQUIRED_BEAN_PAYLOAD_KEYS + OPTIONAL_BEAN_V3_KEYS
 
         private val ALLOWED_EDIT_SNAPSHOT_KEYS = setOf(
             "beanName", "flavorNotes", "roaster", "country", "region", "farm", "process", "variety",
             "altitude", "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultDoseMg",
-            "rating", "brewNotes", "lotCode", "priceCents", "currency", "storageStatus", "remark",
-            "roastedOn", "openedOn", "defaultCurveId",
+            "lastGrind", "rating", "brewNotes", "lotCode", "priceCents", "currency", "storageStatus",
+            "remark", "roastedOn", "openedOn", "defaultCurveId",
         )
 
         fun bean(proposal: BeanProposal): AiActionCard {
@@ -242,6 +311,7 @@ internal class AiActionCard private constructor(
             proposal.peakDays?.let { payloadObj.put("peakDays", it) }
             proposal.brewStyle?.let { payloadObj.put("brewStyle", it) }
             proposal.defaultDoseMg?.let { payloadObj.put("defaultDoseMg", it) }
+            proposal.lastGrind?.let { payloadObj.put("lastGrind", it) }
             proposal.rating?.let { payloadObj.put("rating", it) }
             proposal.brewNotes?.let { payloadObj.put("brewNotes", it) }
             proposal.lotCode?.let { payloadObj.put("lotCode", it) }
@@ -296,6 +366,52 @@ internal class AiActionCard private constructor(
             return make(Kind.BREW_REVIEW, payload, baseline)
         }
 
+        fun stockAdjust(proposal: AiActionCardV2.StockAdjustProposal): AiActionCard {
+            val (payload, baseline) = AiActionCardV2.encodeStockAdjust(proposal)
+            return make(Kind.BEAN_STOCK_ADJUST, payload, baseline)
+        }
+
+        fun beanLifecycle(proposal: AiActionCardV2.BeanLifecycleProposal): AiActionCard {
+            val kind = when (proposal.action) {
+                "mark_done" -> Kind.BEAN_MARK_DONE
+                "restore" -> Kind.BEAN_RESTORE
+                "delete" -> Kind.BEAN_DELETE
+                else -> error("Unsupported lifecycle action")
+            }
+            val (payload, baseline) = AiActionCardV2.encodeBeanLifecycle(proposal)
+            return make(kind, payload, baseline)
+        }
+
+        fun defaultBean(proposal: AiActionCardV2.DefaultBeanProposal): AiActionCard {
+            val (payload, baseline) = AiActionCardV2.encodeDefaultBean(proposal)
+            return make(Kind.BEAN_DEFAULT, payload, baseline)
+        }
+
+        fun beanPreparation(proposal: AiActionCardV2.BeanPreparationProposal): AiActionCard {
+            val (payload, baseline) = AiActionCardV2.encodeBeanPreparation(proposal)
+            return make(Kind.BEAN_PREPARATION, payload, baseline)
+        }
+
+        fun shotCleanup(proposal: AiActionCardV2.ShotCleanupProposal): AiActionCard {
+            val (payload, baseline) = AiActionCardV2.encodeShotCleanup(proposal)
+            return make(Kind.SHOT_CLEANUP, payload, baseline)
+        }
+
+        fun curveMeta(proposal: AiActionCardV2.CurveMetaProposal): AiActionCard {
+            val (payload, baseline) = AiActionCardV2.encodeCurveMeta(proposal)
+            return make(Kind.CURVE_META, payload, baseline)
+        }
+
+        fun curveDelete(proposal: AiActionCardV2.CurveDeleteProposal): AiActionCard {
+            val (payload, baseline) = AiActionCardV2.encodeCurveDelete(proposal)
+            return make(Kind.CURVE_DELETE, payload, baseline)
+        }
+
+        fun presetSlot(proposal: AiActionCardV2.PresetSlotProposal): AiActionCard {
+            val (payload, baseline) = AiActionCardV2.encodePresetSlot(proposal)
+            return make(Kind.PRESET_SLOT, payload, baseline)
+        }
+
         fun decode(value: JSONObject): AiActionCard {
             require(value.toString().toByteArray(Charsets.UTF_8).size <= MAX_ENCODED_BYTES)
             require(value.keys().asSequence().toSet() == setOf("schema", "kind", "fingerprint", "payload", "baseline"))
@@ -311,10 +427,22 @@ internal class AiActionCard private constructor(
         private fun make(kind: Kind, payload: String, baseline: String?): AiActionCard {
             require(payload.toByteArray(Charsets.UTF_8).size <= MAX_PAYLOAD_BYTES)
             require(baseline == null || baseline.toByteArray(Charsets.UTF_8).size <= MAX_BASELINE_BYTES)
-            when (kind.domain) {
-                Domain.BEAN -> decodeBean(kind, JSONObject(payload), baseline?.let(::JSONObject))
-                Domain.SEQUENCE -> decodeSequence(kind, JSONObject(payload), baseline?.let(::JSONObject))
-                Domain.BREW_REVIEW -> decodeReview(JSONObject(payload), baseline?.let(::JSONObject))
+            val pObj = JSONObject(payload)
+            val bObj = baseline?.let(::JSONObject)
+            when (kind) {
+                Kind.BEAN_CREATE, Kind.BEAN_ADD_BATCH, Kind.BEAN_FLAVOR, Kind.BEAN_EDIT -> decodeBean(kind, pObj, bObj)
+                Kind.BEAN_STOCK_ADJUST -> AiActionCardV2.decodeStockAdjust(pObj, bObj)
+                Kind.BEAN_MARK_DONE -> AiActionCardV2.decodeBeanLifecycle("mark_done", pObj, bObj)
+                Kind.BEAN_RESTORE -> AiActionCardV2.decodeBeanLifecycle("restore", pObj, bObj)
+                Kind.BEAN_DELETE -> AiActionCardV2.decodeBeanLifecycle("delete", pObj, bObj)
+                Kind.BEAN_DEFAULT -> AiActionCardV2.decodeDefaultBean(pObj, bObj)
+                Kind.BEAN_PREPARATION -> AiActionCardV2.decodeBeanPreparation(pObj, bObj)
+                Kind.SEQUENCE_CREATE, Kind.SEQUENCE_REPLACE, Kind.SEQUENCE_COPY_PRESET -> decodeSequence(kind, pObj, bObj)
+                Kind.BREW_REVIEW -> decodeReview(pObj, bObj)
+                Kind.SHOT_CLEANUP -> AiActionCardV2.decodeShotCleanup(pObj, bObj)
+                Kind.CURVE_META -> AiActionCardV2.decodeCurveMeta(pObj, bObj)
+                Kind.CURVE_DELETE -> AiActionCardV2.decodeCurveDelete(pObj, bObj)
+                Kind.PRESET_SLOT -> AiActionCardV2.decodePresetSlot(pObj, bObj)
             }
             val bytes = "${kind.name}\n$payload\n${baseline ?: ""}".toByteArray(Charsets.UTF_8)
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -389,6 +517,7 @@ internal class AiActionCard private constructor(
                 s.peakDays?.let { put("peakDays", it) }
                 if (s.brewStyle.isNotEmpty()) put("brewStyle", s.brewStyle)
                 s.defaultDoseMg?.let { put("defaultDoseMg", it) }
+                if (s.lastGrind.isNotEmpty()) put("lastGrind", s.lastGrind)
                 s.rating?.let { put("rating", it) }
                 if (s.brewNotes.isNotEmpty()) put("brewNotes", s.brewNotes)
                 if (s.lotCode.isNotEmpty()) put("lotCode", s.lotCode)
@@ -440,6 +569,9 @@ internal class AiActionCard private constructor(
                 require(it == BeanMetadataStore.normalizeBrewStyle(it))
             } ?: ""
             val defaultDoseMg = strictOptLong(o, "defaultDoseMg")?.also { require(it in 1L..BeanMetadataStore.MAX_DOSE_MG) }
+            val lastGrind = strictOptString(o, "lastGrind")?.also {
+                require(it.isEmpty() || isSafeSingleLine(it, BeanMetadataStore.MAX_GRIND_CHARS))
+            } ?: ""
             val rating = strictOptLong(o, "rating")?.also { require(it in 1L..5L) }?.toInt()
             val brewNotes = strictOptString(o, "brewNotes")?.also {
                 require(isSafeMultiLine(it, BeanMetadataStore.MAX_BREW_NOTES_CHARS))
@@ -478,6 +610,7 @@ internal class AiActionCard private constructor(
                 peakDays = peakDays,
                 brewStyle = brewStyle,
                 defaultDoseMg = defaultDoseMg,
+                lastGrind = lastGrind,
                 rating = rating,
                 brewNotes = brewNotes,
                 lotCode = lotCode,
@@ -518,6 +651,9 @@ internal class AiActionCard private constructor(
                 require(it.isNotEmpty() && it == BeanMetadataStore.normalizeBrewStyle(it))
             }
             val defaultDoseMg = strictOptLong(p, "defaultDoseMg")?.also { require(it in 1L..BeanMetadataStore.MAX_DOSE_MG) }
+            val lastGrind = strictOptString(p, "lastGrind")?.also {
+                require(it.isEmpty() || isSafeSingleLine(it, BeanMetadataStore.MAX_GRIND_CHARS))
+            }
             val rating = strictOptLong(p, "rating")?.also { require(it in 1L..5L) }?.toInt()
             val brewNotes = strictOptString(p, "brewNotes")?.also {
                 require(isSafeMultiLine(it, BeanMetadataStore.MAX_BREW_NOTES_CHARS))
@@ -553,7 +689,7 @@ internal class AiActionCard private constructor(
 
             val hasAnyV3 = listOf<Any?>(
                 batchId, roaster, country, region, farm, process, variety, altitude, roastLevel,
-                agtron, restDays, peakDays, brewStyle, defaultDoseMg, rating, brewNotes,
+                agtron, restDays, peakDays, brewStyle, defaultDoseMg, lastGrind, rating, brewNotes,
                 lotCode, priceCents, currency, storageStatus, remark, defaultCurveId,
             ).any { it != null }
 
@@ -611,6 +747,7 @@ internal class AiActionCard private constructor(
                 peakDays = peakDays,
                 brewStyle = brewStyle,
                 defaultDoseMg = defaultDoseMg,
+                lastGrind = lastGrind,
                 rating = rating,
                 brewNotes = brewNotes,
                 lotCode = lotCode,
@@ -681,18 +818,52 @@ internal class AiActionProposalCoordinator(
     private val findBean: (String) -> Bean? = { null },
     private val beanFlavor: (String) -> String? = { null },
     private val findBatch: (String) -> BeanBatch? = { null },
+    private val findBatchBalance: (String) -> io.openhoyi.bean.BatchBalance? = { id ->
+        findBatch(id)?.let { io.openhoyi.bean.BatchBalance(it, it.initialMg) }
+    },
     private val beanMetadata: (String) -> BeanMetadataStore.Metadata = { BeanMetadataStore.Metadata() },
     private val batchMetadata: (String) -> BeanMetadataStore.BatchMetadata = { BeanMetadataStore.BatchMetadata() },
+    private val isBatchInActiveExtraction: (String) -> Boolean = { false },
+    private val shotCountForBean: (String) -> Int = { 0 },
+    private val currentDefaultBean: () -> DefaultBeanPreference.Config? = { null },
+    private val currentPreparation: () -> BeanPreparation.Dose? = { null },
+    private val findCustomCurve: (String) -> CustomCurveDocument? = { null },
     private val findUserSequence: (String) -> CurveSequenceDocument? = { null },
     private val findPresetSequence: (String) -> CurveSequenceDocument? = { null },
     private val findShot: (String) -> BrewJournal.Entry? = { null },
+    private val refundableMgForShot: (String) -> Long = { 0L },
+    private val isShotActive: (String) -> Boolean = { false },
+    private val isCurveInUse: (String) -> Boolean = { false },
+    private val affectedPresetSlotsForCurve: (String) -> List<Int> = { emptyList() },
+    private val currentPresetSlotCurveId: (Int) -> String? = { null },
     private val resolveBindableCurve: (String) -> String? = { null },
     private val selectedHistoryId: String? = null,
     private val otherPendingCount: () -> Int = { 0 },
+    private val enforceSeenAllowlist: Boolean = false,
 ) {
-    private val pending = linkedMapOf<AiActionCard.Domain, AiActionCard>()
+    private val pending = mutableListOf<AiActionCard>()
     private var activeEpoch: AiCurveWriteCoordinator.Epoch? = null
     private var lastError: String? = null
+    private val seenBatchIds = mutableSetOf<String>()
+    private val seenBeanIds = mutableSetOf<String>()
+    private val seenShotIds = mutableSetOf<String>()
+    private val seenCurveIds = mutableSetOf<String>()
+    private val seenSequenceIds = mutableSetOf<String>()
+
+    @Synchronized
+    fun recordSeenBatchIds(ids: Collection<String>) { seenBatchIds += ids.filter(String::isNotBlank) }
+
+    @Synchronized
+    fun recordSeenBeanIds(ids: Collection<String>) { seenBeanIds += ids.filter(String::isNotBlank) }
+
+    @Synchronized
+    fun recordSeenShotIds(ids: Collection<String>) { seenShotIds += ids.filter(String::isNotBlank) }
+
+    @Synchronized
+    fun recordSeenCurveIds(ids: Collection<String>) { seenCurveIds += ids.filter(String::isNotBlank) }
+
+    @Synchronized
+    fun recordSeenSequenceIds(ids: Collection<String>) { seenSequenceIds += ids.filter(String::isNotBlank) }
 
     @Synchronized
     fun lastErrorMessage(): String? = lastError
@@ -702,20 +873,65 @@ internal class AiActionProposalCoordinator(
         pending.clear()
         activeEpoch = null
         lastError = null
+        seenBatchIds.clear()
+        seenBeanIds.clear()
+        seenShotIds.clear()
+        seenCurveIds.clear()
+        seenSequenceIds.clear()
     }
 
     @Synchronized
     fun snapshot(epoch: AiCurveWriteCoordinator.Epoch): List<AiActionCard> =
-        if (activeEpoch == epoch) pending.values.toList() else emptyList()
+        if (activeEpoch == epoch) pending.toList() else emptyList()
+
+    private fun requireSeenBatch(batchId: String) {
+        if (enforceSeenAllowlist) {
+            require(batchId in seenBatchIds) {
+                "Batch '$batchId' was not read in this turn. Call bean_inventory or bean_detail first."
+            }
+        }
+    }
+
+    private fun requireSeenBean(beanId: String) {
+        if (enforceSeenAllowlist) {
+            require(beanId in seenBeanIds) {
+                "Bean '$beanId' was not read in this turn. Call bean_inventory first."
+            }
+        }
+    }
+
+    private fun requireSeenShot(shotId: String) {
+        if (enforceSeenAllowlist) {
+            require(shotId in seenShotIds) {
+                "Shot '$shotId' was not read in this turn. Call extraction_history first."
+            }
+        }
+    }
+
+    private fun requireSeenCurve(curveId: String) {
+        if (enforceSeenAllowlist) {
+            require(curveId in seenCurveIds) {
+                "Curve '$curveId' was not read in this turn. Call curves or custom_curve_document first."
+            }
+        }
+    }
+
+    private fun requireSeenSequence(seqId: String) {
+        if (enforceSeenAllowlist) {
+            require(seqId in seenSequenceIds) {
+                "Sequence '$seqId' was not read in this turn. Call curve_sequences or curve_sequence_document first."
+            }
+        }
+    }
 
     @Synchronized
     fun proposeBean(argumentsJson: String, epoch: AiCurveWriteCoordinator.Epoch): AiCurveProposalStatus =
-        stage(AiActionCard.Domain.BEAN, epoch, argumentsJson) { root ->
+        stage(epoch, argumentsJson) { root ->
             val op = CurveDocumentJson.string(root, "operation")
             val v3OptionalKeys = setOf(
                 "roaster", "country", "region", "farm", "process", "variety", "altitude",
                 "roastLevel", "agtron", "restDays", "peakDays", "brewStyle", "defaultDoseGrams",
-                "rating", "brewNotes", "lotCode", "priceYuan", "priceCents", "currency",
+                "lastGrind", "rating", "brewNotes", "lotCode", "priceYuan", "priceCents", "currency",
                 "storageStatus", "remark", "defaultCurveId",
             )
             val allowed = when (op) {
@@ -765,6 +981,7 @@ internal class AiActionProposalCoordinator(
                             peakDays = v3.peakDays,
                             brewStyle = v3.brewStyle,
                             defaultDoseMg = v3.defaultDoseMg,
+                            lastGrind = v3.lastGrind,
                             rating = v3.rating,
                             brewNotes = v3.brewNotes,
                             lotCode = v3.lotCode,
@@ -778,6 +995,7 @@ internal class AiActionProposalCoordinator(
                 }
                 "add_batch_to_bean" -> {
                     val beanId = CurveDocumentJson.string(root, "beanId")
+                    requireSeenBean(beanId)
                     val bean = requireNotNull(findBean(beanId)) { "Bean not found" }
                     val mg = parsePositiveGramsToMg(root.get("initialGrams"), 100_000.0)
                     val flavor = optionalNormalizedFlavor(root)
@@ -816,6 +1034,7 @@ internal class AiActionProposalCoordinator(
                             peakDays = v3.peakDays,
                             brewStyle = v3.brewStyle,
                             defaultDoseMg = v3.defaultDoseMg,
+                            lastGrind = v3.lastGrind,
                             rating = v3.rating,
                             brewNotes = v3.brewNotes,
                             lotCode = v3.lotCode,
@@ -829,52 +1048,80 @@ internal class AiActionProposalCoordinator(
                 }
                 "edit_bean_batch" -> {
                     val batchId = CurveDocumentJson.string(root, "batchId")
+                    requireSeenBatch(batchId)
                     val batch = requireNotNull(findBatch(batchId)) { "Batch not found" }
+                    val bMeta = batchMetadata(batch.id)
+                    require(!bMeta.deleted) { "Batch is deleted" }
                     val before = AiActionCard.BeanEditSnapshot.from(
                         batch = batch,
                         beanMeta = beanMetadata(batch.bean.id),
-                        batchMeta = batchMetadata(batch.id),
+                        batchMeta = bMeta,
                     )
-                    val nextName = optionalSingleLine(root, "beanName", BeanMetadataStore.MAX_DISPLAY_NAME_CHARS)
-                        ?: before.beanName
-                    val nextFlavor = optionalNormalizedFlavor(root) ?: before.flavorNotes
-                    val nextRoasted = optionalIsoDate(root, "roastedOn") ?: before.roastedOn
-                    val nextOpened = optionalIsoDate(root, "openedOn") ?: before.openedOn
+                    fun clearableSingle(key: String, parsed: String?, fallback: String): String =
+                        if (!root.has(key)) fallback else if (root.isNull(key)) "" else (parsed ?: fallback)
+                    fun clearableMulti(key: String, parsed: String?, fallback: String): String =
+                        if (!root.has(key)) fallback else if (root.isNull(key)) "" else (parsed ?: fallback)
+                    fun <T> clearableVal(key: String, parsed: T?, fallback: T?): T? =
+                        if (!root.has(key)) fallback else if (root.isNull(key)) null else parsed
+
+                    val nextName = if (root.has("beanName")) {
+                        require(!root.isNull("beanName")) { "beanName cannot be null" }
+                        requireNotNull(optionalSingleLine(root, "beanName", BeanMetadataStore.MAX_DISPLAY_NAME_CHARS)) {
+                            "beanName cannot be blank"
+                        }
+                    } else before.beanName
+                    val nextFlavor = if (!root.has("flavorNotes")) before.flavorNotes
+                        else if (root.isNull("flavorNotes")) "" else (optionalNormalizedFlavor(root) ?: before.flavorNotes)
+                    val nextRoasted = if (!root.has("roastedOn")) before.roastedOn
+                        else if (root.isNull("roastedOn")) null else optionalIsoDate(root, "roastedOn")
+                    val nextOpened = if (!root.has("openedOn")) before.openedOn
+                        else if (root.isNull("openedOn")) null else optionalIsoDate(root, "openedOn")
                     val v3 = parseOptionalBeanV3(root)
                     val nextDefaultCurveId = when (val curveEdit = parseDefaultCurveEdit(root)) {
                         DefaultCurveEdit.Omitted -> before.defaultCurveId
                         DefaultCurveEdit.Clear -> ""
                         is DefaultCurveEdit.Bind -> curveEdit.curveId
                     }
-                    val nextPriceCents = v3.priceCents ?: before.priceCents
-                    val nextCurrency = when {
-                        v3.currency != null -> v3.currency
-                        nextPriceCents != null -> before.currency.ifBlank { BeanMetadataStore.DEFAULT_CURRENCY }
-                        else -> ""
+                    val priceExplicitlyNull = (root.has("priceYuan") && root.isNull("priceYuan")) ||
+                        (root.has("priceCents") && root.isNull("priceCents"))
+                    val nextPriceCents = when {
+                        v3.priceCents != null -> v3.priceCents
+                        priceExplicitlyNull -> null
+                        else -> before.priceCents
                     }
+                    val nextCurrency = when {
+                        nextPriceCents == null -> ""
+                        root.has("currency") && root.isNull("currency") -> BeanMetadataStore.DEFAULT_CURRENCY
+                        v3.currency != null -> v3.currency
+                        else -> before.currency.ifBlank { BeanMetadataStore.DEFAULT_CURRENCY }
+                    }
+                    val nextStorageStatus = if (!root.has("storageStatus") || root.isNull("storageStatus")) {
+                        before.storageStatus
+                    } else v3.storageStatus ?: before.storageStatus
                     val after = AiActionCard.BeanEditSnapshot(
                         beanName = nextName,
                         flavorNotes = nextFlavor,
-                        roaster = v3.roaster ?: before.roaster,
-                        country = v3.country ?: before.country,
-                        region = v3.region ?: before.region,
-                        farm = v3.farm ?: before.farm,
-                        process = v3.process ?: before.process,
-                        variety = v3.variety ?: before.variety,
-                        altitude = v3.altitude ?: before.altitude,
-                        roastLevel = v3.roastLevel ?: before.roastLevel,
-                        agtron = v3.agtron ?: before.agtron,
-                        restDays = v3.restDays ?: before.restDays,
-                        peakDays = v3.peakDays ?: before.peakDays,
-                        brewStyle = v3.brewStyle ?: before.brewStyle,
-                        defaultDoseMg = v3.defaultDoseMg ?: before.defaultDoseMg,
-                        rating = v3.rating ?: before.rating,
-                        brewNotes = v3.brewNotes ?: before.brewNotes,
-                        lotCode = v3.lotCode ?: before.lotCode,
+                        roaster = clearableSingle("roaster", v3.roaster, before.roaster),
+                        country = clearableSingle("country", v3.country, before.country),
+                        region = clearableSingle("region", v3.region, before.region),
+                        farm = clearableSingle("farm", v3.farm, before.farm),
+                        process = clearableSingle("process", v3.process, before.process),
+                        variety = clearableSingle("variety", v3.variety, before.variety),
+                        altitude = clearableSingle("altitude", v3.altitude, before.altitude),
+                        roastLevel = clearableSingle("roastLevel", v3.roastLevel, before.roastLevel),
+                        agtron = clearableVal("agtron", v3.agtron, before.agtron),
+                        restDays = clearableVal("restDays", v3.restDays, before.restDays),
+                        peakDays = clearableVal("peakDays", v3.peakDays, before.peakDays),
+                        brewStyle = clearableSingle("brewStyle", v3.brewStyle, before.brewStyle),
+                        defaultDoseMg = clearableVal("defaultDoseGrams", v3.defaultDoseMg, before.defaultDoseMg),
+                        lastGrind = clearableSingle("lastGrind", v3.lastGrind, before.lastGrind),
+                        rating = clearableVal("rating", v3.rating, before.rating),
+                        brewNotes = clearableMulti("brewNotes", v3.brewNotes, before.brewNotes),
+                        lotCode = clearableSingle("lotCode", v3.lotCode, before.lotCode),
                         priceCents = nextPriceCents,
                         currency = nextCurrency,
-                        storageStatus = v3.storageStatus ?: before.storageStatus,
-                        remark = v3.remark ?: before.remark,
+                        storageStatus = nextStorageStatus,
+                        remark = clearableMulti("remark", v3.remark, before.remark),
                         roastedOn = nextRoasted,
                         openedOn = nextOpened,
                         defaultCurveId = nextDefaultCurveId,
@@ -910,6 +1157,7 @@ internal class AiActionProposalCoordinator(
                             peakDays = after.peakDays,
                             brewStyle = after.brewStyle.ifEmpty { null },
                             defaultDoseMg = after.defaultDoseMg,
+                            lastGrind = after.lastGrind.ifEmpty { null },
                             rating = after.rating,
                             brewNotes = after.brewNotes.ifEmpty { null },
                             lotCode = after.lotCode.ifEmpty { null },
@@ -924,6 +1172,7 @@ internal class AiActionProposalCoordinator(
                 }
                 else -> {
                     val beanId = CurveDocumentJson.string(root, "beanId")
+                    requireSeenBean(beanId)
                     val bean = requireNotNull(findBean(beanId)) { "Bean not found" }
                     require(root.has("flavorNotes") && !root.isNull("flavorNotes"))
                     val rawFlavor = CurveDocumentJson.string(root, "flavorNotes")
@@ -937,8 +1186,437 @@ internal class AiActionProposalCoordinator(
         }
 
     @Synchronized
+    fun proposeBeanStockAdjust(argumentsJson: String, epoch: AiCurveWriteCoordinator.Epoch): AiCurveProposalStatus =
+        stage(epoch, argumentsJson) { root ->
+            val rawItems: List<JSONObject> = if (root.has("items")) {
+                CurveDocumentJson.keys(root, setOf("items"))
+                val arr = root.getJSONArray("items")
+                require(arr.length() in 1..AiActionCardV2.MAX_STOCK_ITEMS) {
+                    "items must contain 1..${AiActionCardV2.MAX_STOCK_ITEMS} entries"
+                }
+                (0 until arr.length()).map { arr.getJSONObject(it) }
+            } else {
+                listOf(root)
+            }
+            val itemAllowed = setOf("batchId", "mode", "targetGrams", "deltaGrams", "reason", "markDone")
+            val seen = mutableSetOf<String>()
+            val items = rawItems.map { item ->
+                val unexpected = item.keys().asSequence().filter { it !in itemAllowed }.toList()
+                require(unexpected.isEmpty()) { "Unexpected keys: ${unexpected.joinToString(", ")}" }
+                val batchId = CurveDocumentJson.string(item, "batchId")
+                require(seen.add(batchId)) { "Duplicate batchId: $batchId" }
+                requireSeenBatch(batchId)
+                val bb = requireNotNull(findBatchBalance(batchId)) { "Batch not found: $batchId" }
+                val bMeta = batchMetadata(batchId)
+                require(!bMeta.deleted) { "Batch is deleted: $batchId" }
+                val mode = CurveDocumentJson.string(item, "mode")
+                require(mode in setOf("set_remaining", "delta")) { "mode must be 'set_remaining' or 'delta'" }
+                val targetMg = when (mode) {
+                    "set_remaining" -> {
+                        require(item.has("targetGrams") && !item.isNull("targetGrams")) { "targetGrams required for set_remaining" }
+                        require(!item.has("deltaGrams") || item.isNull("deltaGrams")) { "Do not pass deltaGrams with set_remaining" }
+                        parseNonNegativeGramsToMg(item.get("targetGrams"), 100_000.0)
+                    }
+                    else -> {
+                        require(item.has("deltaGrams") && !item.isNull("deltaGrams")) { "deltaGrams required for delta" }
+                        require(!item.has("targetGrams") || item.isNull("targetGrams")) { "Do not pass targetGrams with delta" }
+                        val delta = parseSignedGramsToMg(item.get("deltaGrams"), 100_000.0)
+                        require(delta != 0L) { "deltaGrams must be non-zero" }
+                        val next = bb.balanceMg + delta
+                        require(next >= 0L) { "Resulting remaining stock cannot be negative" }
+                        next
+                    }
+                }
+                val reason = CurveDocumentJson.string(item, "reason").trim()
+                require(AiActionCard.isSafeSingleLine(reason, 300)) { "reason must be 1..300 single-line chars" }
+                val markDone = if (item.has("markDone") && !item.isNull("markDone")) item.getBoolean("markDone") else false
+                if (markDone || targetMg == 0L) {
+                    require(!isBatchInActiveExtraction(batchId)) { "Batch is currently in an active extraction" }
+                }
+                val effectiveStatus = BeanMetadataStore.effectiveStorageStatus(bMeta)
+                val statusChanges = markDone && (!bMeta.archived || effectiveStatus != BeanMetadataStore.STATUS_DONE)
+                require(targetMg != bb.balanceMg || statusChanges) { "No change for batch '$batchId'" }
+                val displayName = beanMetadata(bb.batch.bean.id).displayName.ifBlank { bb.batch.bean.name }
+                AiActionCardV2.StockAdjustItem(
+                    batchId = batchId,
+                    beanId = bb.batch.bean.id,
+                    beanName = displayName,
+                    currentMg = bb.balanceMg,
+                    targetMg = targetMg,
+                    reason = reason,
+                    markDone = markDone,
+                    previousArchived = bMeta.archived,
+                    previousStatus = effectiveStatus,
+                )
+            }
+            AiActionCard.stockAdjust(AiActionCardV2.StockAdjustProposal(items))
+        }
+
+    @Synchronized
+    fun proposeBeanLifecycle(argumentsJson: String, epoch: AiCurveWriteCoordinator.Epoch): AiCurveProposalStatus =
+        stage(epoch, argumentsJson) { root ->
+            val op = CurveDocumentJson.string(root, "operation")
+            val allowed = when (op) {
+                "mark_done" -> setOf("operation", "batchIds", "zeroRemaining", "reason")
+                "restore" -> setOf("operation", "batchIds")
+                "delete" -> setOf("operation", "batchIds")
+                "set_default_bean" -> setOf("operation", "beanId", "batchId", "doseGrams")
+                "clear_default_bean" -> setOf("operation")
+                else -> error("Unsupported lifecycle operation '$op'")
+            }
+            val unexpected = root.keys().asSequence().filter { it !in allowed }.toList()
+            require(unexpected.isEmpty()) { "Unexpected keys: ${unexpected.joinToString(", ")}" }
+            when (op) {
+                "mark_done", "restore", "delete" -> {
+                    require(root.has("batchIds") && !root.isNull("batchIds")) { "Explicit batchIds array is required" }
+                    val arr = root.getJSONArray("batchIds")
+                    require(arr.length() in 1..AiActionCardV2.MAX_LIFECYCLE_ITEMS) {
+                        "batchIds must contain 1..${AiActionCardV2.MAX_LIFECYCLE_ITEMS} IDs"
+                    }
+                    val zeroRemaining = if (op == "mark_done" && root.has("zeroRemaining") && !root.isNull("zeroRemaining")) {
+                        root.getBoolean("zeroRemaining")
+                    } else op == "mark_done"
+                    val reason = if (op == "mark_done") optionalSingleLine(root, "reason", 300) else null
+                    val defaultBeanId = currentDefaultBean()?.beanId
+                    val seen = mutableSetOf<String>()
+                    val items = (0 until arr.length()).map { idx ->
+                        val raw = arr.get(idx)
+                        require(raw is String && raw.isNotBlank()) { "batchIds must contain non-empty strings" }
+                        require(seen.add(raw)) { "Duplicate batchId: $raw" }
+                        requireSeenBatch(raw)
+                        val bb = requireNotNull(findBatchBalance(raw)) { "Batch not found: $raw" }
+                        val bMeta = batchMetadata(raw)
+                        val effectiveStatus = BeanMetadataStore.effectiveStorageStatus(bMeta)
+                        when (op) {
+                            "mark_done" -> {
+                                require(!bMeta.deleted) { "Batch is deleted: $raw" }
+                                require(!isBatchInActiveExtraction(raw)) { "Batch is in active extraction: $raw" }
+                                val alreadyDone = bMeta.archived && effectiveStatus == BeanMetadataStore.STATUS_DONE
+                                require(!alreadyDone || (zeroRemaining && bb.balanceMg > 0L)) { "Batch '$raw' is already finished" }
+                            }
+                            "restore" -> {
+                                require(bMeta.deleted || bMeta.archived || effectiveStatus != BeanMetadataStore.STATUS_STOCK) {
+                                    "Batch '$raw' is already active in stock"
+                                }
+                            }
+                            "delete" -> {
+                                require(!bMeta.deleted) { "Batch '$raw' is already deleted" }
+                                require(!isBatchInActiveExtraction(raw)) { "Batch '$raw' is in active extraction and cannot be deleted" }
+                            }
+                        }
+                        val displayName = beanMetadata(bb.batch.bean.id).displayName.ifBlank { bb.batch.bean.name }
+                        AiActionCardV2.BeanLifecycleItem(
+                            batchId = raw,
+                            beanId = bb.batch.bean.id,
+                            beanName = displayName,
+                            balanceMg = bb.balanceMg,
+                            shotCount = shotCountForBean(bb.batch.bean.id),
+                            isDefaultBean = defaultBeanId == bb.batch.bean.id,
+                            previousArchived = bMeta.archived,
+                            previousStatus = effectiveStatus,
+                            previousDeleted = bMeta.deleted,
+                        )
+                    }
+                    AiActionCard.beanLifecycle(AiActionCardV2.BeanLifecycleProposal(op, zeroRemaining, reason, items))
+                }
+                "set_default_bean" -> {
+                    val beanId = CurveDocumentJson.string(root, "beanId")
+                    requireSeenBean(beanId)
+                    val bean = requireNotNull(findBean(beanId)) { "Bean not found: $beanId" }
+                    val batchId = optionalSingleLine(root, "batchId", 256)
+                    if (batchId != null) {
+                        requireSeenBatch(batchId)
+                        val batch = requireNotNull(findBatch(batchId)) { "Batch not found: $batchId" }
+                        require(batch.bean.id == beanId && !batchMetadata(batchId).deleted) {
+                            "Batch '$batchId' does not belong to active bean '$beanId'"
+                        }
+                    }
+                    val doseMg = if (root.has("doseGrams") && !root.isNull("doseGrams")) {
+                        parsePositiveGramsToMg(root.get("doseGrams"), BeanMetadataStore.MAX_DOSE_MG / 1000.0)
+                    } else null
+                    val prev = currentDefaultBean()
+                    val prevName = prev?.beanId?.let { id ->
+                        beanMetadata(id).displayName.ifBlank { findBean(id)?.name.orEmpty() }.ifBlank { null }
+                    }
+                    val displayName = beanMetadata(beanId).displayName.ifBlank { bean.name }
+                    val effectiveDoseMg = doseMg ?: beanMetadata(beanId).defaultDoseMg ?: DefaultBeanResolver.FALLBACK_DOSE_MG
+                    require(prev?.beanId != beanId || (batchId != null && prev.preferredBatchId != batchId) || (doseMg != null && prev.doseMg != doseMg)) {
+                        "Bean '$displayName' is already the default bean with these settings"
+                    }
+                    AiActionCard.defaultBean(
+                        AiActionCardV2.DefaultBeanProposal(
+                            clear = false,
+                            beanId = beanId,
+                            beanName = displayName,
+                            preferredBatchId = batchId,
+                            doseMg = effectiveDoseMg,
+                            previousBeanId = prev?.beanId,
+                            previousBeanName = prevName,
+                            previousBatchId = prev?.preferredBatchId,
+                            previousDoseMg = prev?.doseMg,
+                        ),
+                    )
+                }
+                else -> {
+                    val prev = requireNotNull(currentDefaultBean()) { "No default bean is currently set" }
+                    val prevName = beanMetadata(prev.beanId).displayName.ifBlank { findBean(prev.beanId)?.name.orEmpty() }.ifBlank { null }
+                    AiActionCard.defaultBean(
+                        AiActionCardV2.DefaultBeanProposal(
+                            clear = true,
+                            beanId = null,
+                            beanName = null,
+                            preferredBatchId = null,
+                            doseMg = null,
+                            previousBeanId = prev.beanId,
+                            previousBeanName = prevName,
+                            previousBatchId = prev.preferredBatchId,
+                            previousDoseMg = prev.doseMg,
+                        ),
+                    )
+                }
+            }
+        }
+
+    @Synchronized
+    fun proposeBeanPreparation(argumentsJson: String, epoch: AiCurveWriteCoordinator.Epoch): AiCurveProposalStatus =
+        stage(epoch, argumentsJson) { root ->
+            val op = CurveDocumentJson.string(root, "operation")
+            val allowed = when (op) {
+                "prepare" -> setOf("operation", "batchId", "doseGrams")
+                "clear" -> setOf("operation")
+                else -> error("operation must be 'prepare' or 'clear'")
+            }
+            val unexpected = root.keys().asSequence().filter { it !in allowed }.toList()
+            require(unexpected.isEmpty()) { "Unexpected keys: ${unexpected.joinToString(", ")}" }
+            val current = currentPreparation()
+            require(current?.let { it.shotId != null && !it.associated } != true) {
+                "Cannot change preparation while an extraction is pending settlement"
+            }
+            val prevPending = current?.takeIf { it.shotId == null && it.deductOnBrew }
+            when (op) {
+                "prepare" -> {
+                    val batchId = CurveDocumentJson.string(root, "batchId")
+                    requireSeenBatch(batchId)
+                    val bb = requireNotNull(findBatchBalance(batchId)) { "Batch not found: $batchId" }
+                    val bMeta = batchMetadata(batchId)
+                    require(!bMeta.deleted) { "Batch is deleted: $batchId" }
+                    val doseMg = parsePositiveGramsToMg(root.get("doseGrams"), 500.0)
+                    require(doseMg <= bb.balanceMg) { "Insufficient batch balance for requested dose" }
+                    val displayName = beanMetadata(bb.batch.bean.id).displayName.ifBlank { bb.batch.bean.name }
+                    AiActionCard.beanPreparation(
+                        AiActionCardV2.BeanPreparationProposal(
+                            clear = false,
+                            batchId = batchId,
+                            beanId = bb.batch.bean.id,
+                            beanName = displayName,
+                            doseMg = doseMg,
+                            previousBatchId = prevPending?.batchId,
+                            previousBeanName = prevPending?.beanName,
+                            previousDoseMg = prevPending?.amountMg,
+                        ),
+                    )
+                }
+                else -> {
+                    val active = requireNotNull(prevPending) { "No active next-cup preparation to clear" }
+                    AiActionCard.beanPreparation(
+                        AiActionCardV2.BeanPreparationProposal(
+                            clear = true,
+                            batchId = null,
+                            beanId = null,
+                            beanName = null,
+                            doseMg = null,
+                            previousBatchId = active.batchId,
+                            previousBeanName = active.beanName,
+                            previousDoseMg = active.amountMg,
+                        ),
+                    )
+                }
+            }
+        }
+
+    @Synchronized
+    fun proposeShotCleanup(argumentsJson: String, epoch: AiCurveWriteCoordinator.Epoch): AiCurveProposalStatus =
+        stage(epoch, argumentsJson) { root ->
+            val allowed = setOf("shotIds", "shotId", "revertBeans")
+            val unexpected = root.keys().asSequence().filter { it !in allowed }.toList()
+            require(unexpected.isEmpty()) { "Unexpected keys: ${unexpected.joinToString(", ")}" }
+            val rawIds = when {
+                root.has("shotIds") && !root.isNull("shotIds") -> {
+                    val arr = root.getJSONArray("shotIds")
+                    require(arr.length() in 1..AiActionCardV2.MAX_SHOT_CLEANUP_ITEMS) {
+                        "shotIds must contain 1..${AiActionCardV2.MAX_SHOT_CLEANUP_ITEMS} IDs"
+                    }
+                    (0 until arr.length()).map { idx ->
+                        val v = arr.get(idx)
+                        require(v is String && AiExtractionSamples.validId(v)) { "Invalid shotId in shotIds" }
+                        v
+                    }
+                }
+                root.has("shotId") && !root.isNull("shotId") -> {
+                    val id = CurveDocumentJson.string(root, "shotId")
+                    require(AiExtractionSamples.validId(id)) { "Invalid shotId" }
+                    listOf(id)
+                }
+                else -> error("shotIds or shotId is required")
+            }
+            val revertBeans = if (root.has("revertBeans") && !root.isNull("revertBeans")) {
+                root.getBoolean("revertBeans")
+            } else true
+            val seen = mutableSetOf<String>()
+            val items = rawIds.map { shotId ->
+                require(seen.add(shotId)) { "Duplicate shotId: $shotId" }
+                requireSeenShot(shotId)
+                require(selectedHistoryId == null || shotId == selectedHistoryId) { "Shot outside selected history scope" }
+                require(!isShotActive(shotId)) { "Shot '$shotId' is currently active" }
+                val entry = requireNotNull(findShot(shotId)) { "Shot not found: $shotId" }
+                val curveName = resolveBindableCurve(entry.observation.curveId) ?: entry.observation.curveId
+                val beanName = entry.notes.beanId?.let { id ->
+                    beanMetadata(id).displayName.ifBlank { entry.notes.beanName.orEmpty() }
+                } ?: entry.notes.beanName
+                val refundableMg = if (revertBeans) refundableMgForShot(shotId).coerceAtLeast(0L) else 0L
+                AiActionCardV2.ShotCleanupItem(
+                    shotId = shotId,
+                    curveId = entry.observation.curveId,
+                    curveName = curveName,
+                    startedAtMs = entry.observation.startedAtMs,
+                    beanName = beanName?.takeIf(String::isNotBlank),
+                    revertBeans = revertBeans && refundableMg > 0L,
+                    refundableMg = refundableMg,
+                )
+            }
+            AiActionCard.shotCleanup(AiActionCardV2.ShotCleanupProposal(items))
+        }
+
+    @Synchronized
+    fun proposeCurveMeta(argumentsJson: String, epoch: AiCurveWriteCoordinator.Epoch): AiCurveProposalStatus =
+        stage(epoch, argumentsJson) { root ->
+            val allowed = setOf("curveId", "name", "category")
+            val unexpected = root.keys().asSequence().filter { it !in allowed }.toList()
+            require(unexpected.isEmpty()) { "Unexpected keys: ${unexpected.joinToString(", ")}" }
+            val curveId = CurveDocumentJson.string(root, "curveId")
+            require(AiCurveDetail.validId(curveId)) { "Only editable custom draft-* curves can be renamed" }
+            requireSeenCurve(curveId)
+            val existing = requireNotNull(findCustomCurve(curveId)) { "Custom curve not found: $curveId" }
+            require(existing.isEditable) { "Curve is not editable" }
+            require(!isCurveInUse(curveId)) { "Curve is currently in use" }
+            val nextName = if (root.has("name") && !root.isNull("name")) {
+                CurveDocumentJson.string(root, "name").trim().also {
+                    require(AiActionCard.isSafeSingleLine(it, 100)) { "Invalid curve name" }
+                }
+            } else existing.name
+            val nextCategory = when {
+                !root.has("category") -> existing.category
+                root.isNull("category") -> null
+                else -> CurveDocumentJson.string(root, "category").trim().also {
+                    require(it in CustomCurveDocument.ALLOWED_CATEGORIES) {
+                        "Unsupported category '$it'. Allowed: ${CustomCurveDocument.ALLOWED_CATEGORIES.joinToString(", ")}"
+                    }
+                }
+            }
+            require(nextName != existing.name || nextCategory != existing.category) {
+                "Curve metadata edit must change name or category"
+            }
+            AiActionCard.curveMeta(
+                AiActionCardV2.CurveMetaProposal(
+                    curveId = curveId,
+                    beforeName = existing.name,
+                    afterName = nextName,
+                    beforeCategory = existing.category,
+                    afterCategory = nextCategory,
+                    expectedDocumentJson = existing.encode(),
+                ),
+            )
+        }
+
+    @Synchronized
+    fun proposeCurveDelete(argumentsJson: String, epoch: AiCurveWriteCoordinator.Epoch): AiCurveProposalStatus =
+        stage(epoch, argumentsJson) { root ->
+            CurveDocumentJson.keys(root, setOf("id"))
+            val id = CurveDocumentJson.string(root, "id")
+            when {
+                AiCurveDetail.validFactoryId(id) -> error("Built-in factory curves cannot be deleted")
+                AiCurveDetail.validAdvancedPresetId(id) -> error("Built-in advanced preset curves cannot be deleted")
+                CurveSequenceDocument.isPresetId(id) -> error("Built-in preset sequences cannot be deleted")
+                AiCurveDetail.validId(id) -> {
+                    requireSeenCurve(id)
+                    val doc = requireNotNull(findCustomCurve(id)) { "Custom curve not found: $id" }
+                    require(!isCurveInUse(id)) { "Curve is currently in use by an active extraction" }
+                    AiActionCard.curveDelete(
+                        AiActionCardV2.CurveDeleteProposal(
+                            targetId = id,
+                            isSequence = false,
+                            name = doc.name,
+                            affectedSlots = affectedPresetSlotsForCurve(id),
+                            expectedDocumentJson = doc.encode(),
+                        ),
+                    )
+                }
+                CurveSequenceDocument.isUserId(id) -> {
+                    requireSeenSequence(id)
+                    val doc = requireNotNull(findUserSequence(id)) { "Sequence not found: $id" }
+                    require(!isCurveInUse(id)) { "Sequence is currently in use by an active extraction" }
+                    AiActionCard.curveDelete(
+                        AiActionCardV2.CurveDeleteProposal(
+                            targetId = id,
+                            isSequence = true,
+                            name = doc.name,
+                            affectedSlots = affectedPresetSlotsForCurve(id),
+                            expectedDocumentJson = doc.encode(),
+                        ),
+                    )
+                }
+                else -> error("Invalid id '$id': expected custom draft-<UUID> or user seq-<UUID>")
+            }
+        }
+
+    @Synchronized
+    fun proposePresetSlot(argumentsJson: String, epoch: AiCurveWriteCoordinator.Epoch): AiCurveProposalStatus =
+        stage(epoch, argumentsJson) { root ->
+            CurveDocumentJson.keys(root, setOf("slot", "curveId"))
+            val slot = when (val rawSlot = root.get("slot")) {
+                is Int -> rawSlot
+                is Long -> rawSlot.toInt()
+                is String -> when (rawSlot.trim().uppercase()) {
+                    "A", "1" -> 1
+                    "B", "2" -> 2
+                    "C", "3" -> 3
+                    "D", "4" -> 4
+                    else -> error("Invalid slot '$rawSlot': expected A, B, C, or D (or 1..4)")
+                }
+                else -> error("Invalid slot: expected A..D or 1..4")
+            }
+            require(slot in PresetSlots.userFacing) { "Slot must be A..D (1..4)" }
+            val afterId = if (root.isNull("curveId")) null else CurveDocumentJson.string(root, "curveId").trim().also {
+                require(it.isNotEmpty()) { "Pass null to clear slot, or an exact curve/sequence ID" }
+            }
+            val afterName = if (afterId == null) null else {
+                when {
+                    AiCurveDetail.validFactoryId(afterId) || AiCurveDetail.validAdvancedPresetId(afterId) || AiCurveDetail.validId(afterId) -> requireSeenCurve(afterId)
+                    CurveSequenceDocument.isUserId(afterId) || CurveSequenceDocument.isPresetId(afterId) -> requireSeenSequence(afterId)
+                    else -> error("Invalid curveId '$afterId'")
+                }
+                requireNotNull(resolveBindableCurve(afterId)?.takeIf(String::isNotBlank)) {
+                    "Curve or sequence '$afterId' not found or not startable"
+                }
+            }
+            val beforeRaw = currentPresetSlotCurveId(slot)
+            val beforeId = beforeRaw?.takeUnless { it == PresetSlots.EMPTY }
+            val beforeName = beforeId?.let { resolveBindableCurve(it) ?: it }
+            require(beforeId != afterId) { "Slot ${PresetSlots.label(slot)} already has this binding" }
+            AiActionCard.presetSlot(
+                AiActionCardV2.PresetSlotProposal(
+                    slot = slot,
+                    beforeCurveId = beforeId,
+                    beforeCurveName = beforeName,
+                    afterCurveId = afterId,
+                    afterCurveName = afterName,
+                ),
+            )
+        }
+
+    @Synchronized
     fun proposeSequence(argumentsJson: String, epoch: AiCurveWriteCoordinator.Epoch): AiCurveProposalStatus =
-        stage(AiActionCard.Domain.SEQUENCE, epoch, argumentsJson) { root ->
+        stage(epoch, argumentsJson) { root ->
             val op = CurveDocumentJson.string(root, "operation")
             require(op in setOf("create", "replace", "copy_from_preset"))
             val expectedKeys = setOf("operation", "sequence") + when (op) {
@@ -953,12 +1631,14 @@ internal class AiActionProposalCoordinator(
                 "replace" -> {
                     val targetId = CurveDocumentJson.string(root, "targetId")
                     require(CurveSequenceDocument.isUserId(targetId))
+                    requireSeenSequence(targetId)
                     val existing = requireNotNull(findUserSequence(targetId)) { "Sequence not found" }
                     Triple(targetId, existing, null)
                 }
                 "copy_from_preset" -> {
                     val sourceId = CurveDocumentJson.string(root, "sourceId")
                     require(CurveSequenceDocument.isPresetId(sourceId))
+                    requireSeenSequence(sourceId)
                     val preset = requireNotNull(findPresetSequence(sourceId)) { "Preset not found" }
                     Triple(CurveSequenceDocument.newId(), preset, sourceId)
                 }
@@ -972,11 +1652,15 @@ internal class AiActionProposalCoordinator(
 
     @Synchronized
     fun proposeReview(argumentsJson: String, epoch: AiCurveWriteCoordinator.Epoch): AiCurveProposalStatus =
-        stage(AiActionCard.Domain.BREW_REVIEW, epoch, argumentsJson) { root ->
+        stage(epoch, argumentsJson) { root ->
             val allowed = setOf("shotId", "beanId", "doseGrams", "grind", "curveExpectation", "taste", "nextAdjustment", "rating")
-            require(root.has("shotId") && root.keys().asSequence().all { it in allowed })
+            val unexpected = root.keys().asSequence().filter { it !in allowed }.toList()
+            require(root.has("shotId") && unexpected.isEmpty()) {
+                if (unexpected.isNotEmpty()) "Unexpected keys: ${unexpected.joinToString(", ")}" else "shotId is required"
+            }
             val shotId = CurveDocumentJson.string(root, "shotId")
             require(AiExtractionSamples.validId(shotId))
+            requireSeenShot(shotId)
             require(selectedHistoryId == null || shotId == selectedHistoryId) { "Shot outside selected history scope" }
             val entry = requireNotNull(findShot(shotId)) { "Shot not found" }
             val before = entry.notes
@@ -1007,18 +1691,20 @@ internal class AiActionProposalCoordinator(
                     value
                 }
             } else before.rating
-            fun optionalNoteField(key: String, fallback: String): String {
-                if (!root.has(key) || root.isNull(key)) return fallback
+            fun optionalNoteField(key: String, fallback: String, maxChars: Int = 4000, singleLine: Boolean = false): String {
+                if (!root.has(key)) return fallback
+                if (root.isNull(key)) return ""
                 val text = CurveDocumentJson.string(root, key).trim()
                 if (text.isEmpty()) return fallback
-                require(AiActionCard.isSafeMultiLine(text, 4000))
+                if (singleLine) require(AiActionCard.isSafeSingleLine(text, maxChars)) { "$key must be at most $maxChars single-line characters" }
+                else require(AiActionCard.isSafeMultiLine(text, maxChars)) { "$key must be at most $maxChars characters" }
                 return text
             }
             val after = BrewJournal.Notes(
                 beanId = nextBeanId,
                 beanName = nextBeanName,
                 doseMg = nextDoseMg,
-                grind = optionalNoteField("grind", before.grind),
+                grind = optionalNoteField("grind", before.grind, maxChars = 160, singleLine = true),
                 curveExpectation = optionalNoteField("curveExpectation", before.curveExpectation),
                 taste = optionalNoteField("taste", before.taste),
                 nextAdjustment = optionalNoteField("nextAdjustment", before.nextAdjustment),
@@ -1038,7 +1724,6 @@ internal class AiActionProposalCoordinator(
         }
 
     private fun stage(
-        domain: AiActionCard.Domain,
         epoch: AiCurveWriteCoordinator.Epoch,
         argumentsJson: String,
         parse: (JSONObject) -> AiActionCard,
@@ -1048,8 +1733,8 @@ internal class AiActionProposalCoordinator(
             pending.clear()
             activeEpoch = null
         }
-        if (domain in pending) return AiCurveProposalStatus.REQUIRES_CANCEL
         if (pending.size + otherPendingCount() >= AiActionCard.MAX_CARDS_PER_TURN) {
+            lastError = "Reached maximum ${AiActionCard.MAX_CARDS_PER_TURN} action cards in this turn."
             return AiCurveProposalStatus.REQUIRES_CANCEL
         }
         if (argumentsJson.toByteArray(Charsets.UTF_8).size > AiActionCard.MAX_ARGUMENT_BYTES) {
@@ -1059,8 +1744,12 @@ internal class AiActionProposalCoordinator(
         return try {
             val root = CurveDocumentJson.objectFrom(argumentsJson)
             val card = parse(root)
+            if (pending.any { it.fingerprint == card.fingerprint }) {
+                lastError = "Identical proposal already staged in this turn."
+                return AiCurveProposalStatus.REQUIRES_CANCEL
+            }
             activeEpoch = epoch
-            pending[domain] = card
+            pending += card
             AiCurveProposalStatus.AWAITING_EDITOR
         } catch (e: Exception) {
             lastError = e.message?.takeIf { it.isNotBlank() }
@@ -1088,11 +1777,12 @@ internal class AiActionProposalCoordinator(
             "Invalid defaultCurveId '$raw': expected an exact curve ID from list_curves / list_curve_sequences (or null to unbind)."
         }
         val validFormat = AiCurveDetail.validFactoryId(raw) ||
+            AiCurveDetail.validAdvancedPresetId(raw) ||
             AiCurveDetail.validId(raw) ||
             CurveSequenceDocument.isUserId(raw) ||
             CurveSequenceDocument.isPresetId(raw)
         require(validFormat) {
-            "Invalid defaultCurveId '$raw': expected factory-v3-001..100, draft-<UUID>, seq-<UUID>, or seq-preset-* (or null to unbind)."
+            "Invalid defaultCurveId '$raw': expected factory-v3-001..100, adv-preset-*, draft-<UUID>, seq-<UUID>, or seq-preset-* (or null to unbind)."
         }
         val resolvedName = resolveBindableCurve(raw)
         require(!resolvedName.isNullOrBlank()) {
@@ -1115,6 +1805,7 @@ internal class AiActionProposalCoordinator(
         val peakDays: Int?,
         val brewStyle: String?,
         val defaultDoseMg: Long?,
+        val lastGrind: String?,
         val rating: Int?,
         val brewNotes: String?,
         val lotCode: String?,
@@ -1142,6 +1833,7 @@ internal class AiActionProposalCoordinator(
         val defaultDoseMg = if (root.has("defaultDoseGrams") && !root.isNull("defaultDoseGrams")) {
             parsePositiveGramsToMg(root.get("defaultDoseGrams"), BeanMetadataStore.MAX_DOSE_MG / 1000.0)
         } else null
+        val lastGrind = optionalSingleLine(root, "lastGrind", BeanMetadataStore.MAX_GRIND_CHARS)
         val rating = optionalIntInRange(root, "rating", 1, 5)
         val brewNotes = optionalMultiLine(root, "brewNotes", BeanMetadataStore.MAX_BREW_NOTES_CHARS)
         val lotCode = optionalSingleLine(root, "lotCode", BeanMetadataStore.MAX_LOT_CODE_CHARS)
@@ -1179,6 +1871,7 @@ internal class AiActionProposalCoordinator(
             peakDays = peakDays,
             brewStyle = brewStyle,
             defaultDoseMg = defaultDoseMg,
+            lastGrind = lastGrind,
             rating = rating,
             brewNotes = brewNotes,
             lotCode = lotCode,
@@ -1252,27 +1945,53 @@ internal class AiActionProposalCoordinator(
     }
 
     private fun parsePositiveGramsToMg(raw: Any?, maxGrams: Double): Long {
+        val mg = parseNonNegativeGramsToMg(raw, maxGrams)
+        require(mg > 0L) { "Grams must be positive" }
+        return mg
+    }
+
+    private fun parseNonNegativeGramsToMg(raw: Any?, maxGrams: Double): Long {
         val text = when (raw) {
             is Int -> raw.toString()
             is Long -> raw.toString()
             is BigDecimal -> {
-                require(raw > BigDecimal.ZERO && raw <= BigDecimal.valueOf(maxGrams))
+                require(raw >= BigDecimal.ZERO && raw <= BigDecimal.valueOf(maxGrams))
                 raw.stripTrailingZeros().toPlainString()
             }
             is Double -> {
-                require(raw.isFinite() && raw > 0.0 && raw <= maxGrams)
+                require(raw.isFinite() && raw >= 0.0 && raw <= maxGrams)
                 BigDecimal.valueOf(raw).stripTrailingZeros().toPlainString()
             }
             is Float -> {
-                require(raw.isFinite() && raw > 0f && raw <= maxGrams)
+                require(raw.isFinite() && raw >= 0f && raw <= maxGrams)
                 BigDecimal.valueOf(raw.toDouble()).stripTrailingZeros().toPlainString()
             }
             is String -> raw.trim()
             else -> error("Invalid grams")
         }
         val mg = BeanQuantity.parseGrams(text)
-        require(mg > 0L && mg <= (maxGrams * 1000.0).toLong())
+        require(mg >= 0L && mg <= (maxGrams * 1000.0).toLong())
         return mg
+    }
+
+    private fun parseSignedGramsToMg(raw: Any?, maxAbsGrams: Double): Long {
+        val bd = when (raw) {
+            is Int -> BigDecimal.valueOf(raw.toLong())
+            is Long -> BigDecimal.valueOf(raw)
+            is BigDecimal -> raw
+            is Double -> {
+                require(raw.isFinite())
+                BigDecimal.valueOf(raw)
+            }
+            is Float -> {
+                require(raw.isFinite())
+                BigDecimal.valueOf(raw.toDouble())
+            }
+            is String -> BigDecimal(raw.trim())
+            else -> error("Invalid deltaGrams")
+        }
+        require(bd.abs() <= BigDecimal.valueOf(maxAbsGrams)) { "deltaGrams out of range" }
+        return bd.multiply(BigDecimal(1000)).setScale(0, RoundingMode.HALF_UP).longValueExact()
     }
 }
 

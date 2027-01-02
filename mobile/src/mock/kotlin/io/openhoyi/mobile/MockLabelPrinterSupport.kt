@@ -4,24 +4,50 @@ import io.openhoyi.bluetooth.printer.DiscoveredLabelPrinter
 import io.openhoyi.printer.LabelPrinterTransport
 import io.openhoyi.printer.PrinterError
 import io.openhoyi.printer.TransportKind
+import io.openhoyi.printer.marklife.MarklifeP50Codec
+import io.openhoyi.printer.marklife.MarklifeP50Protocol
+import io.openhoyi.printer.marklife.ZlibWindow10Encoder
 import io.openhoyi.printer.supvan.Supvan7E5ACodec
+import io.openhoyi.printer.supvan.SupvanT50Protocol
 import kotlinx.coroutines.delay
+import java.io.ByteArrayOutputStream
 import java.util.ArrayDeque
+import java.util.zip.Inflater
 
 /**
- * Mock-only virtual Supvan T50 Pro transport for hardware-free UI & state-machine verification.
- * Strictly compiled ONLY into the `mock` (and `updateFixture`) buildTypes; `debug` and `release`
- * compile against `src/firmwareVmStub/kotlin/.../MockLabelPrinterSupport.kt`.
+ * Mock-only virtual label printer transports (Supvan T50 Pro & Marklife P50S) for hardware-free
+ * UI & state-machine verification. Strictly compiled ONLY into the `mock` (and `updateFixture`)
+ * buildTypes; `debug` and `release` compile against `src/firmwareVmStub/kotlin/.../MockLabelPrinterSupport.kt`.
  */
 internal object MockLabelPrinterSupport {
     const val MOCK_ADDRESS_RFID = "A4:93:40:00:50:01"
     const val MOCK_ADDRESS_NO_CHIP = "A4:93:40:00:50:02"
+    const val MOCK_ADDRESS_MARKLIFE_P50S = "B0:50:50:00:00:01"
+
+    data class DecodedMarklifeJob(
+        val paperTypeCode: Byte,
+        val widthBytes: Int,
+        val heightDots: Int,
+        val compressedSize: Int,
+        val rasterBytes: ByteArray,
+    )
 
     @Volatile var simulatedCoverOpen: Boolean = false
     @Volatile var simulatedPaperOut: Boolean = false
     @Volatile var simulatedRemainingLabels: Int = 142
+    @Volatile var lastDecodedMarklifeJob: DecodedMarklifeJob? = null
+    @Volatile var lastMarklifeDisconnectCount: Int = 0
 
     fun mockDiscoveredPrinters(): List<DiscoveredLabelPrinter> = listOf(
+        DiscoveredLabelPrinter(
+            address = MOCK_ADDRESS_MARKLIFE_P50S,
+            name = "P50S-MOCK-BLE",
+            modelHint = MarklifeP50Protocol.DEFAULT_MODEL_HINT,
+            rssi = -44,
+            supportsBle = true,
+            supportsClassicBonded = false,
+            protocolId = MarklifeP50Protocol.PROTOCOL_ID,
+        ),
         DiscoveredLabelPrinter(
             address = MOCK_ADDRESS_RFID,
             name = "T0145B-MOCK-RFID",
@@ -29,6 +55,7 @@ internal object MockLabelPrinterSupport {
             rssi = -42,
             supportsBle = true,
             supportsClassicBonded = false,
+            protocolId = SupvanT50Protocol.PROTOCOL_ID,
         ),
         DiscoveredLabelPrinter(
             address = MOCK_ADDRESS_NO_CHIP,
@@ -37,17 +64,21 @@ internal object MockLabelPrinterSupport {
             rssi = -48,
             supportsBle = true,
             supportsClassicBonded = false,
+            protocolId = SupvanT50Protocol.PROTOCOL_ID,
         ),
     )
 
     fun isMockAddress(address: String?): Boolean =
         address.equals(MOCK_ADDRESS_RFID, ignoreCase = true) ||
-            address.equals(MOCK_ADDRESS_NO_CHIP, ignoreCase = true)
+            address.equals(MOCK_ADDRESS_NO_CHIP, ignoreCase = true) ||
+            address.equals(MOCK_ADDRESS_MARKLIFE_P50S, ignoreCase = true)
 
-    fun createTransportIfMock(address: String): LabelPrinterTransport? =
-        if (isMockAddress(address)) {
-            MockSupvanT50Transport(hasRfidChip = address.equals(MOCK_ADDRESS_RFID, ignoreCase = true))
-        } else null
+    fun createTransportIfMock(address: String): LabelPrinterTransport? = when {
+        address.equals(MOCK_ADDRESS_MARKLIFE_P50S, ignoreCase = true) -> MockMarklifeP50Transport()
+        address.equals(MOCK_ADDRESS_RFID, ignoreCase = true) -> MockSupvanT50Transport(hasRfidChip = true)
+        address.equals(MOCK_ADDRESS_NO_CHIP, ignoreCase = true) -> MockSupvanT50Transport(hasRfidChip = false)
+        else -> null
+    }
 }
 
 internal class MockSupvanT50Transport(
@@ -185,5 +216,117 @@ internal class MockSupvanT50Transport(
         isConnected = false
         printing = false
         rxQueue.clear()
+    }
+}
+
+/**
+ * Virtual Marklife P50S BLE transport for hardware-free QA and mock-build testing.
+ * Simulates `FF03` credit notifications (`[0x01, 4]` on connect, `[0x01, 1]` per chunk),
+ * validates 90 B Write-Without-Response chunking, and decompresses the `1F 10` zlib (`CMF=0x28`)
+ * image frame to verify raster geometry end-to-end.
+ */
+internal class MockMarklifeP50Transport(
+    override val hasNotifyChannel: Boolean = true,
+) : LabelPrinterTransport {
+    override val transportKind: TransportKind = TransportKind.MOCK
+    override val maxWriteChunkBytes: Int = 128
+    override val acksDataFrames: Boolean = false
+    override var isConnected: Boolean = false
+
+    private val rxQueue = ArrayDeque<ByteArray>()
+    private val streamBuffer = ByteArrayOutputStream()
+
+    override suspend fun connect(address: String, timeoutMs: Long) {
+        delay(120L)
+        isConnected = true
+        streamBuffer.reset()
+        rxQueue.clear()
+        if (hasNotifyChannel) {
+            rxQueue.addLast(byteArrayOf(MarklifeP50Codec.FLOW_CREDIT_TAG, 4))
+        }
+    }
+
+    override suspend fun write(bytes: ByteArray, withResponse: Boolean) {
+        if (!isConnected) throw PrinterError.Disconnected()
+        if (withResponse) {
+            throw PrinterError.ProtocolRejected("P50S expects Write Without Response")
+        }
+        if (bytes.size > 90) {
+            throw PrinterError.ProtocolRejected("P50S chunk exceeds 90 bytes: ${bytes.size}")
+        }
+        if (!bytes.contentEquals(MarklifeP50Codec.CMD_BLE_COMM_MODE)) {
+            streamBuffer.write(bytes)
+            tryDecodeCompleteJob()
+        }
+        if (hasNotifyChannel) {
+            rxQueue.addLast(byteArrayOf(MarklifeP50Codec.FLOW_CREDIT_TAG, 1))
+        }
+    }
+
+    override suspend fun readNext(timeoutMs: Long): ByteArray? {
+        if (rxQueue.isNotEmpty()) return rxQueue.removeFirst()
+        delay(minOf(timeoutMs, 15L))
+        return if (rxQueue.isNotEmpty()) rxQueue.removeFirst() else null
+    }
+
+    override fun tryReadNext(): ByteArray? =
+        if (rxQueue.isEmpty()) null else rxQueue.removeFirst()
+
+    override fun drainInput() {
+        rxQueue.clear()
+    }
+
+    override suspend fun disconnect() {
+        if (isConnected) {
+            MockLabelPrinterSupport.lastMarklifeDisconnectCount++
+        }
+        isConnected = false
+        rxQueue.clear()
+        streamBuffer.reset()
+    }
+
+    private fun tryDecodeCompleteJob() {
+        val raw = streamBuffer.toByteArray()
+        // Minimum framing: 4 (paper) + 4 (start) + 3 (align) + 10 (img hdr) + 4 (end) + 3 (feed) = 28 B
+        if (raw.size < 28) return
+        if (raw[0] != 0x1F.toByte() || raw[1] != 0x80.toByte() || raw[2] != 0x01.toByte()) return
+        val paperTypeCode = raw[3]
+        // Locate 1F 10 image header at fixed offset 11
+        if (raw[11] != 0x1F.toByte() || raw[12] != 0x10.toByte()) return
+        val widthBytes = ((raw[13].toInt() and 0xFF) shl 8) or (raw[14].toInt() and 0xFF)
+        val heightDots = ((raw[15].toInt() and 0xFF) shl 8) or (raw[16].toInt() and 0xFF)
+        val compressedLen = ((raw[17].toInt() and 0xFF) shl 24) or
+            ((raw[18].toInt() and 0xFF) shl 16) or
+            ((raw[19].toInt() and 0xFF) shl 8) or
+            (raw[20].toInt() and 0xFF)
+        val expectedTotal = 21 + compressedLen + 7
+        if (raw.size < expectedTotal) return
+        val compressed = raw.copyOfRange(21, 21 + compressedLen)
+        if (compressed.isEmpty() || compressed[0] != ZlibWindow10Encoder.ZLIB_CMF) {
+            throw PrinterError.ProtocolRejected("Mock P50S rejected zlib CMF (expected 0x28)")
+        }
+        val expectedRasterSize = widthBytes * heightDots
+        val inflater = Inflater()
+        val decompressed = ByteArray(expectedRasterSize)
+        try {
+            inflater.setInput(compressed)
+            val count = inflater.inflate(decompressed)
+            if (count != expectedRasterSize || !inflater.finished()) {
+                throw PrinterError.ProtocolRejected("Mock P50S zlib inflate size mismatch ($count != $expectedRasterSize)")
+            }
+        } finally {
+            inflater.end()
+        }
+        MockLabelPrinterSupport.lastDecodedMarklifeJob = MockLabelPrinterSupport.DecodedMarklifeJob(
+            paperTypeCode = paperTypeCode,
+            widthBytes = widthBytes,
+            heightDots = heightDots,
+            compressedSize = compressedLen,
+            rasterBytes = decompressed,
+        )
+        // Consume this completed job so multi-copy streams decode cleanly too
+        val remaining = raw.copyOfRange(expectedTotal, raw.size)
+        streamBuffer.reset()
+        if (remaining.isNotEmpty()) streamBuffer.write(remaining)
     }
 }

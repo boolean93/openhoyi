@@ -177,22 +177,21 @@ internal object StudioActionIcons {
                 canvas.drawPath(tray, strokePaint)
             }
             "todayMenu" -> {
-                // Minimalist tasting deck: overlapping front & back rounded bean cards
-                val backCard = android.graphics.Path().apply {
-                    moveTo(6.5f, 6.2f)
-                    lineTo(6.5f, 4.8f)
-                    quadTo(6.5f, 3.2f, 8.1f, 3.2f)
-                    lineTo(18.4f, 3.2f)
-                    quadTo(20.0f, 3.2f, 20.0f, 4.8f)
-                    lineTo(20.0f, 16.4f)
-                    quadTo(20.0f, 18.0f, 18.4f, 18.0f)
-                    lineTo(17.5f, 18.0f)
+                // Minimalist coffee-bean tasting display card: single rounded card frame + centered bean with S-seam
+                strokePaint.strokeWidth = 1.8f
+                canvas.drawRoundRect(RectF(3.5f, 2.8f, 20.5f, 21.2f), 3.0f, 3.0f, strokePaint)
+                canvas.save()
+                canvas.rotate(24f, 12f, 12f)
+                canvas.drawOval(RectF(8.3f, 6.7f, 15.7f, 17.3f), strokePaint)
+                val seamPaint = Paint(strokePaint).apply {
+                    strokeWidth = 1.55f
                 }
-                canvas.drawPath(backCard, strokePaint)
-                canvas.drawRoundRect(RectF(4.0f, 6.2f, 16.8f, 20.8f), 2.2f, 2.2f, strokePaint)
-                canvas.drawLine(4.6f, 11.4f, 16.2f, 11.4f, strokePaint)
-                canvas.drawLine(7.0f, 15.0f, 13.8f, 15.0f, strokePaint)
-                canvas.drawLine(7.0f, 17.8f, 11.6f, 17.8f, strokePaint)
+                val seam = android.graphics.Path().apply {
+                    moveTo(12.2f, 7.0f)
+                    cubicTo(9.8f, 10.2f, 14.2f, 13.8f, 11.8f, 17.0f)
+                }
+                canvas.drawPath(seam, seamPaint)
+                canvas.restore()
             }
         }
         return true
@@ -499,6 +498,7 @@ internal object StudioMorandiPalette {
 
     fun tagForCurve(item: CurveLibraryItem): String {
         if (item.sequenceDocument != null) return "SEQ"
+        if (item.customDocument?.isAdvancedMode == true) return "ADV"
         val preview = CurveStageParameters.preview(item)
         val hasFlow = preview.stages.any { it.unit == CurveStageParameters.Unit.FLOW_ML_PER_SECOND }
         if (hasFlow) return "FLOW"
@@ -507,6 +507,7 @@ internal object StudioMorandiPalette {
 
     fun stagesForCurve(item: CurveLibraryItem): Int {
         item.sequenceDocument?.let { return it.buildRuns().size.coerceAtLeast(1) }
+        item.customDocument?.advancedProfile?.let { return it.stages.size.coerceAtLeast(1) }
         val draft = item.customDocument
         val factory = item.factoryCurve
         val captured = item.controlProfile
@@ -730,14 +731,57 @@ internal class StudioStageBarGraphView(context: Context, private val style: Task
         val fraction: Float,
         val waterLabel: String,
         val footLabel: String,
+        val isBloom: Boolean = false,
     )
 
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val barIdle = if (dark) 0xFF35373E.toInt() else 0xFFC9C9C4.toInt()
     private val barActive = if (dark) Color.WHITE else 0xFF111113.toInt()
+    private val bloomAccent = if (dark) 0xFFF59E0B.toInt() else 0xFFD97706.toInt()
     private val railColor = if (dark) 0x16FFFFFF else 0x16000000
     private var highlighted = -1
-    private val fills = mutableListOf<View>()
+    private val fills = mutableListOf<Pair<View, Boolean>>()
+
+    private fun bloomBarDrawable(): android.graphics.drawable.Drawable = object : android.graphics.drawable.Drawable() {
+        private val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = if (dark) 0x26F59E0B else 0x1AD97706
+        }
+        private val strokeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = resources.displayMetrics.density * 1.2f
+            color = bloomAccent
+            alpha = if (dark) 170 else 150
+        }
+        private val hatchP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = resources.displayMetrics.density
+            color = bloomAccent
+            alpha = if (dark) 75 else 60
+        }
+        private val rect = RectF()
+        private val path = android.graphics.Path()
+        override fun draw(canvas: Canvas) {
+            val r = style.dp(9).toFloat()
+            rect.set(bounds)
+            canvas.drawRoundRect(rect, r, r, fillP)
+            canvas.save()
+            path.reset()
+            path.addRoundRect(rect, r, r, android.graphics.Path.Direction.CW)
+            canvas.clipPath(path)
+            val step = style.dp(8).toFloat()
+            var x = rect.left - rect.height()
+            while (x < rect.right + rect.height()) {
+                canvas.drawLine(x, rect.bottom, x + rect.height(), rect.top, hatchP)
+                x += step
+            }
+            canvas.restore()
+            canvas.drawRoundRect(rect, r, r, strokeP)
+        }
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(cf: android.graphics.ColorFilter?) = Unit
+        @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
 
     init {
         orientation = HORIZONTAL
@@ -749,10 +793,13 @@ internal class StudioStageBarGraphView(context: Context, private val style: Task
         removeAllViews()
         fills.clear()
         if (stages.isEmpty()) return
-        highlighted = if (stages.size > 1) 1 else 0
+        highlighted = stages.withIndex()
+            .firstOrNull { (i, st) -> !st.isBloom && i > 0 }?.index
+            ?: stages.indexOfFirst { !it.isBloom }.takeIf { it >= 0 }
+            ?: 0
         val compact = resources.configuration.smallestScreenWidthDp < 600 ||
             resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        val scrollable = compact && stages.size > 4
+        val scrollable = stages.size > 4 && (compact || stages.size > 6)
         val barAreaHeight = style.dp(if (compact) 128 else 156)
         val container = if (scrollable) {
             LinearLayout(context).apply {
@@ -808,12 +855,16 @@ internal class StudioStageBarGraphView(context: Context, private val style: Task
             }
             val fillHeight = (barAreaHeight * st.fraction.coerceIn(0.24f, 0.94f)).roundToInt()
             val fill = View(context).apply {
-                background = GradientDrawable().apply {
-                    setColor(if (idx == highlighted) barActive else barIdle)
-                    cornerRadius = style.dp(9).toFloat()
+                background = if (st.isBloom) {
+                    bloomBarDrawable()
+                } else {
+                    GradientDrawable().apply {
+                        setColor(if (idx == highlighted) barActive else barIdle)
+                        cornerRadius = style.dp(9).toFloat()
+                    }
                 }
             }
-            fills += fill
+            fills += fill to st.isBloom
             track.addView(fill, FrameLayout.LayoutParams(-1, fillHeight, Gravity.BOTTOM))
             col.addView(track, LayoutParams(-1, barAreaHeight + style.dp(8)).apply { topMargin = style.dp(4) })
 
@@ -829,9 +880,12 @@ internal class StudioStageBarGraphView(context: Context, private val style: Task
             col.addView(foot, LayoutParams(-1, -2))
 
             col.setOnClickListener {
+                if (st.isBloom) return@setOnClickListener
                 highlighted = idx
-                fills.forEachIndexed { i, v ->
-                    (v.background as? GradientDrawable)?.setColor(if (i == highlighted) barActive else barIdle)
+                fills.forEachIndexed { i, (v, bloom) ->
+                    if (!bloom) {
+                        (v.background as? GradientDrawable)?.setColor(if (i == highlighted) barActive else barIdle)
+                    }
                 }
             }
             val colLp = if (scrollable) {
@@ -857,8 +911,8 @@ internal fun StudioDotMatrixView.mirrorText(source: TextView, transform: (String
     })
 }
 
-/** Three explicit lifecycle phases for the Studio live extraction stage stepper. */
-internal enum class StudioStagePhase { IDLE, RUNNING, COMPLETED }
+/** Four explicit lifecycle phases for the Studio live extraction stage stepper. */
+internal enum class StudioStagePhase { IDLE, RUNNING, COMPLETED, ABORTED }
 
 /**
  * Multi-stage 7-row vertical dot-matrix bar chart for Studio live extraction.
@@ -920,12 +974,13 @@ internal class StudioStageStepperView(
         targetFill = when (nextPhase) {
             StudioStagePhase.IDLE -> 0f
             StudioStagePhase.COMPLETED -> 1f
-            StudioStagePhase.RUNNING -> clampedProgress
+            StudioStagePhase.RUNNING, StudioStagePhase.ABORTED -> clampedProgress
         }
         if (stageSwitched) {
             displayedFill = when (nextPhase) {
                 StudioStagePhase.IDLE -> 0f
                 StudioStagePhase.COMPLETED -> 1f
+                StudioStagePhase.ABORTED -> clampedProgress
                 StudioStagePhase.RUNNING -> clampedProgress.coerceAtMost(0.18f)
             }
         }
@@ -974,25 +1029,78 @@ internal class StudioStageStepperView(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val pitch = pitchPx()
+        val maxW = (resources.displayMetrics.widthPixels * maxWidthFraction).roundToInt().coerceAtLeast(1)
+        val h = (7f * pitch + paddingTop + paddingBottom + pitch * 0.35f).roundToInt()
+        if (stageCount > 6) {
+            // Compact continuous segmented bar for 7..20 stages so the top telemetry bar never overflows
+            val compactW = minOf(style.dp(156), maxW)
+            setMeasuredDimension(resolveSize(compactW, widthMeasureSpec), resolveSize(h, heightMeasureSpec))
+            return
+        }
         val cols = colsPerPillar()
         val totalCols = stageCount * cols + (stageCount - 1) * gapUnits()
         val naturalW = (totalCols * pitch + paddingLeft + paddingRight + pitch * 0.4f).roundToInt()
-        val maxW = (resources.displayMetrics.widthPixels * maxWidthFraction).roundToInt().coerceAtLeast(1)
         val w = naturalW.coerceAtMost(maxW)
-        val h = (7f * pitch + paddingTop + paddingBottom + pitch * 0.35f).roundToInt()
         setMeasuredDimension(resolveSize(w, widthMeasureSpec), resolveSize(h, heightMeasureSpec))
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val availW = (width - paddingLeft - paddingRight).coerceAtLeast(1).toFloat()
+        val availH = (height - paddingTop - paddingBottom).coerceAtLeast(1).toFloat()
+        val dotColor = if (dark) Color.WHITE else Color.BLACK
+        val dimAlpha = 36
+
+        if (stageCount > 6) {
+            val barH = style.dp(7).toFloat().coerceAtMost(availH * 0.55f)
+            val top = paddingTop + (availH - barH) / 2f
+            val bottom = top + barH
+            val gap = style.dp(2).toFloat()
+            val segW = ((availW - gap * (stageCount - 1)) / stageCount.toFloat()).coerceAtLeast(style.dp(3).toFloat())
+            val radius = barH / 2f
+            val completedBefore = when (phase) {
+                StudioStagePhase.IDLE -> 0
+                StudioStagePhase.RUNNING, StudioStagePhase.ABORTED -> activeIndex.coerceIn(0, stageCount)
+                StudioStagePhase.COMPLETED -> stageCount
+            }
+            fillPaint.color = dotColor
+            val rect = RectF()
+            for (s in 0 until stageCount) {
+                val x0 = paddingLeft + s * (segW + gap)
+                val x1 = (x0 + segW).coerceAtMost(paddingLeft + availW)
+                if (x1 <= x0) continue
+                rect.set(x0, top, x1, bottom)
+                val isCompleted = phase == StudioStagePhase.COMPLETED ||
+                    ((phase == StudioStagePhase.RUNNING || phase == StudioStagePhase.ABORTED) && s < completedBefore)
+                val isActive = (phase == StudioStagePhase.RUNNING || phase == StudioStagePhase.ABORTED) && s == activeIndex
+                when {
+                    isCompleted -> {
+                        fillPaint.alpha = if (dark) 236 else 228
+                        canvas.drawRoundRect(rect, radius, radius, fillPaint)
+                    }
+                    isActive -> {
+                        fillPaint.alpha = dimAlpha
+                        canvas.drawRoundRect(rect, radius, radius, fillPaint)
+                        val fillW = (x1 - x0) * displayedFill.coerceIn(0.25f, 1f)
+                        rect.set(x0, top, x0 + fillW, bottom)
+                        fillPaint.alpha = if (phase == StudioStagePhase.ABORTED) 150 else 245
+                        canvas.drawRoundRect(rect, radius, radius, fillPaint)
+                    }
+                    else -> {
+                        fillPaint.alpha = dimAlpha
+                        canvas.drawRoundRect(rect, radius, radius, fillPaint)
+                    }
+                }
+            }
+            return
+        }
+
         val pitch = pitchPx()
         val cols = colsPerPillar()
         val segW = cols * pitch
         val segGap = gapUnits() * pitch
         val totalW = stageCount * segW + (stageCount - 1) * segGap
         val totalH = 7f * pitch
-        val availW = (width - paddingLeft - paddingRight).coerceAtLeast(1).toFloat()
-        val availH = (height - paddingTop - paddingBottom).coerceAtLeast(1).toFloat()
         val scale = minOf(1f, availW / totalW.coerceAtLeast(1f), availH / totalH.coerceAtLeast(1f))
         val p = pitch * scale
         val sw = cols * p
@@ -1000,13 +1108,11 @@ internal class StudioStageStepperView(
         val xStart = paddingLeft.toFloat()
         val y0 = paddingTop + ((availH - 7f * p) / 2f).coerceAtLeast(0f)
 
-        val dotColor = if (dark) Color.WHITE else Color.BLACK
-        val dimAlpha = 32
         val dimR = p * 0.31f
         val litR = p * if (dark) 0.415f else 0.435f
         val completedBefore = when (phase) {
             StudioStagePhase.IDLE -> 0
-            StudioStagePhase.RUNNING -> activeIndex.coerceIn(0, stageCount)
+            StudioStagePhase.RUNNING, StudioStagePhase.ABORTED -> activeIndex.coerceIn(0, stageCount)
             StudioStagePhase.COMPLETED -> stageCount
         }
         val activeFillRows = (displayedFill.coerceIn(0f, 1f) * 7f).coerceAtLeast(0.65f)
@@ -1014,12 +1120,13 @@ internal class StudioStageStepperView(
         fillPaint.color = dotColor
         for (s in 0 until stageCount) {
             val sx = xStart + s * (sw + sg)
-            val isCompleted = phase == StudioStagePhase.COMPLETED || (phase == StudioStagePhase.RUNNING && s < completedBefore)
+            val isCompleted = phase == StudioStagePhase.COMPLETED ||
+                ((phase == StudioStagePhase.RUNNING || phase == StudioStagePhase.ABORTED) && s < completedBefore)
             val isActive = phase == StudioStagePhase.RUNNING && s == activeIndex
+            val isAbortedStage = phase == StudioStagePhase.ABORTED && s == activeIndex
 
             for (row in 0 until 7) {
                 val cy = y0 + row * p + p * 0.5f
-                // Bottom-up row index: bottom row = 0, top row = 6
                 val fromBottom = 6 - row
                 for (col in 0 until cols) {
                     val cx = sx + col * p + p * 0.5f
@@ -1027,6 +1134,11 @@ internal class StudioStageStepperView(
                         isCompleted -> {
                             fillPaint.alpha = if (dark) 238 else 232
                             canvas.drawCircle(cx, cy, litR, fillPaint)
+                        }
+                        isAbortedStage -> {
+                            val rowFill = (activeFillRows - fromBottom.toFloat()).coerceIn(0f, 1f)
+                            fillPaint.alpha = if (rowFill > 0f) (if (dark) 160 else 155) else dimAlpha
+                            canvas.drawCircle(cx, cy, if (rowFill > 0f) litR * 0.92f else dimR, fillPaint)
                         }
                         isActive -> {
                             val rowFill = (activeFillRows - fromBottom.toFloat()).coerceIn(0f, 1f)
@@ -1102,6 +1214,7 @@ internal class StudioLiveTelemetryPanel(
     private val stageStepper: StudioStageStepperView
     private val manualModeDetail: TextView
     private var renderedStages: Triple<Int, Int, StudioStagePhase>? = null
+    private var renderedStageCaptionOverride: String? = null
     private var renderedManualLeverMode: Boolean? = null
 
     init {
@@ -1189,6 +1302,7 @@ internal class StudioLiveTelemetryPanel(
         phase: StudioStagePhase,
         stageProgress: Float,
         pureManualLeverActive: Boolean,
+        stageCaptionOverride: String? = null,
     ) {
         val spec = StudioManualHeaderPresentation.resolve(compact, pureManualLeverActive)
         if (!spec.showStepper) {
@@ -1223,8 +1337,14 @@ internal class StudioLiveTelemetryPanel(
         val clamped = total.coerceIn(1, 20)
         stageStepper.present(clamped, activeIndex, phase, stageProgress)
         val key = Triple(clamped, activeIndex, phase)
-        if (renderedStages == key) return
+        if (renderedStages == key && renderedStageCaptionOverride == stageCaptionOverride) return
         renderedStages = key
+        renderedStageCaptionOverride = stageCaptionOverride
+        if (!stageCaptionOverride.isNullOrBlank()) {
+            stageCaption.text = stageCaptionOverride
+            stageCaption.setTextColor(if (phase == StudioStagePhase.RUNNING) style.ink else style.muted)
+            return
+        }
         when (phase) {
             StudioStagePhase.IDLE -> {
                 stageCaption.text = context.getString(R.string.studio_stage_idle, clamped)
@@ -1237,6 +1357,11 @@ internal class StudioLiveTelemetryPanel(
             }
             StudioStagePhase.COMPLETED -> {
                 stageCaption.text = context.getString(R.string.studio_stage_completed, clamped)
+                stageCaption.setTextColor(style.muted)
+            }
+            StudioStagePhase.ABORTED -> {
+                val current = (activeIndex + 1).coerceIn(1, clamped)
+                stageCaption.text = context.getString(R.string.studio_stage_aborted, current, clamped)
                 stageCaption.setTextColor(style.muted)
             }
         }
@@ -1253,6 +1378,7 @@ internal class StudioLiveTelemetryPanel(
         stagePhase: StudioStagePhase = StudioStagePhase.IDLE,
         stageProgress: Float = 0f,
         pureManualLeverActive: Boolean = false,
+        stageCaptionOverride: String? = null,
     ) {
         val timeText = elapsedSeconds?.let { sec ->
             String.format(Locale.ROOT, "%02d:%02d", (sec / 60).coerceAtMost(99), sec % 60)
@@ -1268,7 +1394,7 @@ internal class StudioLiveTelemetryPanel(
         pressureDots.value = pressureText
         weightDots.value = weightText
         tempDots.value = cleanTemp
-        renderStages(stageCount, activeStageIndex, stagePhase, stageProgress, pureManualLeverActive)
+        renderStages(stageCount, activeStageIndex, stagePhase, stageProgress, pureManualLeverActive, stageCaptionOverride)
     }
 }
 

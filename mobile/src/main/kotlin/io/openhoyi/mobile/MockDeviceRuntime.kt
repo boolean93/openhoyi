@@ -62,6 +62,7 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
     private var singleFwState = 1 // 1=stage1, 2=bloom, 3=stage2, 4=stage3, 5=stage4
     private var singleStageElapsedMs = 0L
     private var singleWaterTenths = 0.0
+    private var singleHotSwitchPriorWaterTenths = 0.0
     private var singleV1ActualTenths = 0.0
     private var singlePressureTenths = 0.0
     private var singleWeightHundredths = 0.0
@@ -88,6 +89,7 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
         singleFwState = 1
         singleStageElapsedMs = 0L
         singleWaterTenths = 0.0
+        singleHotSwitchPriorWaterTenths = 0.0
         singleV1ActualTenths = 0.0
         singlePressureTenths = 0.0
         singleWeightHundredths = 0.0
@@ -100,6 +102,28 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
         if (parameters != null) {
             brewTemperatureHundredths = parameters.temperatureC * 100 + settings.brewCompensationTenthsC * 10
         }
+    }
+
+    /**
+     * Simulates real STM32 firmware 0x02 hot-switching while active:
+     * - Resets raw `startedAtMs` (`0x80` `elapsedSeconds`) and raw `singleWaterTenths` (`0x80` water) to 0
+     *   so [HotSwitchExecutionController] stitching is exercised faithfully in Mock mode.
+     * - Preserves physical pressure continuity and cumulative cup beverage weight (zero decompression!).
+     */
+    fun hotSwitch(now: Long, parameters: io.openhoyi.protocol.StartParameters) {
+        if (shotState != ExtractionState.RUNNING) return
+        singleHotSwitchPriorWaterTenths += singleWaterTenths
+        singleCurveParameters = parameters
+        startedAtMs = now
+        lastShotElapsedMs = 0L
+        singleLastSampleMs = now
+        singleStageElapsedMs = 0L
+        singleWaterTenths = 0.0
+        singleV1ActualTenths = 0.0
+        val isBloomHotSwitch = parameters.preinfusionSeconds > 0 &&
+            parameters.firstDurationSeconds == 0 &&
+            (parameters.firstFlowTenths == 0 || parameters.firstFlowTenths == 10)
+        singleFwState = if (isBloomHotSwitch) 2 else 1
     }
 
     fun startSequencePour(now: Long, parameters: io.openhoyi.protocol.StartParameters, firstPour: Boolean) {
@@ -463,19 +487,20 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
                     }
                 }
             }
-            if (elapsedMs >= 45_000L && shotState == ExtractionState.RUNNING) stop()
+            if (elapsedMs >= 120_000L && shotState == ExtractionState.RUNNING) stop()
 
             // Beverage weight lags puck wetting (~14 mL absorption before cup drops begin).
+            val cumulativeWaterTenths = singleHotSwitchPriorWaterTenths + singleWaterTenths
             val yieldRatio = if (p.variableFlowLogic) 0.84 else 0.68
             val wetOffsetTenths = if (p.variableFlowLogic) 80.0 else 140.0
-            val equilibriumHg = ((singleWaterTenths - wetOffsetTenths).coerceAtLeast(0.0) * 10.0 * yieldRatio)
+            val equilibriumHg = ((cumulativeWaterTenths - wetOffsetTenths).coerceAtLeast(0.0) * 10.0 * yieldRatio)
             val deltaHg = (equilibriumHg - singleWeightHundredths).coerceAtLeast(0.0)
             singleWeightHundredths += deltaHg * (dtMs / 1_100.0).coerceAtMost(1.0)
             idleWeightHundredths = singleWeightHundredths.toInt()
         }
 
         val extracting = shotState == ExtractionState.RUNNING
-        val instantScaleFlowHg = if (extracting && !inBloom && singleWaterTenths > 120.0) {
+        val instantScaleFlowHg = if (extracting && !inBloom && (singleHotSwitchPriorWaterTenths + singleWaterTenths) > 120.0) {
             (currentFlowTenths * 7).coerceIn(10, 450)
         } else 0
         val coffee = if (extracting) ExtractionTelemetry(

@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="home_today_menu_short">豆单</string>
+    <string name="today_menu_card_grind_label">研磨</string>
+    <string name="today_menu_detail_reference_grind">参考研磨</string>
+    <string name="today_menu_detail_next_adjustment">下杯调整：%1$s</string>
+    <string name="today_menu_grind_source_frequent">近期常用 · %1$d次</string>
+    <string name="today_menu_grind_source_satisfied">近期满意</string>
+    <string name="today_menu_grind_source_recent">上次记录</string>
+    <string name="today_menu_grind_source_initial">参考刻度</string>
+    <string name="today_menu_manage_show_grind">卡片显示研磨度</string>
+    <string name="today_menu_manage_show_grind_hint">关闭后仅在点击详情时展示参考研磨</string>
+    <string name="bean_v3_initial_grind">起始参考研磨度</string>
+    <string name="bean_v3_initial_grind_hint">如 1.8 / 22 格</string>
+    <string name="bean_v3_initial_grind_helper">可选，开袋前可先记烘焙商建议刻度，有实战萃取笔记后以统计为准</string>
     <string name="today_menu_manage_batch_number">批次 #%1$d</string>
     <string name="today_menu_manage_hold_section">在途 / 冷冻豆（%1$d）</string>
     <string name="today_menu_manage_hold_section_shown">在途 / 冷冻豆（%1$d · 已展示 %2$d）</string>

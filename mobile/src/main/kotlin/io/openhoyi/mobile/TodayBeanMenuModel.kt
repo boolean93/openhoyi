@@ -22,6 +22,8 @@ internal class TodayMenuPreferences(private val storage: Storage) {
         fun writeHiddenBatchIds(ids: Set<String>): Boolean
         fun readShownHoldBatchIds(): Set<String> = emptySet()
         fun writeShownHoldBatchIds(ids: Set<String>): Boolean = true
+        fun readShowCardGrind(): Boolean = true
+        fun writeShowCardGrind(show: Boolean): Boolean = true
         fun readSharedShopSignature(): String? = null
     }
 
@@ -95,11 +97,20 @@ internal class TodayMenuPreferences(private val storage: Storage) {
         return emptySet()
     }
 
+    fun showCardGrind(): Boolean =
+        runCatching { storage.readShowCardGrind() }.getOrDefault(true)
+
+    fun setShowCardGrind(show: Boolean): Boolean {
+        runCatching { storage.writeShowCardGrind(show) }
+        return show
+    }
+
     companion object {
         const val PREFS_NAME = "today_bean_menu"
         const val KEY_BAR_SIGNATURE = "bar_signature"
         const val KEY_HIDDEN_BATCH_IDS = "hidden_batch_ids"
         const val KEY_SHOWN_HOLD_BATCH_IDS = "shown_hold_batch_ids"
+        const val KEY_SHOW_CARD_GRIND = "show_card_grind"
         const val SHARED_SHOP_SIGNATURE_PREFS = "shot_print_preferences"
         const val KEY_SHARED_SHOP_SIGNATURE = "shop_signature"
         const val DEFAULT_BAR_SIGNATURE = "HOYI BAR"
@@ -138,6 +149,12 @@ internal class TodayMenuPreferences(private val storage: Storage) {
 
                 override fun writeShownHoldBatchIds(ids: Set<String>): Boolean =
                     prefs.edit().putStringSet(KEY_SHOWN_HOLD_BATCH_IDS, HashSet(ids)).commit()
+
+                override fun readShowCardGrind(): Boolean =
+                    prefs.getBoolean(KEY_SHOW_CARD_GRIND, true)
+
+                override fun writeShowCardGrind(show: Boolean): Boolean =
+                    prefs.edit().putBoolean(KEY_SHOW_CARD_GRIND, show).commit()
 
                 override fun readSharedShopSignature(): String? =
                     sharedPrintPrefs.getString(KEY_SHARED_SHOP_SIGNATURE, null)
@@ -568,9 +585,10 @@ internal object BeanNoteFilter {
 
 /**
  * Display-safe tasting model for「今日豆单」v8.
- * Strictly excludes inventory/back-office values (balanceMg, defaultDoseMg, lastGrind, priceCents,
+ * Strictly excludes inventory/back-office values (balanceMg, defaultDoseMg, priceCents,
  * lotCode, curve display name) from presentation. Only [defaultCurveId] is retained solely as an
- * opaque Intent extra for launching BeanPreparationActivity.
+ * opaque Intent extra for launching BeanPreparationActivity; [grindRecommendation] and
+ * [latestNextAdjustment] carry barista reference grind info (card visibility toggleable in Manage).
  */
 internal data class TodayBeanMenuItem(
     val batchId: String,
@@ -607,6 +625,8 @@ internal data class TodayBeanMenuItem(
     val rescuedRoastLevel: String = "",
     val batchVersionTag: String = "",
     val storageStatus: String = BeanMetadataStore.STATUS_STOCK,
+    val grindRecommendation: BeanGrindRecommendation.Result? = null,
+    val latestNextAdjustment: String? = null,
 ) {
     val hasMenuPhase: Boolean
         get() = daysSinceRoast != null && phase in MENU_VISIBLE_PHASES
@@ -678,6 +698,12 @@ internal object TodayBeanMenuLogic {
         GONE,
     }
 
+    enum class CardGrindRowVisibility {
+        VISIBLE,
+        INVISIBLE_PLACEHOLDER,
+        GONE,
+    }
+
     enum class CoverBottomBadge {
         LAST_CUP,
         RESTING,
@@ -734,11 +760,24 @@ internal object TodayBeanMenuLogic {
         else -> PhaseRowVisibility.GONE
     }
 
+    fun cardGrindRowVisibility(
+        showCardGrind: Boolean,
+        hasGrind: Boolean,
+        reserveBaselineSpace: Boolean,
+    ): CardGrindRowVisibility = when {
+        !showCardGrind -> CardGrindRowVisibility.GONE
+        hasGrind -> CardGrindRowVisibility.VISIBLE
+        reserveBaselineSpace -> CardGrindRowVisibility.INVISIBLE_PLACEHOLDER
+        else -> CardGrindRowVisibility.GONE
+    }
+
     data class BatchSource(
         val balance: BatchBalance,
         val beanMeta: BeanMetadataStore.Metadata,
         val batchMeta: BeanMetadataStore.BatchMetadata,
         val resolvedDefaultCurveId: String? = null,
+        val grindRecommendation: BeanGrindRecommendation.Result? = null,
+        val latestNextAdjustment: String? = null,
     )
 
     sealed interface BrewReturnAction {
@@ -770,6 +809,7 @@ internal object TodayBeanMenuLogic {
         balanceMg: Long,
         batchMeta: BeanMetadataStore.BatchMetadata,
     ): Boolean {
+        if (batchMeta.deleted) return false
         if (balanceMg <= 0L) return false
         val status = BeanMetadataStore.effectiveStorageStatus(batchMeta)
         return isHoldStatus(status)
@@ -779,6 +819,7 @@ internal object TodayBeanMenuLogic {
         balanceMg: Long,
         batchMeta: BeanMetadataStore.BatchMetadata,
     ): Boolean {
+        if (batchMeta.deleted) return false
         if (batchMeta.archived) return false
         if (balanceMg <= 0L) return false
         val status = BeanMetadataStore.effectiveStorageStatus(batchMeta)
@@ -1249,6 +1290,8 @@ internal object TodayBeanMenuLogic {
                 rescuedRoastLevel = rescued.roastLevel,
                 batchVersionTag = rescued.batchVersionTag,
                 storageStatus = storageStatus,
+                grindRecommendation = src.grindRecommendation,
+                latestNextAdjustment = src.latestNextAdjustment,
             )
         }
 

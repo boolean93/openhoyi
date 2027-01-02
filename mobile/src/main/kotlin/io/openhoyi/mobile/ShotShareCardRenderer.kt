@@ -322,17 +322,53 @@ internal object ShotShareCardRenderer {
         }
     }
 
-    /** Exports raw shot samples as standard UTF-8 CSV. */
-    fun formatShotCsv(points: List<ShotPoint>): String = buildString {
-        appendLine("elapsed_s,pressure_bar,water_flow_ml_s,weight_g,scale_flow_g_s,temperature_c")
-        points.filter { it.elapsedMs >= 0L }.forEach { pt ->
+    /**
+     * Exports raw shot samples as standard UTF-8 CSV.
+     * Always preserves the canonical first 6 columns; safely appends optional beverage weight,
+     * stage index, and lever opening columns when present so legacy 6-column parsers stay intact.
+     */
+    fun formatShotCsv(
+        points: List<ShotPoint>,
+        stageMarkers: List<ShotStageMarker> = emptyList(),
+    ): String = buildString {
+        val valid = points.filter { it.elapsedMs >= 0L }
+        val includeBeverage = valid.any { it.beverageHundredthsGram != null }
+        val sortedMarkers = stageMarkers.filter { it.elapsedMs >= 0L }.sortedBy { it.elapsedMs }
+        val includeStage = sortedMarkers.isNotEmpty()
+        val includeLever = valid.any { it.leverOpeningPercent != null }
+
+        val header = buildList {
+            add("elapsed_s")
+            add("pressure_bar")
+            add("water_flow_ml_s")
+            add("weight_g")
+            add("scale_flow_g_s")
+            add("temperature_c")
+            if (includeBeverage) add("beverage_weight_g")
+            if (includeStage) add("stage")
+            if (includeLever) add("lever_opening_pct")
+        }
+        appendLine(header.joinToString(","))
+
+        valid.forEach { pt ->
             val sec = String.format(Locale.US, "%.2f", pt.elapsedMs / 1000f)
             val pressure = pt.chartPressureBar?.takeIf { it >= 0f }?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
             val water = if (pt.brewing == false) "" else String.format(Locale.US, "%.2f", pt.machineFlowTenthsMlPerSecond / 10f)
             val weight = pt.weightHundredthsGram?.let { String.format(Locale.US, "%.2f", it / 100f) }.orEmpty()
             val scaleFlow = pt.scaleFlowHundredths?.let { String.format(Locale.US, "%.2f", it / 100f) }.orEmpty()
             val temp = pt.displayTemperatureC.takeIf { it in 40f..120f }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()
-            appendLine("$sec,$pressure,$water,$weight,$scaleFlow,$temp")
+            val cols = mutableListOf(sec, pressure, water, weight, scaleFlow, temp)
+            if (includeBeverage) {
+                cols += pt.beverageHundredthsGram?.let { String.format(Locale.US, "%.2f", it / 100f) }.orEmpty()
+            }
+            if (includeStage) {
+                val activeStage = sortedMarkers.lastOrNull { it.elapsedMs <= pt.elapsedMs }?.stageNumber
+                cols += activeStage?.toString().orEmpty()
+            }
+            if (includeLever) {
+                cols += pt.leverOpeningPercent?.toString().orEmpty()
+            }
+            appendLine(cols.joinToString(","))
         }
     }
 
@@ -558,6 +594,54 @@ internal object ShotShareCardRenderer {
                 }
             }
             return path
+        }
+
+        // Stage-cut vertical dashed markers (advanced hot-switch & sequence pours)
+        if (model.stageMarkersMs.isNotEmpty()) {
+            val markerLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                color = ColorUtils.setAlphaComponent(palette.muted, if (palette.dark) 160 else 130)
+                strokeWidth = 2f
+                pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
+            }
+            val chipFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = ColorUtils.setAlphaComponent(palette.cardFill, 238)
+            }
+            val chipStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                color = palette.cardBorder
+                strokeWidth = 1.5f
+            }
+            val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.muted
+                textSize = 19f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                fontFeatureSettings = "tnum"
+            }
+            val tagFm = tagPaint.fontMetrics
+            val chipTop = plotTop + 4f
+            val chipH = (tagFm.descent - tagFm.ascent) + 8f
+            val tagBaseline = chipTop + chipH / 2f - (tagFm.ascent + tagFm.descent) / 2f
+            var lastTagRight = Float.NEGATIVE_INFINITY
+            model.stageMarkersMs.forEachIndexed { idx, ms ->
+                val sec = ms / 1000f
+                if (sec in 0f..maxTime) {
+                    val mx = xFor(sec)
+                    canvas.drawLine(mx, plotTop, mx, plotBottom, markerLinePaint)
+                    val tag = "#${idx + 1}"
+                    val tagW = tagPaint.measureText(tag)
+                    val chipW = tagW + 14f
+                    val chipLeft = (mx + 5f).coerceAtLeast(plotLeft + 4f)
+                    if (chipLeft >= lastTagRight + 6f && chipLeft + chipW <= plotRight - 4f) {
+                        val rect = RectF(chipLeft, chipTop, chipLeft + chipW, chipTop + chipH)
+                        canvas.drawRoundRect(rect, 7f, 7f, chipFillPaint)
+                        canvas.drawRoundRect(rect, 7f, 7f, chipStrokePaint)
+                        canvas.drawText(tag, chipLeft + 7f, tagBaseline, tagPaint)
+                        lastTagRight = chipLeft + chipW
+                    }
+                }
+            }
         }
 
         // Pressure soft area gradient fill

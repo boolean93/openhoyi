@@ -39,6 +39,10 @@ class CurveEditorActivity : ThemedActivity() {
     private var selectedCategory: String? = null
     private var selectedStageIndex = 0
     private var advancedExpanded = false
+    private var advancedMode = false
+    private var advancedProfile = AdvancedCurveCatalog.templates().first().profile
+    private var advancedTempC = 93
+    private var advancedStageIndex = 0
     private var manualEdit: CustomCurveStore.ManualEdit? = null
     private var sourceDocument: CustomCurveDocument? = null
 
@@ -81,8 +85,13 @@ class CurveEditorActivity : ThemedActivity() {
                 listOf(CustomCurveDocument.Stage(30, 150), CustomCurveDocument.Stage(90, 400)),
             )
             localSource -> manualEdit?.document ?: store.find(sourceId)
-            else -> (application as MobileApplication).curves.find(sourceId)?.takeIf { it.factoryCurve != null }
-                ?.let { item -> runCatching { CustomCurveDocument.fromLibraryItem(item, draftId) }.getOrNull() }
+            else -> (application as MobileApplication).curves.find(sourceId)?.let { item ->
+                when {
+                    item.customDocument?.isBuiltInPreset == true -> item.customDocument.copy(id = draftId)
+                    item.factoryCurve != null -> runCatching { CustomCurveDocument.fromLibraryItem(item, draftId) }.getOrNull()
+                    else -> null
+                }
+            }
         }
         if (source == null) {
             HoyiUi.label(this, body, getString(if (aiRequested) R.string.ai_curve_editor_expired else R.string.profiles_missing), 17)
@@ -109,55 +118,149 @@ class CurveEditorActivity : ThemedActivity() {
         selectedStageIndex = savedInstanceState?.getInt("selectedStageIndex") ?: 0
         advancedExpanded = savedInstanceState?.getBoolean("advancedExpanded") ?: false
         stageCount = savedInstanceState?.getInt("stageCount") ?: source.stages.size
+        advancedMode = savedInstanceState?.getBoolean("advancedMode") ?: source.isAdvancedMode
+        advancedProfile = savedInstanceState?.getString("advancedProfileJson")?.let { raw ->
+            runCatching { AdvancedCurveProfile.fromJson(org.json.JSONObject(raw)) }.getOrNull()
+        } ?: source.advancedProfile ?: AdvancedCurveMapper.fromTraditional(source)
+        advancedTempC = savedInstanceState?.getInt("advancedTempC") ?: source.temperatureC
+        advancedStageIndex = savedInstanceState?.getInt("advancedStageIndex") ?: 0
 
         val sections = TaskCurveEditorForm(this, body, style)
         form = sections
 
-        // 1. Header editable title + Category pill
+        // 1. Header editable title + subtle edit pen + inline App-only/Lever badge (wide) + Category pill
+        val density = resources.displayMetrics.density
         val name = EditText(this).apply {
             id = View.generateViewId()
             inputType = InputType.TYPE_CLASS_TEXT
             style.input(this, "curve-editor", "name")
             background = null
             backgroundTintList = null
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (sections.wideLandscape) 22f else 20f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (sections.wideLandscape) 22f else 19f)
             typeface = TaskTypography.face(this@CurveEditorActivity, 700)
-            if (android.os.Build.VERSION.SDK_INT >= 28) setLineHeight(AppTextUnits.pixels(resources, 30f).toInt())
-            setPaddingRelative(0, style.dp(6), style.dp(8), style.dp(6))
+            if (android.os.Build.VERSION.SDK_INT >= 28) setLineHeight(AppTextUnits.pixels(resources, 28f).toInt())
+            setPaddingRelative(0, style.dp(6), style.dp(4), style.dp(6))
             minimumHeight = style.dp(48); minHeight = style.dp(48)
             setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setHorizontallyScrolling(true)
             hint = getString(R.string.profiles_name)
             contentDescription = getString(R.string.profiles_name)
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             setSelectAllOnFocus(true)
         }
-        sections.metadata[0].addView(name, LinearLayout.LayoutParams(-1, -2))
+        val editPenView = android.widget.ImageView(this).apply {
+            setImageDrawable(
+                StudioOpticalIconDrawable(
+                    kind = StudioOpticalIconDrawable.Kind.EDIT_PEN,
+                    color = style.visual.muted,
+                    sizePx = style.dp(14),
+                    strokeWidthPx = 1.5f * density,
+                ),
+            )
+            scaleType = android.widget.ImageView.ScaleType.CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnClickListener {
+                name.requestFocus()
+                name.setSelection(name.text?.length ?: 0)
+            }
+        }
+        // Keep rename pencil snug 6dp after the curve title (wrap_content when short, ellipsize name when long),
+        // while the container fills remaining width so the App-only badge stays grouped on the right.
+        val titleWithPen = object : LinearLayout(this) {
+            init {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+            }
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val availW = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && availW > 0 && childCount == 2) {
+                    val pen = getChildAt(1)
+                    val penLp = pen.layoutParams as MarginLayoutParams
+                    pen.measure(
+                        MeasureSpec.makeMeasureSpec(penLp.width.coerceAtLeast(0), MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(penLp.height.coerceAtLeast(0), MeasureSpec.EXACTLY),
+                    )
+                    val maxNameW = (availW - pen.measuredWidth - penLp.marginStart - penLp.marginEnd).coerceAtLeast(0)
+                    val nameChild = getChildAt(0)
+                    nameChild.measure(
+                        MeasureSpec.makeMeasureSpec(maxNameW, MeasureSpec.AT_MOST),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                    )
+                    val h = maxOf(nameChild.measuredHeight, pen.measuredHeight) + paddingTop + paddingBottom
+                    setMeasuredDimension(
+                        resolveSize(availW + paddingLeft + paddingRight, widthMeasureSpec),
+                        resolveSize(h, heightMeasureSpec),
+                    )
+                } else {
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }
+        }
+        titleWithPen.addView(name, LinearLayout.LayoutParams(-2, -2))
+        titleWithPen.addView(editPenView, LinearLayout.LayoutParams(style.dp(24), style.dp(36)).apply {
+            marginStart = style.dp(6)
+            marginEnd = style.dp(4)
+        })
+        sections.metadata[0].addView(titleWithPen, LinearLayout.LayoutParams(0, -2, 1f))
+        val headerExecutionTag = if (sections.wideLandscape) {
+            Button(this).apply {
+                tag = "product/form/curve-editor/advanced-app-only"
+                isAllCaps = false
+                stateListAnimator = null
+                elevation = 0f
+                setSingleLine(true)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = TaskTypography.face(this@CurveEditorActivity, 500)
+                setTextColor(style.visual.muted)
+                minHeight = style.dp(30); minimumHeight = style.dp(30)
+                minWidth = 0; minimumWidth = 0
+                background = style.visual.shape(style.visual.surface, true, 999)
+                keepOwnBackdropTreatment()
+            }.also {
+                sections.metadata[0].addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(4) })
+            }
+        } else null
         fields["name"] = name
         originalInput["name"] = source.name
         name.setText(savedInstanceState?.getString("name") ?: source.name)
 
         val categoryChoices = listOf<String?>(null, "浅烘", "中烘", "深烘", "超萃")
+        val categoryChevron = StudioOpticalIconDrawable(
+            kind = StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
+            color = style.visual.muted,
+            sizePx = style.dp(12),
+            strokeWidthPx = 1.5f * density,
+        )
         val categoryChip = Button(this).apply {
             tag = "product/form/curve-editor/category"
             isAllCaps = false
             stateListAnimator = null
             elevation = 0f
-            includeFontPadding = false
-            gravity = Gravity.CENTER
+            setSingleLine(true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = TaskTypography.face(this@CurveEditorActivity, 500)
             setTextColor(style.visual.ink)
             minimumHeight = style.dp(36); minHeight = style.dp(36)
             minWidth = 0; minimumWidth = 0
-            setPadding(style.dp(12), style.dp(4), style.dp(12), style.dp(4))
             background = style.visual.shape(style.visual.surface, true, 999)
+            OpticalTextCentering.centerPillButtonWithIcons(
+                view = this,
+                padStartPx = style.dp(12),
+                padTopPx = style.dp(5),
+                padEndPx = style.dp(10),
+                padBottomPx = style.dp(5),
+                endIcon = categoryChevron,
+                iconGapPx = style.dp(5),
+                gravity = Gravity.CENTER,
+            )
             keepOwnBackdropTreatment()
         }
         sections.headerCategoryHost.addView(categoryChip, LinearLayout.LayoutParams(-2, -2))
         fun renderCategoryChip() {
             val display = selectedCategory ?: getString(R.string.curve_editor_category_uncategorized)
-            categoryChip.text = "$display ▾"
+            categoryChip.text = display
             categoryChip.contentDescription = getString(R.string.curve_editor_category_label, display)
         }
         renderCategoryChip()
@@ -282,24 +385,29 @@ class CurveEditorActivity : ThemedActivity() {
                 setPadding(style.dp(1), 0, style.dp(2), 0)
             }
 
-            val btnSize = style.dp(if (primaryMetric) 34 else 30)
-            fun circleBtn(symbol: String, descRes: Int, sign: Int) = Button(this).apply {
-                text = symbol
-                isAllCaps = false
-                stateListAnimator = null
-                elevation = 0f
-                includeFontPadding = false
-                gravity = Gravity.CENTER
+            val btnSize = style.dp(if (primaryMetric) 36 else 32)
+            fun circleBtn(kind: StudioOpticalIconDrawable.Kind, descRes: Int, sign: Int) = android.widget.ImageButton(this).apply {
+                setImageDrawable(
+                    StudioOpticalIconDrawable(
+                        kind = kind,
+                        color = style.visual.ink,
+                        sizePx = style.dp(if (primaryMetric) 16 else 14),
+                        strokeWidthPx = 1.7f * density,
+                    ),
+                )
+                scaleType = android.widget.ImageView.ScaleType.CENTER
                 isFocusable = false
                 isFocusableInTouchMode = false
                 contentDescription = getString(descRes)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (primaryMetric) 17f else 15f)
-                typeface = TaskTypography.face(this@CurveEditorActivity, 500)
-                setTextColor(style.visual.ink)
                 setPadding(0, 0, 0, 0)
-                minWidth = btnSize; minimumWidth = btnSize
-                minHeight = btnSize; minimumHeight = btnSize
-                background = style.visual.shape(style.visual.page, true, 999)
+                minimumWidth = btnSize
+                minimumHeight = btnSize
+                val fill = style.visual.shape(style.visual.page, true, 999)
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(wallpaperTint(style.visual.ink, 28)),
+                    fill,
+                    fill,
+                )
                 keepOwnBackdropTreatment()
                 setOnClickListener {
                     val delta = sign * (dynamicStepScaled?.invoke() ?: stepScaled)
@@ -319,11 +427,11 @@ class CurveEditorActivity : ThemedActivity() {
                 addView(editor, LinearLayout.LayoutParams(-2, -2))
                 addView(unitView, LinearLayout.LayoutParams(-2, -2))
             }
-            ctrlRow.addView(circleBtn("−", R.string.curve_editor_step_minus, -1), LinearLayout.LayoutParams(btnSize, btnSize))
+            ctrlRow.addView(circleBtn(StudioOpticalIconDrawable.Kind.MINUS, R.string.curve_editor_step_minus, -1), LinearLayout.LayoutParams(btnSize, btnSize))
             ctrlRow.addView(valueWrap, LinearLayout.LayoutParams(-2, -2).apply {
                 marginStart = style.dp(8); marginEnd = style.dp(8)
             })
-            ctrlRow.addView(circleBtn("+", R.string.curve_editor_step_plus, 1), LinearLayout.LayoutParams(btnSize, btnSize))
+            ctrlRow.addView(circleBtn(StudioOpticalIconDrawable.Kind.PLUS, R.string.curve_editor_step_plus, 1), LinearLayout.LayoutParams(btnSize, btnSize))
             col.addView(ctrlRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
 
             val errView = style.visual.text("", TaskProductVisualStyle.auxiliary).apply {
@@ -808,14 +916,16 @@ class CurveEditorActivity : ThemedActivity() {
                             isFocusable = true
                             setOnClickListener { removeStageAt(i) }
                         }
-                        val badgeDot = TextView(this).apply {
-                            text = "×"
-                            includeFontPadding = false
-                            gravity = Gravity.CENTER
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                            typeface = TaskTypography.face(this@CurveEditorActivity, 700)
-                            setTextColor(Color.WHITE)
-                            setPadding(0, 0, 0, style.dp(1))
+                        val badgeDot = android.widget.ImageView(this).apply {
+                            setImageDrawable(
+                                StudioOpticalIconDrawable(
+                                    kind = StudioOpticalIconDrawable.Kind.CLOSE_X,
+                                    color = Color.WHITE,
+                                    sizePx = badgeSize,
+                                    strokeWidthPx = 1.5f * density,
+                                ),
+                            )
+                            scaleType = android.widget.ImageView.ScaleType.CENTER
                             background = android.graphics.drawable.GradientDrawable().apply {
                                 shape = android.graphics.drawable.GradientDrawable.OVAL
                                 setColor(getColor(R.color.mobile_danger))
@@ -890,15 +1000,14 @@ class CurveEditorActivity : ThemedActivity() {
             isAllCaps = false
             stateListAnimator = null
             elevation = 0f
-            includeFontPadding = false
-            gravity = Gravity.CENTER
+            setSingleLine(true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = TaskTypography.face(this@CurveEditorActivity, 500)
             setTextColor(style.visual.ink)
-            minimumHeight = style.dp(40); minHeight = style.dp(40)
+            minimumHeight = style.dp(48); minHeight = style.dp(48)
             minWidth = 0; minimumWidth = 0
-            setPadding(style.dp(12), style.dp(4), style.dp(12), style.dp(4))
             background = style.visual.shape(style.visual.surface, true, 999)
+            OpticalTextCentering.centerPillButton(this, style.dp(14), style.dp(8), style.dp(14), style.dp(8))
             keepOwnBackdropTreatment()
         }
         fun renderAdvancedTrigger() {
@@ -917,7 +1026,7 @@ class CurveEditorActivity : ThemedActivity() {
         }
         sections.setAdvancedExpanded(advancedExpanded)
 
-        fun parsed(): CustomCurveDocument {
+        fun parsedTraditional(): CustomCurveDocument {
             val targetTemperature = try { CurveMetadataInput.temperature(temperature.text.toString()) }
                 catch (_: IllegalArgumentException) { throw FieldFailure("temperature", R.string.profiles_temperature) }
             val targetCup = try { CurveMetadataInput.targetWeight(cup.text.toString()) }
@@ -985,6 +1094,28 @@ class CurveEditorActivity : ThemedActivity() {
                 config,
                 category = selectedCategory,
             ).also { it.validate() }
+        }
+
+        fun parsed(): CustomCurveDocument {
+            if (advancedMode) {
+                val cleanName = name.text.toString().trim()
+                if (cleanName.isEmpty()) throw FieldFailure("name", R.string.profiles_name)
+                return CustomCurveDocument(
+                    id = draftId,
+                    name = cleanName,
+                    temperatureC = advancedTempC.coerceIn(CurveMetadataInput.temperatureRange),
+                    targetHundredthsGram = advancedProfile.finalTargetWeightHundredthsGram,
+                    controlMode = if (advancedProfile.hasFlow && !advancedProfile.hasPressure) {
+                        CustomCurveDocument.ControlMode.FLOW
+                    } else CustomCurveDocument.ControlMode.PRESSURE,
+                    stages = advancedProfile.legacySummaryStages(),
+                    totalWaterLimitMl = advancedProfile.totalSafetyWaterBudgetMl,
+                    configuration = null,
+                    category = selectedCategory,
+                    advancedProfile = advancedProfile,
+                ).also { it.validate() }
+            }
+            return parsedTraditional()
         }
 
         fun showError(failure: Throwable) {
@@ -1109,8 +1240,247 @@ class CurveEditorActivity : ThemedActivity() {
         units()
         sections.restore(savedInstanceState, fields)
 
+        // Traditional <-> Advanced Mode Switch + Dual-Viewport Advanced Curve Pane
+        val presetNames = AdvancedCurveCatalog.templates().map { getString(it.nameRes) }.toSet()
+        lateinit var editorModeSwitch: CurveEditorSegments
+        lateinit var advancedPane: AdvancedCurveEditorPane
+        advancedPane = AdvancedCurveEditorPane(
+            activity = this,
+            style = style.visual,
+            wideLandscape = sections.wideLandscape,
+            onProfileChanged = { next, nextTempC ->
+                advancedProfile = next
+                advancedTempC = nextTempC
+                advancedStageIndex = advancedPane.selectedStageIndex
+                error.text = ""
+            },
+            onTemplateSelected = { preset ->
+                advancedProfile = AdvancedCurveCatalog.localizedProfile(this, preset)
+                advancedTempC = preset.temperatureC
+                advancedStageIndex = 0
+                advancedPane.bind(advancedProfile, advancedTempC, 0)
+                val curName = name.text.toString().trim()
+                if (curName.isEmpty() || curName == getString(R.string.profiles_default_name) || curName in presetNames) {
+                    name.setText(getString(preset.nameRes))
+                }
+                error.text = ""
+            },
+        )
+        sections.advancedBodyHost.addView(advancedPane, LinearLayout.LayoutParams(-1, -1))
+
+        if (sections.wideLandscape) {
+            val templateChevron = StudioOpticalIconDrawable(
+                kind = StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
+                color = style.visual.muted,
+                sizePx = style.dp(12),
+                strokeWidthPx = 1.5f * density,
+            )
+            val headerTemplateBtn = Button(this).apply {
+                tag = "product/form/curve-editor/advanced-templates"
+                text = getString(R.string.advanced_templates_label_short)
+                isAllCaps = false
+                stateListAnimator = null
+                elevation = 0f
+                setSingleLine(true)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = TaskTypography.face(this@CurveEditorActivity, 500)
+                setTextColor(style.visual.ink)
+                minHeight = style.dp(36); minimumHeight = style.dp(36)
+                minWidth = 0; minimumWidth = 0
+                background = style.visual.shape(style.visual.surface, true, 999)
+                OpticalTextCentering.centerPillButtonWithIcons(
+                    view = this,
+                    padStartPx = style.dp(12),
+                    padTopPx = style.dp(5),
+                    padEndPx = style.dp(10),
+                    padBottomPx = style.dp(5),
+                    endIcon = templateChevron,
+                    iconGapPx = style.dp(5),
+                    gravity = Gravity.CENTER,
+                )
+                keepOwnBackdropTreatment()
+                setOnClickListener { advancedPane.openTemplatePickerDialog() }
+            }
+            sections.headerTemplateHost.addView(headerTemplateBtn, LinearLayout.LayoutParams(-2, -2))
+        }
+
+        var footerCancelRef: Button? = null
+        fun syncEditorModeUi() {
+            sections.setAdvancedMode(advancedMode)
+            advTrigger.visibility = if (advancedMode) View.GONE else View.VISIBLE
+            footerCancelRef?.visibility = if (sections.wideLandscape && !advancedMode) View.VISIBLE else View.GONE
+            editorModeSwitch.select(advancedMode)
+            headerExecutionTag?.let { badge ->
+                badge.text = getString(if (advancedMode) R.string.advanced_app_only_badge else R.string.advanced_lever_writable_badge)
+                val infoIcon = if (advancedMode) {
+                    StudioOpticalIconDrawable(
+                        kind = StudioOpticalIconDrawable.Kind.INFO_I,
+                        color = style.visual.muted,
+                        sizePx = style.dp(12),
+                        strokeWidthPx = 1.4f * density,
+                    )
+                } else null
+                OpticalTextCentering.centerPillButtonWithIcons(
+                    view = badge,
+                    padStartPx = style.dp(10),
+                    padTopPx = style.dp(4),
+                    padEndPx = style.dp(if (advancedMode) 8 else 10),
+                    padBottomPx = style.dp(4),
+                    endIcon = infoIcon,
+                    iconGapPx = style.dp(4),
+                    gravity = Gravity.CENTER,
+                )
+                badge.isClickable = advancedMode
+                badge.setOnClickListener(if (advancedMode) View.OnClickListener { advancedPane.showAppOnlyExplainDialog() } else null)
+            }
+            // On portrait/narrow viewports, host the category chip cleanly inside the advanced
+            // second-row scrollable meta strip so top header stays [Back] [Title] [Traditional|Advanced].
+            // Avoid placing a second standalone ⓘ next to the existing [仅 App ⓘ] pill in Advanced mode.
+            if (!sections.wideLandscape) {
+                val infoBtn = sections.headerInfoButton
+                (categoryChip.parent as? ViewGroup)?.removeView(categoryChip)
+                (infoBtn?.parent as? ViewGroup)?.removeView(infoBtn)
+                if (advancedMode) {
+                    advancedPane.categorySlot.visibility = View.VISIBLE
+                    advancedPane.categorySlot.addView(categoryChip, LinearLayout.LayoutParams(-2, -2))
+                } else {
+                    advancedPane.categorySlot.visibility = View.GONE
+                    sections.headerCategoryHost.addView(categoryChip, LinearLayout.LayoutParams(-2, -2))
+                    if (infoBtn != null) {
+                        sections.headerCategoryHost.addView(infoBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply {
+                            marginStart = style.dp(4)
+                        })
+                    }
+                }
+            }
+            if (advancedMode) {
+                advancedPane.bind(advancedProfile, advancedTempC, advancedStageIndex)
+            }
+        }
+
+        fun snapshotTraditionalForUpgrade(): CustomCurveDocument {
+            return runCatching { parsedTraditional() }.getOrElse {
+                val safeTemp = runCatching { CurveMetadataInput.temperature(temperature.text.toString()) }
+                    .getOrDefault(source.temperatureC)
+                val safeCup = runCatching { CurveMetadataInput.targetWeight(cup.text.toString()) }
+                    .getOrDefault(source.targetHundredthsGram)
+                val liveStages = (0 until stageCount).map { idx ->
+                    val t = runCatching { CurveDraftNumber.parse(fields.getValue("target-$idx").text.toString(), 1) }
+                        .getOrDefault(if (flowMode) 25 else 90).coerceIn(10, if (flowMode) 100 else 120)
+                    val w = runCatching { CurveDraftNumber.parse(fields.getValue("water-$idx").text.toString(), 1) }
+                        .getOrDefault(200).coerceIn(50, 9990)
+                    CustomCurveDocument.Stage(t, w)
+                }
+                val pre = runCatching { CurveDraftNumber.parse(bloom.text.toString(), 0) }.getOrDefault(0).coerceIn(0, 127)
+                val dur = runCatching { CurveDraftNumber.parse(duration.text.toString(), 0) }.getOrDefault(0).coerceIn(0, 254)
+                val cfg = CustomCurveDocument.Configuration(
+                    pressureLogic = pressureLogic,
+                    variableFlowLogic = flowMode,
+                    firstSegmentFlowMode = flowMode && firstFlow,
+                    preinfusionSeconds = pre,
+                    firstDurationSeconds = dur,
+                    compensationHundredthsGram = 0,
+                    inactiveStages = List((4 - liveStages.size).coerceAtLeast(0)) { CustomCurveDocument.Stage(0, 0) },
+                )
+                CustomCurveDocument(
+                    id = draftId,
+                    name = name.text.toString().trim().ifEmpty { source.name },
+                    temperatureC = safeTemp,
+                    targetHundredthsGram = safeCup,
+                    controlMode = if (flowMode) CustomCurveDocument.ControlMode.FLOW else CustomCurveDocument.ControlMode.PRESSURE,
+                    stages = liveStages,
+                    configuration = cfg,
+                    category = selectedCategory,
+                )
+            }
+        }
+
+        fun applyDowngradeToTraditional(profile: AdvancedCurveProfile) {
+            val trad = AdvancedCurveMapper.toTraditionalDocument(
+                id = draftId,
+                name = name.text.toString().trim().ifEmpty { source.name },
+                temperatureC = advancedTempC,
+                category = selectedCategory,
+                profile = profile,
+            )
+            temperature.setText(trad.temperatureC.toString())
+            cup.setText(CurveDraftNumber.format(trad.targetHundredthsGram, 2))
+            flowMode = trad.controlMode == CustomCurveDocument.ControlMode.FLOW
+            firstFlow = trad.configuration?.firstSegmentFlowMode == true
+            pressureLogic = trad.configuration?.pressureLogic == true
+            stageCount = trad.stages.size.coerceIn(1, 4)
+            for (i in 0..3) {
+                val st = trad.stages.getOrNull(i)
+                fields.getValue("target-$i").setText(st?.let { CurveDraftNumber.format(it.target, 1) }.orEmpty())
+                fields.getValue("water-$i").setText(st?.let { CurveDraftNumber.format(it.waterTenthsMl, 1) }.orEmpty())
+            }
+            bloom.setText((trad.configuration?.preinfusionSeconds ?: 0).toString())
+            duration.setText((trad.configuration?.firstDurationSeconds ?: 0).toString())
+            selectedStageIndex = 0
+            advancedMode = false
+            refreshStageVisibility()
+            units()
+            syncEditorModeUi()
+        }
+
+        editorModeSwitch = CurveEditorSegments(
+            this,
+            style.visual,
+            getString(R.string.curve_editor_mode_traditional),
+            getString(R.string.curve_editor_mode_advanced),
+        ).apply {
+            tag = "product/form/curve-editor/editor-mode"
+            compact()
+            applySegmentPalette(this, flowAccent = false)
+            select(advancedMode)
+            sections.editorModeHost.addView(this, LinearLayout.LayoutParams(-2, -2))
+            onSelected = { wantAdvanced ->
+                if (wantAdvanced && !advancedMode) {
+                    val liveTrad = snapshotTraditionalForUpgrade()
+                    advancedProfile = AdvancedCurveMapper.fromTraditional(liveTrad)
+                    advancedTempC = liveTrad.temperatureC
+                    advancedStageIndex = 0
+                    advancedMode = true
+                    syncEditorModeUi()
+                } else if (!wantAdvanced && advancedMode) {
+                    val check = AdvancedCurveMapper.checkDowngrade(advancedProfile)
+                    if (check.lossless) {
+                        applyDowngradeToTraditional(advancedProfile)
+                    } else {
+                        select(true)
+                        val bullets = check.reasons.map { reason ->
+                            when (reason) {
+                                AdvancedCurveMapper.DowngradeReason.TOO_MANY_STAGES ->
+                                    getString(R.string.advanced_downgrade_reason_stages, advancedProfile.stages.size)
+                                AdvancedCurveMapper.DowngradeReason.MIXED_PRESSURE_FLOW ->
+                                    getString(R.string.advanced_downgrade_reason_mixed)
+                                AdvancedCurveMapper.DowngradeReason.WEIGHT_STAGE_CUTS,
+                                AdvancedCurveMapper.DowngradeReason.MID_TIME_STAGE_CUTS ->
+                                    getString(R.string.advanced_downgrade_reason_weight)
+                                AdvancedCurveMapper.DowngradeReason.UNSUPPORTED_BLOOM_POSITION ->
+                                    getString(R.string.advanced_downgrade_reason_bloom)
+                                AdvancedCurveMapper.DowngradeReason.SAFETY_GUARD_OVERRIDES ->
+                                    getString(R.string.advanced_downgrade_reason_safety)
+                            }
+                        }.distinct().joinToString("\n• ", prefix = "• ")
+                        AppDialog.show(
+                            AlertDialog.Builder(this@CurveEditorActivity)
+                                .setTitle(R.string.advanced_downgrade_title)
+                                .setMessage(getString(R.string.advanced_downgrade_message, bullets))
+                                .setNegativeButton(R.string.advanced_downgrade_stay, null)
+                                .setPositiveButton(R.string.advanced_downgrade_confirm) { _, _ ->
+                                    applyDowngradeToTraditional(advancedProfile)
+                                }
+                                .create(),
+                        )
+                    }
+                }
+            }
+        }
+        syncEditorModeUi()
+
         // 8. Fixed Bottom Footer: [Advanced Trigger]  ...  [Cancel] [Save Copy?] [Save] [Save & Use]
-        val actionButtons = mutableListOf<Button>()
+        val actionButtons = mutableListOf<View>()
         val rightActions = object : ViewGroup(this) {
             private val rows = mutableListOf<List<View>>()
             override fun onMeasure(w: Int, h: Int) {
@@ -1150,10 +1520,57 @@ class CurveEditorActivity : ThemedActivity() {
                 }
             }
         }
+        val studioFooter = style.visual.studio
+        fun styleFooterPill(btn: Button, primary: Boolean, withTrailingArrow: Boolean = false) {
+            btn.setSingleLine(true)
+            btn.minHeight = style.dp(48)
+            btn.minimumHeight = style.dp(48)
+            if (studioFooter) {
+                val fill = if (primary) style.visual.shape(style.visual.primary, outline = false, radius = 999)
+                else style.visual.shape(style.visual.surface, outline = true, radius = 999)
+                val ripple = android.content.res.ColorStateList.valueOf(
+                    wallpaperTint(if (primary) style.visual.onAccent else style.visual.ink, 32),
+                )
+                btn.background = android.graphics.drawable.RippleDrawable(ripple, fill, fill)
+                btn.setTextColor(if (primary) style.visual.onAccent else style.visual.ink)
+            }
+            if (withTrailingArrow) {
+                val arrow = StudioOpticalIconDrawable(
+                    kind = StudioOpticalIconDrawable.Kind.ARROW_RIGHT,
+                    color = if (primary) style.visual.onAccent else style.visual.ink,
+                    sizePx = style.dp(15),
+                    strokeWidthPx = 1.8f * density,
+                )
+                OpticalTextCentering.setCenteredInlineTrailingIcon(
+                    view = btn,
+                    label = btn.text.toString(),
+                    icon = arrow,
+                    gapPx = style.dp(6),
+                    padStartPx = style.dp(if (primary) 20 else 16),
+                    padTopPx = style.dp(10),
+                    padEndPx = style.dp(if (primary) 20 else 16),
+                    padBottomPx = style.dp(10),
+                    gravity = Gravity.CENTER,
+                )
+            } else {
+                OpticalTextCentering.centerPillButton(
+                    view = btn,
+                    padStartPx = style.dp(if (primary) 20 else 16),
+                    padTopPx = style.dp(10),
+                    padEndPx = style.dp(16),
+                    padBottomPx = style.dp(10),
+                    gravity = Gravity.CENTER,
+                )
+            }
+        }
+
         val cancelBtn = style.visual.action(LinearLayout(this), getString(R.string.beans_cancel), "product/form/curve-editor/cancel", top = 0) { requestExit() }.apply {
             (parent as ViewGroup).removeView(this)
+            styleFooterPill(this, primary = false)
             protectPhotoSection(style.visual)
         }
+        footerCancelRef = cancelBtn
+        cancelBtn.visibility = if (sections.wideLandscape && !advancedMode) View.VISIBLE else View.GONE
         rightActions.addView(cancelBtn)
 
         val saveLabel = if (aiRequested) when (aiDraftKind) {
@@ -1175,9 +1592,12 @@ class CurveEditorActivity : ThemedActivity() {
             if (available == null) { error.setText(R.string.profiles_unavailable); setSaveEnabled(false); return }
             setSaveEnabled(false)
             if (asCopy) {
-                val copyDoc = doc.copy(id = CustomCurveDocument.newId())
+                val suffix = " " + getString(R.string.curve_editor_copy_suffix)
+                val copyName = if (doc.name.endsWith(suffix)) doc.name else (doc.name + suffix).take(40)
+                val copyDoc = doc.copy(id = CustomCurveDocument.newId(), name = copyName)
                 val saved = runCatching { available.saveCopy(copyDoc) }.getOrNull()
-                (application as MobileApplication).analytics.trackRecipeImported("clone_template", "espresso", success = saved != null)
+                val kind = if (copyDoc.isAdvancedMode) "custom_advanced" else "espresso"
+                (application as MobileApplication).analytics.trackRecipeImported("clone_template", kind, success = saved != null)
                 if (saved != null) finishSaved(saved.id, useAfterSave)
                 else { error.setText(R.string.profiles_save_failed); setSaveEnabled(true) }
                 return
@@ -1210,47 +1630,106 @@ class CurveEditorActivity : ThemedActivity() {
                 sourceId != null -> "clone_template"
                 else -> "create_custom"
             }
-            (application as MobileApplication).analytics.trackRecipeImported(recipeSource, "espresso", success = saved != null)
+            val recipeKind = if (doc.isAdvancedMode) "custom_advanced" else "espresso"
+            (application as MobileApplication).analytics.trackRecipeImported(recipeSource, recipeKind, success = saved != null)
             if (saved != null) finishSaved(saved.id, useAfterSave)
             else { error.setText(if (aiRequested) R.string.ai_curve_editor_expired else R.string.profiles_save_failed); setSaveEnabled(!aiRequested) }
-        }
-        if (localSource && !aiRequested) {
-            val saveCopyBtn = style.visual.action(LinearLayout(this), getString(R.string.curve_editor_save_as_copy),
-                "product/form/curve-editor/save-copy", primary = false, top = 0) { performSave(asCopy = true, useAfterSave = false) }.apply {
-                (parent as ViewGroup).removeView(this)
-                protectPhotoSection(style.visual)
-            }
-            actionButtons += saveCopyBtn
-            rightActions.addView(saveCopyBtn)
         }
         val save = style.visual.action(LinearLayout(this), getString(saveLabel),
             "product/form/curve-editor/save", primary = false, top = 0) { performSave(asCopy = false, useAfterSave = false) }.apply {
             (parent as ViewGroup).removeView(this)
+            styleFooterPill(this, primary = false)
             protectPhotoSection(style.visual)
         }
         actionButtons += save
-        rightActions.addView(save)
         val saveAndUse = style.visual.action(LinearLayout(this), getString(R.string.curve_editor_save_and_use),
             "product/form/curve-editor/save-and-use", primary = true, top = 0) { performSave(asCopy = false, useAfterSave = true) }.apply {
             (parent as ViewGroup).removeView(this)
+            styleFooterPill(this, primary = true, withTrailingArrow = true)
             keepOwnBackdropTreatment()
         }
         actionButtons += saveAndUse
-        rightActions.addView(saveAndUse)
-        if (aiRequested) setSaveEnabled(aiDraft?.available() == true)
 
-        val footerRow = LinearLayout(this).apply {
-            orientation = if (sections.wideLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            isBaselineAligned = false
-            if (sections.wideLandscape) {
-                addView(advTrigger, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(12) })
+        val footerRow = if (sections.wideLandscape) {
+            val leftFooter = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                addView(advTrigger, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) })
+            }
+            if (localSource && !aiRequested) {
+                val saveCopyBtn = style.visual.action(LinearLayout(this), getString(R.string.curve_editor_save_as_copy),
+                    "product/form/curve-editor/save-copy", primary = false, top = 0) { performSave(asCopy = true, useAfterSave = false) }.apply {
+                    (parent as ViewGroup).removeView(this)
+                    styleFooterPill(this, primary = false)
+                    protectPhotoSection(style.visual)
+                }
+                actionButtons += saveCopyBtn
+                leftFooter.addView(saveCopyBtn, LinearLayout.LayoutParams(-2, -2))
+            }
+            rightActions.addView(save)
+            rightActions.addView(saveAndUse)
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                addView(leftFooter, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(12) })
                 addView(rightActions, LinearLayout.LayoutParams(0, -2, 1f))
-            } else {
-                addView(advTrigger, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = style.dp(8) })
-                addView(rightActions, LinearLayout.LayoutParams(-1, -2))
+            }
+        } else {
+            // Designer + PM spec: clean single-row full-pill footer on phone portrait/narrow.
+            // Top-left back arrow handles cancel; "Save as Copy" folds into a circular "···" menu button.
+            cancelBtn.visibility = View.GONE
+            val singleActionRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+            }
+            if (localSource && !aiRequested) {
+                val moreBtn = android.widget.ImageButton(this).apply {
+                    tag = "product/form/curve-editor/more-actions"
+                    contentDescription = getString(R.string.curve_editor_more_actions)
+                    setImageDrawable(
+                        StudioOpticalIconDrawable(
+                            kind = StudioOpticalIconDrawable.Kind.MORE_DOTS,
+                            color = style.visual.ink,
+                            sizePx = style.dp(20),
+                            strokeWidthPx = 1.6f * density,
+                        ),
+                    )
+                    scaleType = android.widget.ImageView.ScaleType.CENTER
+                    setPadding(0, 0, 0, 0)
+                    minimumWidth = style.dp(48)
+                    minimumHeight = style.dp(48)
+                    val fill = style.visual.shape(style.visual.surface, true, if (studioFooter) 999 else 12)
+                    background = android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(wallpaperTint(style.visual.ink, 28)),
+                        fill,
+                        fill,
+                    )
+                    keepOwnBackdropTreatment()
+                    setOnClickListener {
+                        AppDialog.choices(
+                            this@CurveEditorActivity,
+                            getString(R.string.curve_editor_more_actions),
+                            listOf(getString(R.string.curve_editor_save_as_copy)),
+                        ) { idx ->
+                            if (idx == 0) performSave(asCopy = true, useAfterSave = false)
+                        }
+                    }
+                }
+                actionButtons += moreBtn
+                singleActionRow.addView(moreBtn, LinearLayout.LayoutParams(style.dp(48), style.dp(48)).apply { marginEnd = style.dp(8) })
+            }
+            singleActionRow.addView(save, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+            singleActionRow.addView(saveAndUse, LinearLayout.LayoutParams(0, -2, 1.2f))
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(advTrigger, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = style.dp(6) })
+                addView(singleActionRow, LinearLayout.LayoutParams(-1, -2))
             }
         }
+        if (aiRequested) setSaveEnabled(aiDraft?.available() == true)
         sections.actions.addView(footerRow, LinearLayout.LayoutParams(-1, -2))
         if (savedInstanceState?.getBoolean("confirmDiscard") == true) requestExit()
     }
@@ -1277,6 +1756,13 @@ class CurveEditorActivity : ThemedActivity() {
 
     private fun hasUnsavedChanges(): Boolean {
         val source = sourceDocument?.takeIf { it.isEditable } ?: return false
+        if (advancedMode != source.isAdvancedMode) return true
+        if (advancedMode) {
+            return advancedProfile != source.advancedProfile ||
+                advancedTempC != source.temperatureC ||
+                selectedCategory != source.category ||
+                fields["name"]?.text?.toString() != originalInput["name"]
+        }
         return stageCount != source.stages.size ||
             selectedCategory != source.category ||
             flowMode != (source.controlMode == CustomCurveDocument.ControlMode.FLOW) ||
@@ -1316,6 +1802,10 @@ class CurveEditorActivity : ThemedActivity() {
         outState.putString("selectedCategory", selectedCategory)
         outState.putInt("selectedStageIndex", selectedStageIndex)
         outState.putBoolean("advancedExpanded", advancedExpanded)
+        outState.putBoolean("advancedMode", advancedMode)
+        outState.putString("advancedProfileJson", advancedProfile.toJson().toString())
+        outState.putInt("advancedTempC", advancedTempC)
+        outState.putInt("advancedStageIndex", advancedStageIndex)
         sourceDocument?.let { outState.putString("sourceDocument", it.encode()) }
         manualEdit?.let {
             outState.putString("manualEditEpoch", it.epoch)

@@ -42,6 +42,23 @@ internal data class CurveRecipePlan(
                 )
             }
             item.customDocument?.let { document ->
+                document.advancedProfile?.let { advanced ->
+                    return CurveRecipePlan(
+                        preview = preview,
+                        stageWaterTenthsMl = advanced.stages.indices.map { idx ->
+                            val st = advanced.stages[idx]
+                            if (st.exitType == AdvancedCurveProfile.ExitConditionType.WATER) st.exitValue
+                            else advanced.effectiveSafetyWaterMl(idx) * 10
+                        },
+                        totalWaterLimitMl = advanced.totalSafetyWaterBudgetMl,
+                        preinfusionSeconds = advanced.stages.filter { it.action.isBloom }.sumOf { it.exitValue },
+                        firstStageDurationSettingSeconds = advanced.stages.firstOrNull()
+                            ?.takeIf { it.exitType == AdvancedCurveProfile.ExitConditionType.TIME }?.exitValue,
+                        endMode = null,
+                        targetWeightHundredthsGram = advanced.finalTargetWeightHundredthsGram,
+                        advice = null,
+                    )
+                }
                 return CurveRecipePlan(preview, document.stages.map { it.waterTenthsMl }, document.totalWaterLimitMl ?:
                     document.assignedWaterTenthsMl.takeIf { document.isEditable && it % 10 == 0 }?.div(10), document.configuration?.preinfusionSeconds, document.configuration?.firstDurationSeconds,
                     null, document.targetHundredthsGram, null)

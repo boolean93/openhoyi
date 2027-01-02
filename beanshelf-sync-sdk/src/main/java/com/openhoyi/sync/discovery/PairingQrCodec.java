@@ -43,7 +43,7 @@ public final class PairingQrCodec {
         }
     }
 
-    private static String trim(String s) { return s == null ? "" : s.trim(); }
+    static String trim(String s) { return s == null ? "" : s.trim(); }
 
     public static String encode(Payload p) {
         if (p == null) throw new IllegalArgumentException("Payload required");
@@ -111,7 +111,7 @@ public final class PairingQrCodec {
         return out;
     }
 
-    private static String nonNull(String s) {
+    static String nonNull(String s) {
         return s == null ? "" : s;
     }
 

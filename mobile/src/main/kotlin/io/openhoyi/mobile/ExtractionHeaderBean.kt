@@ -1807,7 +1807,9 @@ internal class ExtractionHeaderBeanBinder(
             quickActionView.hide()
             return
         }
-        val batches = inv.batches().map { b ->
+        val batches = inv.batches()
+            .filterNot { app.isBatchDeleted(it.batch.id) }
+            .map { b ->
             ExtractionHeaderBean.BatchStock(
                 batchId = b.batch.id,
                 beanId = b.batch.bean.id,

@@ -24,6 +24,7 @@ class BrewComparisonActivity : ThemedActivity() {
             val points: List<ShotPoint>,
             val timeline: ExtractionReference.Timeline,
             val differences: Map<ComparisonDifferences.Metric, ComparisonDifferences.Reading>,
+            val stageMarkersMs: List<Long> = emptyList(),
         ) : Samples
         data object Failed : Samples
     }
@@ -188,9 +189,20 @@ class BrewComparisonActivity : ThemedActivity() {
             samples[key] = Samples.Loading
             readers.execute {
                 val loaded = runCatching {
-                    val points = (application as MobileApplication).samples.load(entry.observation.id)
-                    Samples.Loaded(points, ExtractionReference.align(points),
-                        ComparisonDifferences.summarize(entry.observation.status, points))
+                    val repo = (application as MobileApplication).samples
+                    val points = repo.load(entry.observation.id)
+                    val persisted = runCatching { repo.loadStageMarkers(entry.observation.id) }.getOrDefault(emptyList())
+                    val rawMarkers = when {
+                        persisted.isNotEmpty() -> persisted.map { it.elapsedMs }
+                        CurveSequenceDocument.isSequenceId(entry.observation.curveId) -> SequenceStageMarkers.fromPoints(points)
+                        else -> emptyList()
+                    }
+                    Samples.Loaded(
+                        points = points,
+                        timeline = ExtractionReference.align(points),
+                        differences = ComparisonDifferences.summarize(entry.observation.status, points),
+                        stageMarkersMs = ExtractionReference.alignMarkers(points, rawMarkers),
+                    )
                 }
                 runOnUiThread {
                     if (destroyed || isFinishing || isDestroyed) return@runOnUiThread
@@ -214,9 +226,19 @@ class BrewComparisonActivity : ThemedActivity() {
             val secondSamples = (states[1] as? Samples.Loaded)?.takeIf { valid && !loading }
             val firstPoints = firstSamples?.points.orEmpty()
             val secondPoints = secondSamples?.points.orEmpty()
-            if (firstPoints != comparisonData.firstPoints || secondPoints != comparisonData.secondPoints) {
+            val firstMarkers = firstSamples?.stageMarkersMs.orEmpty()
+            val secondMarkers = secondSamples?.stageMarkersMs.orEmpty()
+            if (firstPoints != comparisonData.firstPoints || secondPoints != comparisonData.secondPoints ||
+                firstMarkers != comparisonData.firstStageMarkersMs || secondMarkers != comparisonData.secondStageMarkersMs) {
                 comparisonData = if (firstPoints.isEmpty() && secondPoints.isEmpty()) TwoCupComparisonData.Empty else
-                    TwoCupComparisonData(firstPoints, secondPoints, firstSamples?.timeline, secondSamples?.timeline)
+                    TwoCupComparisonData(
+                        first = firstPoints,
+                        second = secondPoints,
+                        alignedFirst = firstSamples?.timeline,
+                        alignedSecond = secondSamples?.timeline,
+                        firstStageMarkersMs = firstMarkers,
+                        secondStageMarkersMs = secondMarkers,
+                    )
             }
             fun differenceCup(state: Samples?): ComparisonDifferenceSummary.Cup =
                 when (state) {

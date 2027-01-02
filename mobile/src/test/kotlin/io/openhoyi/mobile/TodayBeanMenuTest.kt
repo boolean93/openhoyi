@@ -811,4 +811,75 @@ class TodayBeanMenuTest {
             TodayBeanMenuLogic.resolveBrewReturnAction(canceled, ok, "curve-soe"),
         )
     }
+
+    @Test
+    fun showCardGrindPreferenceDefaultsTrueAndPersistsToggle() {
+        var storedShowGrind = true
+        val prefs = TodayMenuPreferences(object : TodayMenuPreferences.Storage {
+            override fun readBarSignature(): String? = null
+            override fun writeBarSignature(value: String): Boolean = true
+            override fun readHiddenBatchIds(): Set<String> = emptySet()
+            override fun writeHiddenBatchIds(ids: Set<String>): Boolean = true
+            override fun readShowCardGrind(): Boolean = storedShowGrind
+            override fun writeShowCardGrind(show: Boolean): Boolean {
+                storedShowGrind = show
+                return true
+            }
+        })
+
+        assertTrue(prefs.showCardGrind())
+        assertFalse(prefs.setShowCardGrind(false))
+        assertFalse(prefs.showCardGrind())
+        assertTrue(prefs.setShowCardGrind(true))
+        assertTrue(prefs.showCardGrind())
+    }
+
+    @Test
+    fun cardGrindRowVisibilityPreservesTabletBaselineAndZeroPlaceholders() {
+        assertEquals(
+            TodayBeanMenuLogic.CardGrindRowVisibility.VISIBLE,
+            TodayBeanMenuLogic.cardGrindRowVisibility(showCardGrind = true, hasGrind = true, reserveBaselineSpace = true),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.CardGrindRowVisibility.VISIBLE,
+            TodayBeanMenuLogic.cardGrindRowVisibility(showCardGrind = true, hasGrind = true, reserveBaselineSpace = false),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.CardGrindRowVisibility.INVISIBLE_PLACEHOLDER,
+            TodayBeanMenuLogic.cardGrindRowVisibility(showCardGrind = true, hasGrind = false, reserveBaselineSpace = true),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.CardGrindRowVisibility.GONE,
+            TodayBeanMenuLogic.cardGrindRowVisibility(showCardGrind = true, hasGrind = false, reserveBaselineSpace = false),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.CardGrindRowVisibility.GONE,
+            TodayBeanMenuLogic.cardGrindRowVisibility(showCardGrind = false, hasGrind = true, reserveBaselineSpace = true),
+        )
+        assertEquals(
+            TodayBeanMenuLogic.CardGrindRowVisibility.GONE,
+            TodayBeanMenuLogic.cardGrindRowVisibility(showCardGrind = false, hasGrind = false, reserveBaselineSpace = true),
+        )
+    }
+
+    @Test
+    fun buildCatalogCarriesGrindRecommendationAndNextAdjustment() {
+        val rec = BeanGrindRecommendation.Result("1.8", BeanGrindRecommendation.Source.Frequent(4))
+        val withGrind = batchSource(id = "with-grind", beanName = "Sidamo").copy(
+            grindRecommendation = rec,
+            latestNextAdjustment = "微调细半格",
+        )
+        val withoutGrind = batchSource(id = "without-grind", beanName = "Geisha")
+
+        val catalog = TodayBeanMenuLogic.buildCatalog(
+            sources = listOf(withGrind, withoutGrind),
+            hiddenBatchIds = emptySet(),
+            today = today,
+        )
+        val byId = catalog.visibleItems.associateBy { it.batchId }
+        assertEquals(rec, byId.getValue("with-grind").grindRecommendation)
+        assertEquals("微调细半格", byId.getValue("with-grind").latestNextAdjustment)
+        assertNull(byId.getValue("without-grind").grindRecommendation)
+        assertNull(byId.getValue("without-grind").latestNextAdjustment)
+    }
 }

@@ -587,14 +587,33 @@ class TodayBeanMenuActivity : ThemedActivity() {
 
     private fun reloadAndRender() {
         val inventory = app.beanInventoryResult.getOrNull()
-        val batches = inventory?.batches().orEmpty()
+        val batches = inventory?.batches().orEmpty().filterNot { app.isBatchDeleted(it.batch.id) }
+        val journalEntries = app.journalResult.getOrNull()?.entries().orEmpty()
+        val sequenceCurveIds = runCatching {
+            app.curves.items.filter { it.sequenceDocument != null }.mapTo(mutableSetOf()) { it.id }
+        }.getOrDefault(emptySet())
         manageBalanceByBatchId = batches.associate { it.batch.id to it.balanceMg }
         val sources = batches.map { balance ->
+            val beanId = balance.batch.bean.id
+            val beanMeta = app.beanMetadataFor(beanId)
+            val resolvedCurveId = app.resolvedDefaultCurveIdForBean(beanId, journalEntries)
+            val grindSummary = BeanGrindRecommendation.recommend(
+                beanId = beanId,
+                brewStyleCode = beanMeta.brewStyle,
+                defaultCurveId = resolvedCurveId ?: beanMeta.defaultCurveId,
+                entries = journalEntries,
+                metadataLastGrind = beanMeta.lastGrind,
+                curveDirectionResolver = { curveId ->
+                    BeanGrindRecommendation.defaultCurveDirection(curveId, sequenceCurveIds)
+                },
+            )
             TodayBeanMenuLogic.BatchSource(
                 balance = balance,
-                beanMeta = app.beanMetadataFor(balance.batch.bean.id),
+                beanMeta = beanMeta,
                 batchMeta = app.beanBatchMetadataFor(balance.batch.id),
-                resolvedDefaultCurveId = app.resolvedDefaultCurveIdForBean(balance.batch.bean.id),
+                resolvedDefaultCurveId = resolvedCurveId,
+                grindRecommendation = grindSummary.recommendation,
+                latestNextAdjustment = grindSummary.latestNextAdjustment,
             )
         }
         catalog = TodayBeanMenuLogic.buildCatalog(
@@ -725,9 +744,10 @@ class TodayBeanMenuActivity : ThemedActivity() {
             clipToPadding = false
         }
         val gapPx = style.dp(spec.gapDp)
+        val showCardGrind = menuPrefs.showCardGrind()
         items.forEachIndexed { index, item ->
             val palIdx = visiblePaletteMap[item.batchId] ?: (index % DeckPaletteAssigner.PALETTE_COUNT)
-            val card = buildPhoneCard(item, index + 1, palIdx, palette, spec.dotPitchSp)
+            val card = buildPhoneCard(item, index + 1, palIdx, palette, spec.dotPitchSp, showCardGrind)
             column.addView(
                 card,
                 LinearLayout.LayoutParams(-1, -2).apply {
@@ -786,9 +806,11 @@ class TodayBeanMenuActivity : ThemedActivity() {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }
+        val showCardGrind = menuPrefs.showCardGrind()
+        val reserveGrindBaseline = showCardGrind && items.any { it.grindRecommendation != null }
         items.forEachIndexed { index, item ->
             val palIdx = visiblePaletteMap[item.batchId] ?: (index % DeckPaletteAssigner.PALETTE_COUNT)
-            val card = buildTabletCard(item, index + 1, palIdx, palette, spec.dotPitchSp)
+            val card = buildTabletCard(item, index + 1, palIdx, palette, spec.dotPitchSp, showCardGrind, reserveGrindBaseline)
             row.addView(
                 card,
                 LinearLayout.LayoutParams(0, -1).apply {
@@ -845,9 +867,11 @@ class TodayBeanMenuActivity : ThemedActivity() {
             }
         }
 
+        val showCardGrind = menuPrefs.showCardGrind()
+        val reserveGrindBaseline = showCardGrind && items.any { it.grindRecommendation != null }
         items.forEachIndexed { index, item ->
             val palIdx = visiblePaletteMap[item.batchId] ?: (index % DeckPaletteAssigner.PALETTE_COUNT)
-            val card = buildTabletCard(item, index + 1, palIdx, palette, spec.dotPitchSp)
+            val card = buildTabletCard(item, index + 1, palIdx, palette, spec.dotPitchSp, showCardGrind, reserveGrindBaseline)
             row.addView(
                 card,
                 LinearLayout.LayoutParams(style.dp(260), -1).apply {
@@ -909,6 +933,8 @@ class TodayBeanMenuActivity : ThemedActivity() {
         paletteIndex: Int,
         palette: DeckPalette,
         dotPitchSp: Float,
+        showCardGrind: Boolean,
+        reserveGrindBaseline: Boolean,
     ): View {
         val radiusPx = style.dp(20).toFloat()
         val coverRadiusPx = style.dp(13).toFloat()
@@ -926,7 +952,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
             clipToOutline = true
             outlineProvider = roundedOutline(radiusPx)
             keepOwnBackdropTreatment()
-            contentDescription = buildCardAccessibilityDescription(item, dotText)
+            contentDescription = buildCardAccessibilityDescription(item, dotText, showCardGrind)
             setOnClickListener { showBeanDetailDialog(item, displayIndex, paletteIndex) }
         }
 
@@ -1052,8 +1078,8 @@ class TodayBeanMenuActivity : ThemedActivity() {
         }
         body.addView(pillsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(15) })
 
-        // 4. Inset tinted 2-line architectural spec plaque (15dp top margin, 12dp radius)
-        val plaque = buildSpecPlaque(item, palette, compact = false)
+        // 4. Inset tinted architectural spec plaque (15dp top margin, 12dp radius)
+        val plaque = buildSpecPlaque(item, palette, compact = false, showCardGrind = showCardGrind, reserveGrindBaseline = reserveGrindBaseline)
         body.addView(plaque, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(15) })
 
         card.addView(body, LinearLayout.LayoutParams(-1, -2))
@@ -1066,6 +1092,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
         paletteIndex: Int,
         palette: DeckPalette,
         dotPitchSp: Float,
+        showCardGrind: Boolean,
     ): View {
         val radiusPx = style.dp(18).toFloat()
         val coverRadiusPx = style.dp(12).toFloat()
@@ -1083,7 +1110,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
             clipToOutline = true
             outlineProvider = roundedOutline(radiusPx)
             keepOwnBackdropTreatment()
-            contentDescription = buildCardAccessibilityDescription(item, dotText)
+            contentDescription = buildCardAccessibilityDescription(item, dotText, showCardGrind)
             setOnClickListener { showBeanDetailDialog(item, displayIndex, paletteIndex) }
         }
 
@@ -1187,7 +1214,7 @@ class TodayBeanMenuActivity : ThemedActivity() {
         body.addView(Space(this), LinearLayout.LayoutParams(-1, 0, 1f))
 
         body.addView(
-            buildSpecPlaque(item, palette, compact = true),
+            buildSpecPlaque(item, palette, compact = true, showCardGrind = showCardGrind, reserveGrindBaseline = false),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(10) },
         )
 
@@ -1336,6 +1363,8 @@ class TodayBeanMenuActivity : ThemedActivity() {
         item: TodayBeanMenuItem,
         palette: DeckPalette,
         compact: Boolean,
+        showCardGrind: Boolean,
+        reserveGrindBaseline: Boolean,
     ): View {
         val plaque = LinearLayout(this).apply {
             tag = "today-menu/card/${item.batchId}/spec-plaque"
@@ -1416,6 +1445,67 @@ class TodayBeanMenuActivity : ThemedActivity() {
         plaque.addView(line2Row, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = style.dp(if (compact) 4 else 5)
         })
+
+        val grindVisibility = TodayBeanMenuLogic.cardGrindRowVisibility(
+            showCardGrind = showCardGrind,
+            hasGrind = item.grindRecommendation != null,
+            reserveBaselineSpace = reserveGrindBaseline,
+        )
+        if (grindVisibility != TodayBeanMenuLogic.CardGrindRowVisibility.GONE) {
+            val isVisible = grindVisibility == TodayBeanMenuLogic.CardGrindRowVisibility.VISIBLE
+            val hairline = View(this).apply {
+                setBackgroundColor(palette.plaqueBorder)
+                visibility = if (isVisible) View.VISIBLE else View.INVISIBLE
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            plaque.addView(
+                hairline,
+                LinearLayout.LayoutParams(-1, style.dp(1).coerceAtLeast(1)).apply {
+                    topMargin = style.dp(if (compact) 6 else 7)
+                },
+            )
+            val grindRow = LinearLayout(this).apply {
+                tag = if (isVisible) "today-menu/card/${item.batchId}/grind-row" else null
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = style.dp(16)
+                visibility = if (isVisible) View.VISIBLE else View.INVISIBLE
+                if (!isVisible) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            grindRow.addView(
+                styledText(
+                    text = getString(R.string.today_menu_card_grind_label),
+                    sizeSp = if (compact) 10f else 10.5f,
+                    weight = 400,
+                    color = palette.plaqueLine2,
+                ).apply {
+                    setSingleLine(true)
+                },
+                LinearLayout.LayoutParams(-2, -2),
+            )
+            grindRow.addView(
+                styledText(
+                    text = if (isVisible) item.grindRecommendation!!.grindText else "0",
+                    sizeSp = if (compact) 11f else 11.5f,
+                    weight = 550,
+                    color = palette.plaqueLine1,
+                    tag = if (isVisible) "today-menu/card/${item.batchId}/grind" else null,
+                ).apply {
+                    fontFeatureSettings = "tnum"
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                    maxLines = 1
+                    setSingleLine(true)
+                    ellipsize = TextUtils.TruncateAt.END
+                },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(8) },
+            )
+            plaque.addView(
+                grindRow,
+                LinearLayout.LayoutParams(-1, -2).apply {
+                    topMargin = style.dp(if (compact) 5 else 6)
+                },
+            )
+        }
         return plaque
     }
 
@@ -1551,13 +1641,20 @@ class TodayBeanMenuActivity : ThemedActivity() {
             }
         }
 
-    private fun buildCardAccessibilityDescription(item: TodayBeanMenuItem, dotText: String): String =
+    private fun buildCardAccessibilityDescription(
+        item: TodayBeanMenuItem,
+        dotText: String,
+        showCardGrind: Boolean,
+    ): String =
         listOfNotNull(
             item.displayName,
             item.roaster.takeIf { it.isNotEmpty() },
             dotText,
             phaseLabelForMenu(item) ?: getString(R.string.today_menu_status_on_bar),
             if (item.isLastCup) getString(R.string.today_menu_last_cup) else null,
+            if (showCardGrind) item.grindRecommendation?.let {
+                "${getString(R.string.today_menu_card_grind_label)} ${it.grindText}"
+            } else null,
             item.flavorPills.takeIf { it.isNotEmpty() }?.joinToString(" · "),
         ).joinToString(" · ")
 
@@ -1784,6 +1881,13 @@ class TodayBeanMenuActivity : ThemedActivity() {
             body.addView(grid, LinearLayout.LayoutParams(-1, -2))
         }
 
+        if (item.grindRecommendation != null || !item.latestNextAdjustment.isNullOrBlank()) {
+            body.addView(
+                buildDetailGrindCard(item, palette),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) },
+            )
+        }
+
         scrollBody.addView(body, FrameLayout.LayoutParams(-1, -2))
         sheet.addView(scrollBody, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -1840,6 +1944,95 @@ class TodayBeanMenuActivity : ThemedActivity() {
         }
         showImmersiveDialog(dialog, maxWidthDp = 470, dimAmount = 0.46f, allowImeInput = false)
         activeDetailDialog = dialog
+    }
+
+    private fun resolveGrindSourceLabel(source: BeanGrindRecommendation.Source): String = when (source) {
+        is BeanGrindRecommendation.Source.Frequent -> getString(R.string.today_menu_grind_source_frequent, source.count)
+        BeanGrindRecommendation.Source.Satisfied -> getString(R.string.today_menu_grind_source_satisfied)
+        BeanGrindRecommendation.Source.Recent -> getString(R.string.today_menu_grind_source_recent)
+        BeanGrindRecommendation.Source.InitialReference -> getString(R.string.today_menu_grind_source_initial)
+    }
+
+    private fun buildDetailGrindCard(item: TodayBeanMenuItem, palette: DeckPalette): View {
+        val card = LinearLayout(this).apply {
+            tag = "today-menu/detail/grind-card"
+            orientation = LinearLayout.VERTICAL
+            setPadding(style.dp(13), style.dp(10), style.dp(13), style.dp(10))
+            background = GradientDrawable().apply {
+                setColor(palette.plaqueBg)
+                cornerRadius = style.dp(12).toFloat()
+                setStroke(style.dp(1).coerceAtLeast(1), palette.plaqueBorder)
+            }
+        }
+        val rec = item.grindRecommendation
+        if (rec != null) {
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+            }
+            topRow.addView(
+                styledText(
+                    text = getString(R.string.today_menu_detail_reference_grind),
+                    sizeSp = 11f,
+                    weight = 500,
+                    color = palette.subtle,
+                ).apply { setSingleLine(true) },
+                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) },
+            )
+            topRow.addView(
+                styledText(
+                    text = rec.grindText,
+                    sizeSp = 13f,
+                    weight = 700,
+                    color = palette.ink,
+                    tag = "today-menu/detail/grind-value",
+                ).apply {
+                    fontFeatureSettings = "tnum"
+                    setLineSpacing(style.dp(2).toFloat(), 1f)
+                },
+                LinearLayout.LayoutParams(0, -2, 1f),
+            )
+            topRow.addView(
+                styledText(
+                    text = resolveGrindSourceLabel(rec.source),
+                    sizeSp = 10.5f,
+                    weight = 400,
+                    color = palette.subtle,
+                    tag = "today-menu/detail/grind-source",
+                ).apply { setSingleLine(true) },
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(8) },
+            )
+            card.addView(topRow, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            card.addView(
+                styledText(
+                    text = getString(R.string.today_menu_detail_reference_grind),
+                    sizeSp = 11f,
+                    weight = 500,
+                    color = palette.subtle,
+                ).apply { setSingleLine(true) },
+                LinearLayout.LayoutParams(-1, -2),
+            )
+        }
+        val nextAdj = item.latestNextAdjustment?.takeIf { it.isNotBlank() }
+        if (nextAdj != null) {
+            card.addView(
+                styledText(
+                    text = getString(R.string.today_menu_detail_next_adjustment, nextAdj),
+                    sizeSp = 11.5f,
+                    weight = 400,
+                    color = palette.muted,
+                    tag = "today-menu/detail/next-adjustment",
+                ).apply {
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setLineSpacing(style.dp(2).toFloat(), 1f)
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) },
+            )
+        }
+        return card
     }
 
     private fun buildSensoryChipView(chip: BeanNoteFilter.SensoryChip, palette: DeckPalette): View {
@@ -2085,6 +2278,43 @@ class TodayBeanMenuActivity : ThemedActivity() {
             })
         }
         sheet.addView(signatureInput, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+
+        val showGrindRow = LinearLayout(this).apply {
+            tag = "today-menu/manage/show-grind"
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = style.dp(48)
+            setPadding(style.dp(12), style.dp(8), style.dp(10), style.dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                cornerRadius = style.dp(12).toFloat()
+                setStroke(style.dp(1).coerceAtLeast(1), palette.cardBorder)
+            }
+            isClickable = true
+            isFocusable = true
+        }
+        val showGrindTextCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        showGrindTextCol.addView(
+            styledText(getString(R.string.today_menu_manage_show_grind), 13.5f, 550, palette.ink),
+            LinearLayout.LayoutParams(-1, -2),
+        )
+        showGrindTextCol.addView(
+            styledText(getString(R.string.today_menu_manage_show_grind_hint), 11f, 400, palette.subtle),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) },
+        )
+        val showGrindSwitch = HoyiSwitch(this).apply {
+            tag = "today-menu/manage/show-grind-switch"
+            isChecked = menuPrefs.showCardGrind()
+            contentDescription = getString(R.string.today_menu_manage_show_grind)
+            setOnCheckedChangeListener { _, isChecked ->
+                menuPrefs.setShowCardGrind(isChecked)
+                renderDeck()
+            }
+        }
+        showGrindRow.setOnClickListener { showGrindSwitch.toggle() }
+        showGrindRow.addView(showGrindTextCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) })
+        showGrindRow.addView(showGrindSwitch, LinearLayout.LayoutParams(-2, -2))
+        sheet.addView(showGrindRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(12) })
 
         sheet.addView(
             styledText(getString(R.string.today_menu_manage_filter_label), 11.5f, 400, palette.subtle),

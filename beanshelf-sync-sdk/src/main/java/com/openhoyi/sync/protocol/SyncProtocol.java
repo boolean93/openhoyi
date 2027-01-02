@@ -80,6 +80,8 @@ public final class SyncProtocol {
     public static final String EVENT_PREFIX_SYNC_ADD = "sync-add:";
     public static final String EVENT_PREFIX_SYNC_FLOOR_CLAMP = "sync-floor-clamp:";
     public static final String EVENT_PREFIX_CELLAR_LOG = "cellar-log:";
+    public static final String EVENT_PREFIX_CELLAR_REVERT = "cellar-revert:";
+    public static final String EVENT_PREFIX_BREW_DELETE = "brew-delete:";
     public static final String EVENT_PREFIX_SHOT_DOSE = "shot-dose:";
     public static final String EVENT_PREFIX_SHOT_REVERT = "shot-revert:";
 
@@ -100,6 +102,7 @@ public final class SyncProtocol {
     public static final String LEDGER_KIND_BREW_MANUAL = "BREW_MANUAL";
     public static final String LEDGER_KIND_CONSUME = "CONSUME";
     public static final String LEDGER_KIND_ADJUST = "ADJUST";
+    public static final String LEDGER_KIND_REFUND = "REFUND";
 
     public static final String BREW_MODE_ESPRESSO = "ESPRESSO";
     public static final String BREW_MODE_AUTO_POUR = "AUTO_POUR";
@@ -114,6 +117,7 @@ public final class SyncProtocol {
     public static final String CAP_LEDGER_V1 = "ledger_v1";
     public static final String CAP_BREW_V1 = "brew_v1";
     public static final String CAP_BREW_REVERT_V1 = "brew_revert_v1";
+    public static final String CAP_CLIENT_BREW_REVERT_V1 = "client_brew_revert_v1";
     public static final String CAP_TELEMETRY_SUMMARY_V1 = "telemetry_summary_v1";
 
     public static final List<String> DEFAULT_CAPABILITIES = Collections.unmodifiableList(Arrays.asList(
@@ -121,6 +125,7 @@ public final class SyncProtocol {
         CAP_LEDGER_V1,
         CAP_BREW_V1,
         CAP_BREW_REVERT_V1,
+        CAP_CLIENT_BREW_REVERT_V1,
         CAP_TELEMETRY_SUMMARY_V1
     ));
 
@@ -151,7 +156,24 @@ public final class SyncProtocol {
         return eventId.startsWith(EVENT_PREFIX_SYNC_RECONCILE)
             || eventId.startsWith(EVENT_PREFIX_SYNC_ADD)
             || eventId.startsWith(EVENT_PREFIX_SYNC_FLOOR_CLAMP)
-            || eventId.startsWith(EVENT_PREFIX_CELLAR_LOG);
+            || eventId.startsWith(EVENT_PREFIX_CELLAR_LOG)
+            || eventId.startsWith(EVENT_PREFIX_CELLAR_REVERT)
+            || eventId.startsWith(EVENT_PREFIX_BREW_DELETE);
+    }
+
+    /**
+     * Identifies an explicit positive refund/reversal ledger event emitted by the client
+     * (e.g. deleting a local manual brew record). Unlike historical pre-link stock logs,
+     * explicit positive refunds must not be swallowed by the pre-link timestamp guard.
+     */
+    public static boolean isClientRefundLedgerEvent(String eventId, String kind, long deltaMg) {
+        if (deltaMg <= 0L) return false;
+        if (LEDGER_KIND_REFUND.equals(kind)) return true;
+        if (eventId == null) return false;
+        return eventId.startsWith(EVENT_PREFIX_CELLAR_REVERT)
+            || eventId.startsWith(EVENT_PREFIX_BREW_DELETE)
+            || (eventId.startsWith(EVENT_PREFIX_CELLAR_LOG)
+                && (eventId.startsWith("refund", 11) || eventId.startsWith("revert", 11)));
     }
 
     public static boolean isArchivedStorageStatus(String status) {

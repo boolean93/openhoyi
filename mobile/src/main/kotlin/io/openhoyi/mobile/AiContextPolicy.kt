@@ -7,9 +7,11 @@ internal object AiContextPolicy {
     const val MODEL_TOKENS = 1_000_000
     const val WORKING_TOKENS = 262144
     const val OUTPUT_TOKENS = 8192
-    const val SUMMARY_TOKENS = 2048
+    const val SUMMARY_TOKENS = 4096
+    const val SUMMARY_READ_TIMEOUT_MS = 60_000
+    const val SUMMARY_TOTAL_TIMEOUT_MS = 90_000L
     const val TOOL_RESERVE_TOKENS = 4096
-    const val DEFAULT_SCHEMA_TOKENS = 24576L
+    const val DEFAULT_SCHEMA_TOKENS = 40960L
     const val INPUT_TOKENS = WORKING_TOKENS - OUTPUT_TOKENS - TOOL_RESERVE_TOKENS
     const val COMPACT_AT = 200000
     const val SUMMARY_CHARS = 12000
@@ -46,11 +48,18 @@ internal object AiContextPolicy {
         require(schemaTokens >= 0 && extraTokens >= 0)
         // Keep the full local protocol, even when a previous response reports smaller usage.
         val local = estimateJson(JsonArray(history.messages)) +
-            estimate(history.summary.orEmpty()) + AiAttachmentConversation.tokens(history.messages)
-        val historical = maxOf(local, history.reportedInput?.let { it + history.reportedOutput } ?: 0)
-        // Structural allowance includes summary wrapper, request settings and role/message framing.
-        return historical + estimate(input) + estimate(AiChatPolicy.SYSTEM) + schemaTokens + 2048 + extraTokens
+            estimate(history.summary.orEmpty()) + AiAttachmentConversation.tokens(history.messages) +
+            estimate(AiChatPolicy.SYSTEM) + schemaTokens + 2048
+        // Provider reportedInput already includes system prompt and tool schemas from the prior turn.
+        val reported = history.reportedInput?.let { it + history.reportedOutput + 2048 } ?: 0L
+        return maxOf(local, reported) + estimate(input) + extraTokens
     }
+    fun withinHardLimits(history: AiProtocolHistory, input: String, extraTokens: Long = 0, imageBytes: Long = 0,
+        schemaTokens: Long = DEFAULT_SCHEMA_TOKENS): Boolean =
+        projected(history, input, extraTokens, schemaTokens) <= INPUT_TOKENS &&
+            JsonArray(history.messages).toString().toByteArray(Charsets.UTF_8).size < AiProtocolHistory.MAX_BYTES * 7 / 8 &&
+            history.messages.size < AiProtocolHistory.MAX_MESSAGES - 64 &&
+            AiAttachmentConversation.imageBytes(history.messages) + imageBytes <= AiAttachmentConversation.MAX_IMAGE_BYTES
     fun needsCompact(history: AiProtocolHistory, input: String, extraTokens: Long = 0, imageBytes: Long = 0,
         schemaTokens: Long = DEFAULT_SCHEMA_TOKENS) = projected(history, input, extraTokens, schemaTokens) >= COMPACT_AT ||
         JsonArray(history.messages).toString().toByteArray(Charsets.UTF_8).size >= AiProtocolHistory.MAX_BYTES * 3 / 4 ||

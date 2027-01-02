@@ -108,13 +108,18 @@ internal class BeanMetadataStore(
         val remark: String = "",
         val coverHash: String = "",
         val updatedAt: Map<String, Long> = emptyMap(),
+        // v4 soft-delete fields (never mutates immutable BeanInventory ledger)
+        val deleted: Boolean = false,
+        val deletedAtMs: Long? = null,
     ) {
-        fun isEmpty(): Boolean = openedOn.isEmpty() && !archived && !openedOnCleared && isV2Only()
+        fun isEmpty(): Boolean = openedOn.isEmpty() && !archived && !openedOnCleared && isV2Only() && isV3Only()
 
         fun isV2Only(): Boolean = lotCode.isEmpty() && roastedOnOverride.isEmpty() &&
             !roastedOnCleared && priceCents == null && currency.isEmpty() &&
             storageStatus.isEmpty() && remark.isEmpty() && coverHash.isEmpty() &&
-            updatedAt.isEmpty()
+            updatedAt.isEmpty() && isV3Only()
+
+        fun isV3Only(): Boolean = !deleted && deletedAtMs == null
     }
 
     private data class Snapshot(
@@ -183,6 +188,10 @@ internal class BeanMetadataStore(
     @Synchronized
     fun isArchived(batchId: String?): Boolean =
         batchId?.takeIf(String::isNotBlank)?.let { batchEntries[it]?.archived } == true
+
+    @Synchronized
+    fun isDeleted(batchId: String?): Boolean =
+        batchId?.takeIf(String::isNotBlank)?.let { batchEntries[it]?.deleted } == true
 
     @Synchronized
     fun effectiveRoastedOn(batch: BeanBatch): LocalDate? =
@@ -300,6 +309,64 @@ internal class BeanMetadataStore(
             cur.copy(
                 storageStatus = normalized,
                 archived = archived,
+                updatedAt = touch(cur.updatedAt, "storageStatus", updatedAtMs),
+            )
+        }
+    }
+
+    /** Marks a batch soft-deleted while preserving the immutable BeanInventory event ledger. */
+    @Synchronized
+    fun setDeleted(
+        batchId: String,
+        deleted: Boolean,
+        deletedAtMs: Long? = if (deleted) clock() else null,
+        updatedAtMs: Long? = clock(),
+    ) {
+        if (deletedAtMs != null) require(deletedAtMs >= 0L) { "deletedAtMs must be non-negative" }
+        updateBatch(batchId) { cur ->
+            if (deleted) {
+                cur.copy(
+                    deleted = true,
+                    deletedAtMs = deletedAtMs ?: clock(),
+                    archived = true,
+                    storageStatus = STATUS_DONE,
+                    updatedAt = touch(cur.updatedAt, "storageStatus", updatedAtMs),
+                )
+            } else {
+                cur.copy(
+                    deleted = false,
+                    deletedAtMs = null,
+                    archived = false,
+                    storageStatus = STATUS_STOCK,
+                    updatedAt = touch(cur.updatedAt, "storageStatus", updatedAtMs),
+                )
+            }
+        }
+    }
+
+    /** Atomically marks a batch finished (DONE) and archived without deleting it. */
+    @Synchronized
+    fun markDoneAndArchive(batchId: String, updatedAtMs: Long? = clock()) {
+        updateBatch(batchId) { cur ->
+            cur.copy(
+                deleted = false,
+                deletedAtMs = null,
+                archived = true,
+                storageStatus = STATUS_DONE,
+                updatedAt = touch(cur.updatedAt, "storageStatus", updatedAtMs),
+            )
+        }
+    }
+
+    /** Restores an archived, done, frozen, or soft-deleted batch back to active STOCK. */
+    @Synchronized
+    fun restore(batchId: String, updatedAtMs: Long? = clock()) {
+        updateBatch(batchId) { cur ->
+            cur.copy(
+                deleted = false,
+                deletedAtMs = null,
+                archived = false,
+                storageStatus = STATUS_STOCK,
                 updatedAt = touch(cur.updatedAt, "storageStatus", updatedAtMs),
             )
         }
@@ -443,9 +510,11 @@ internal class BeanMetadataStore(
     private fun encode(records: Map<String, Metadata>, batches: Map<String, BatchMetadata>): String {
         val useV1 = batches.isEmpty() && records.values.all { it.isV1Only() }
         val useV2 = !useV1 && records.values.all { it.isV2Only() } && batches.values.all { it.isV2Only() }
+        val useV3 = !useV1 && !useV2 && batches.values.all { it.isV3Only() }
         val schema = when {
             useV1 -> SCHEMA_VERSION_V1
             useV2 -> SCHEMA_VERSION_V2
+            useV3 -> SCHEMA_VERSION_V3
             else -> SCHEMA_VERSION
         }
 
@@ -461,7 +530,7 @@ internal class BeanMetadataStore(
                 if (meta.defaultCurveId.isNotEmpty()) obj.put("defaultCurveId", meta.defaultCurveId)
                 meta.defaultDoseMg?.let { obj.put("defaultDoseMg", it) }
                 if (meta.lastGrind.isNotEmpty()) obj.put("lastGrind", meta.lastGrind)
-                if (schema >= SCHEMA_VERSION) {
+                if (schema >= SCHEMA_VERSION_V3) {
                     if (meta.roaster.isNotEmpty()) obj.put("roaster", meta.roaster)
                     if (meta.country.isNotEmpty()) obj.put("country", meta.country)
                     if (meta.region.isNotEmpty()) obj.put("region", meta.region)
@@ -498,7 +567,7 @@ internal class BeanMetadataStore(
             if (meta.openedOn.isNotEmpty()) obj.put("openedOn", meta.openedOn)
             if (meta.openedOnCleared && meta.openedOn.isEmpty()) obj.put("openedOnCleared", true)
             if (meta.archived) obj.put("archived", true)
-            if (schema >= SCHEMA_VERSION) {
+            if (schema >= SCHEMA_VERSION_V3) {
                 if (meta.lotCode.isNotEmpty()) obj.put("lotCode", meta.lotCode)
                 if (meta.roastedOnOverride.isNotEmpty()) obj.put("roastedOnOverride", meta.roastedOnOverride)
                 if (meta.roastedOnCleared && meta.roastedOnOverride.isEmpty()) obj.put("roastedOnCleared", true)
@@ -508,6 +577,10 @@ internal class BeanMetadataStore(
                 if (meta.remark.isNotEmpty()) obj.put("remark", meta.remark)
                 if (meta.coverHash.isNotEmpty()) obj.put("coverHash", meta.coverHash)
                 if (meta.updatedAt.isNotEmpty()) obj.put("updatedAt", encodeUpdatedAt(meta.updatedAt))
+            }
+            if (schema >= SCHEMA_VERSION) {
+                if (meta.deleted) obj.put("deleted", true)
+                if (meta.deleted) meta.deletedAtMs?.let { obj.put("deletedAtMs", it) }
             }
             batchesJson.put(batchId, obj)
         }
@@ -537,7 +610,8 @@ internal class BeanMetadataStore(
             return when ((schemaAny as Number).toLong()) {
                 SCHEMA_VERSION_V1.toLong() -> decodeV1(root)
                 SCHEMA_VERSION_V2.toLong() -> decodeV2(root)
-                SCHEMA_VERSION.toLong() -> decodeV3(root)
+                SCHEMA_VERSION_V3.toLong() -> decodeV3OrV4(root, allowV4 = false)
+                SCHEMA_VERSION.toLong() -> decodeV3OrV4(root, allowV4 = true)
                 else -> error("Unsupported bean metadata schema")
             }
         } catch (e: Exception) {
@@ -593,7 +667,7 @@ internal class BeanMetadataStore(
         return Snapshot(beanResult, batchResult)
     }
 
-    private fun decodeV3(root: JSONObject): Snapshot {
+    private fun decodeV3OrV4(root: JSONObject, allowV4: Boolean): Snapshot {
         require(root.keys().asSequence().toSet() == setOf("schema", "beans", "batches", "checksum")) { "Unexpected root keys" }
         val beans = root.getJSONObject("beans")
         val batches = root.getJSONObject("batches")
@@ -627,11 +701,12 @@ internal class BeanMetadataStore(
             )
             if (!meta.isEmpty()) beanResult[beanId] = meta
         }
+        val allowedBatchKeys = if (allowV4) ALLOWED_BATCH_KEYS_V4 else ALLOWED_BATCH_KEYS_V3
         val batchResult = linkedMapOf<String, BatchMetadata>()
         batches.keys().asSequence().sorted().forEach { batchId ->
             require(batchId.isNotBlank() && batchId.length <= MAX_BEAN_ID_CHARS) { "Invalid batch ID" }
             val item = batches.getJSONObject(batchId)
-            require(item.keys().asSequence().all { it in ALLOWED_BATCH_KEYS_V3 }) { "Unexpected v3 batch metadata keys" }
+            require(item.keys().asSequence().all { it in allowedBatchKeys }) { "Unexpected batch metadata keys" }
             val base = decodeBatchV2Fields(item)
             val roastedOnOverride = optStr(item, "roastedOnOverride")?.let {
                 if (it.isNotEmpty()) LocalDate.parse(it).toString() else ""
@@ -640,6 +715,10 @@ internal class BeanMetadataStore(
             val priceCents = optLong(item, "priceCents")?.also { require(it in 0L..MAX_PRICE_CENTS) }
             val currency = optStr(item, "currency")?.let { cleanSingleLine(it, MAX_CURRENCY_CHARS, "Currency") } ?: ""
             val storageStatus = optStr(item, "storageStatus")?.let(::normalizeStorageStatus) ?: ""
+            val deleted = if (allowV4) (optBool(item, "deleted") ?: false) else false
+            val deletedAtMs = if (allowV4 && deleted) {
+                optLong(item, "deletedAtMs")?.also { require(it >= 0L) { "deletedAtMs must be non-negative" } }
+            } else null
             val meta = base.copy(
                 lotCode = optStr(item, "lotCode")?.let { cleanSingleLine(it, MAX_LOT_CODE_CHARS, "Lot code") } ?: "",
                 roastedOnOverride = roastedOnOverride,
@@ -650,6 +729,8 @@ internal class BeanMetadataStore(
                 remark = optStr(item, "remark")?.let { cleanMultiLine(it, MAX_REMARK_CHARS, "Remark") } ?: "",
                 coverHash = optStr(item, "coverHash")?.let { cleanSingleLine(it, MAX_COVER_HASH_CHARS, "Cover hash") } ?: "",
                 updatedAt = decodeUpdatedAt(item),
+                deleted = deleted,
+                deletedAtMs = deletedAtMs,
             )
             if (!meta.isEmpty()) batchResult[batchId] = meta
         }
@@ -732,7 +813,8 @@ internal class BeanMetadataStore(
     companion object {
         const val SCHEMA_VERSION_V1 = 1
         const val SCHEMA_VERSION_V2 = 2
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION_V3 = 3
+        const val SCHEMA_VERSION = 4
 
         const val MAX_BEAN_ID_CHARS = 256
         const val MAX_FLAVOR_CHARS = 300
@@ -785,6 +867,9 @@ internal class BeanMetadataStore(
         private val ALLOWED_BATCH_KEYS_V3 = ALLOWED_BATCH_KEYS_V2 + setOf(
             "lotCode", "roastedOnOverride", "roastedOnCleared", "priceCents", "currency",
             "storageStatus", "remark", "coverHash", "updatedAt",
+        )
+        private val ALLOWED_BATCH_KEYS_V4 = ALLOWED_BATCH_KEYS_V3 + setOf(
+            "deleted", "deletedAtMs",
         )
 
         fun effectiveRoastedOn(batch: BeanBatch, batchMeta: BatchMetadata?): LocalDate? {
@@ -956,6 +1041,7 @@ internal class BeanMetadataStore(
             val roastedOnOverride = if (meta.roastedOnOverride.isNotEmpty()) LocalDate.parse(meta.roastedOnOverride).toString() else ""
             val roastedOnCleared = meta.roastedOnCleared && roastedOnOverride.isEmpty()
             require(meta.priceCents == null || meta.priceCents in 0L..MAX_PRICE_CENTS) { "Invalid priceCents" }
+            require(meta.deletedAtMs == null || meta.deletedAtMs >= 0L) { "Invalid deletedAtMs" }
             meta.updatedAt.forEach { (k, v) ->
                 require(k.isNotBlank() && k.length <= 64 && v >= 0L) { "Invalid updatedAt entry" }
             }
@@ -972,6 +1058,8 @@ internal class BeanMetadataStore(
                 remark = cleanMultiLine(meta.remark, MAX_REMARK_CHARS, "Remark"),
                 coverHash = cleanSingleLine(meta.coverHash, MAX_COVER_HASH_CHARS, "Cover hash"),
                 updatedAt = LinkedHashMap(meta.updatedAt),
+                deleted = meta.deleted,
+                deletedAtMs = if (meta.deleted) meta.deletedAtMs else null,
             )
         }
     }

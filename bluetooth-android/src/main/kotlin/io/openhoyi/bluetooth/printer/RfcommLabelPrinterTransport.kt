@@ -148,6 +148,8 @@ class RfcommLabelPrinterTransport(
             rxChannel.receive()
         }
 
+    override fun tryReadNext(): ByteArray? = rxChannel.tryReceive().getOrNull()
+
     override fun drainInput() {
         while (rxChannel.tryReceive().isSuccess) {
             // discard stale bytes

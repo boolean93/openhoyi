@@ -280,6 +280,43 @@ internal object ShotReceiptRenderer {
         if (model.hasChartSamples) {
             canvas.save()
             canvas.clipRect(plotRect)
+            if (model.stageMarkersMs.isNotEmpty()) {
+                val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.BLACK
+                    style = Paint.Style.STROKE
+                    strokeWidth = if (compact) 1.2f else 1.4f
+                    pathEffect = DashPathEffect(if (compact) floatArrayOf(3f, 4f) else floatArrayOf(4f, 5f), 0f)
+                }
+                val tagPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.BLACK
+                    typeface = mediumFace
+                    textSize = if (compact) 11.5f else 13f
+                }
+                val tagFm = tagPaint.fontMetrics
+                val maxTime = model.timeAxisMaxSeconds.toFloat().coerceAtLeast(1f)
+                var lastTagRight = Float.NEGATIVE_INFINITY
+                model.stageMarkersMs.forEachIndexed { idx, ms ->
+                    val sec = ms / 1000f
+                    if (sec in 0f..maxTime) {
+                        val mx = plotRect.left + (sec / maxTime).coerceIn(0f, 1f) * plotRect.width()
+                        canvas.drawLine(mx, plotRect.top, mx, plotRect.bottom, markerPaint)
+                        val tag = "#${idx + 1}"
+                        val tagW = tagPaint.measureText(tag)
+                        val tx = (mx + 3f).coerceAtLeast(plotRect.left + 2f)
+                        if (tx >= lastTagRight + 4f && tx + tagW <= plotRect.right - 2f) {
+                            val tagRect = RectF(
+                                tx - 1.5f,
+                                plotRect.top + 2f,
+                                tx + tagW + 1.5f,
+                                plotRect.top + 2f + (tagFm.descent - tagFm.ascent),
+                            )
+                            canvas.drawRect(tagRect, paperPaint)
+                            canvas.drawText(tag, tx, plotRect.top + 2f - tagFm.ascent, tagPaint)
+                            lastTagRight = tx + tagW
+                        }
+                    }
+                }
+            }
             drawSegments(canvas, model.pressureSegments, ChartMetric.PRESSURE, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), pressurePaint, model.nonBrewingBreakSec)
             drawSegments(canvas, model.waterFlowSegments, ChartMetric.WATER_FLOW, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), waterFlowPaint, model.nonBrewingBreakSec)
             if (model.scaleKind != SecondaryScaleKind.NONE) {

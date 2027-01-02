@@ -122,8 +122,8 @@ internal class CurvePreviewMetrics(private val activity:ThemedActivity,
         val temperature=sequence?.initialTemperatureC ?: draft?.temperatureC ?: factory?.temperatureC ?: captured?.temperatureC
         val tempDisplay=if (sequence != null && sequence.initialTemperatureC != sequence.finalTemperatureC)
             "${sequence.initialTemperatureC}→${sequence.finalTemperatureC}" else temperature?.toString()
-        val weight=sequence?.targetHundredthsGram ?: draft?.targetHundredthsGram ?: factory?.weightTenthsGram?.times(10) ?: captured?.targetHundredthsGram
-        val stages=sequence?.totalRunsCount ?: draft?.stages?.size ?: factory?.segmentCount ?: captured?.parameters?.segmentCount
+        val weight=sequence?.targetHundredthsGram ?: draft?.advancedProfile?.finalTargetWeightHundredthsGram ?: draft?.targetHundredthsGram ?: factory?.weightTenthsGram?.times(10) ?: captured?.targetHundredthsGram
+        val stages=sequence?.totalRunsCount ?: draft?.advancedProfile?.stages?.size ?: draft?.stages?.size ?: factory?.segmentCount ?: captured?.parameters?.segmentCount
         val formatted=listOf(tempDisplay?.let { "$it °C" } ?: "—",
             if (waterSummary) waterLimit?.let { "$it mL" } ?: "—" else
                 weight?.let { if(it==0) activity.getString(R.string.curve_details_no_weight)

@@ -173,14 +173,22 @@ internal class MachineHomeView(
                     "product/home/studio-badge",
                     secondary = true,
                 ).apply {
-                    gravity = Gravity.START
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
                     letterSpacing = 0.04f
+                    setSingleLine(true)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    if (compactTopAction != null) {
+                        minHeight = dp(if (compactStudioLandscape) 24 else 30)
+                        setPaddingRelative(0, 0, dp(if (compactStudioLandscape) 78 else 96), 0)
+                    }
                     background = null
                     keepOwnBackdropTreatment()
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
                 studioBadge = badge
-                addView(badge, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+                addView(badge, LayoutParams(-1, -2).apply {
+                    bottomMargin = dp(if (compactTopAction != null && compactStudioLandscape) 2 else 4)
+                })
             }
             // Give the caption its natural height; only the illustration yields space.
             addView(photo, LayoutParams(-1, 0, 1f))
@@ -197,10 +205,12 @@ internal class MachineHomeView(
             addView(
                 overlayAction,
                 android.widget.FrameLayout.LayoutParams(
-                    overlayAction.minimumWidth,
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
                     overlayAction.minimumHeight,
                     Gravity.TOP or Gravity.END,
-                ),
+                ).apply {
+                    marginEnd = if (style.studio) dp(if (compactStudioLandscape) 0 else 4) else 0
+                },
             )
         }
     }

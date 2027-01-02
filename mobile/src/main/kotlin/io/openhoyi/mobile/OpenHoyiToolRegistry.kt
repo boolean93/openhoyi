@@ -32,6 +32,7 @@ internal class OpenHoyiToolRegistry(
     private val inventoryProvider: () -> BeanInventory,
     private val beanMetadataProvider: () -> BeanMetadataStore,
     private val beanPreparationProvider: () -> BeanPreparation,
+    private val defaultBeanProvider: () -> DefaultBeanPreference? = { null },
     private val customCurvesProvider: () -> CustomCurveStore,
     private val curveSequencesProvider: () -> CurveSequenceStore,
     private val factoryCurveFinder: (String) -> CurveLibraryItem?,
@@ -71,6 +72,8 @@ internal class OpenHoyiToolRegistry(
         toolUpsertBeanBatch(),
         toolAdjustBeanStock(),
         toolSetPreparedDose(),
+        toolSetDefaultBean(),
+        toolDeleteBeanBatch(),
         // ---- D. Curves & Sequences ----
         toolListCurves(),
         toolGetCurveDocument(),
@@ -503,7 +506,9 @@ internal class OpenHoyiToolRegistry(
             }
             "add_batch_to_bean" -> {
                 val beanId = requireNotNull(proposal.beanId)
-                val existingBean = inv.batches().firstOrNull { it.batch.bean.id == beanId }?.batch?.bean
+                val existingBean = inv.batches()
+                    .firstOrNull { it.batch.bean.id == beanId && !meta.isDeleted(it.batch.id) }
+                    ?.batch?.bean
                     ?: throw IllegalArgumentException("Unknown beanId '$beanId'. Call list_beans first.")
                 val batchId = "batch-${UUID.randomUUID()}"
                 val eventId = "mcp-add-${UUID.randomUUID()}"
@@ -538,10 +543,11 @@ internal class OpenHoyiToolRegistry(
             "edit_bean_batch" -> {
                 val beanId = requireNotNull(proposal.beanId)
                 val batchId = requireNotNull(proposal.batchId)
+                require(!meta.isDeleted(batchId)) { "Batch '$batchId' is deleted" }
                 meta.setDisplayName(beanId, proposal.beanName, now)
                 applyBeanProposalMetadata(meta, beanId, batchId, proposal, now)
-                proposal.roastedOn?.let { meta.setRoastedOnOverride(batchId, LocalDate.parse(it), now) }
-                proposal.openedOn?.let { meta.setOpenedOn(batchId, LocalDate.parse(it)) }
+                meta.setRoastedOnOverride(batchId, proposal.roastedOn?.let(LocalDate::parse), now)
+                meta.setOpenedOn(batchId, proposal.openedOn?.let(LocalDate::parse))
                 val savedCurveId = meta.defaultCurveIdOf(beanId)
                 JSONObject()
                     .put("status", "saved")
@@ -583,6 +589,8 @@ internal class OpenHoyiToolRegistry(
             ?.ifBlank { null }
         val eventId = if (reqId != null) "mcp-$mode:$reqId" else "mcp-$mode:${UUID.randomUUID()}"
         val inv = inventoryProvider()
+        val meta = beanMetadataProvider()
+        require(!meta.isDeleted(batchId)) { "Batch '$batchId' is deleted" }
         val now = clock()
         val event = when (mode) {
             "consume" -> {
@@ -645,10 +653,11 @@ internal class OpenHoyiToolRegistry(
         val mg = parseSignedGramsToMg(args.get("doseGrams"), 500.0)
         require(mg > 0L) { "doseGrams must be > 0" }
         val inv = inventoryProvider()
-        val batchBalance = inv.batches().firstOrNull { it.batch.id == batchId }
+        val meta = beanMetadataProvider()
+        val batchBalance = inv.batches().firstOrNull { it.batch.id == batchId && !meta.isDeleted(it.batch.id) }
             ?: throw IllegalArgumentException("Unknown batchId '$batchId'. Call list_beans first.")
         val bean = batchBalance.batch.bean
-        val displayName = beanMetadataProvider().metadataOf(bean.id).displayName.ifBlank { bean.name }
+        val displayName = meta.metadataOf(bean.id).displayName.ifBlank { bean.name }
         val dose = prep.prepare(
             eventId = "mcp-prep-${UUID.randomUUID()}",
             batchId = batchId,
@@ -670,6 +679,132 @@ internal class OpenHoyiToolRegistry(
         )
     }
 
+    private fun toolSetDefaultBean() = McpToolDefinition(
+        name = "set_default_bean",
+        title = "Set or Clear Default Brew Bean",
+        description = "Set the default coffee bean (and optional preferredBatchId and default doseGrams) used automatically for upcoming extractions, or clear the default bean when clear=true. Requires write:beans scope.",
+        requiredScope = OpenMcpScope.WRITE_BEANS,
+        inputSchema = McpSchemaBuilder.obj {
+            put("clear", McpSchemaBuilder.boolean("Set true to clear the current default bean"))
+            put("beanId", McpSchemaBuilder.string("Exact beanId from list_beans (required unless clear=true or batchId is provided)", maxLength = 80))
+            put("batchId", McpSchemaBuilder.string("Optional exact preferred batchId from list_beans", maxLength = 80))
+            put("doseGrams", McpSchemaBuilder.number("Optional default dose weight in grams (0.1..500)", minimum = 0.1, maximum = 500.0))
+        },
+        annotations = writeAnnotations,
+    ) { args, ctx ->
+        val defaultBean = defaultBeanProvider()
+            ?: return@McpToolDefinition errorResult("Default bean preference is unavailable on this server.")
+        val clear = optBool(args, "clear", false)
+        if (clear) {
+            BeanLifecycleOps.clearDefaultBean(defaultBean)
+            auditLog.record(ctx.clientId, ctx.clientName, OpenMcpScope.WRITE_BEANS, "set_default_bean", "default", "cleared default bean", "saved")
+            onInboxOrAuditChanged()
+            return@McpToolDefinition McpToolResult(JSONObject().put("status", "cleared").toString())
+        }
+        val inv = inventoryProvider()
+        val meta = beanMetadataProvider()
+        val batchId = optString(args, "batchId")
+        val resolvedBeanId = optString(args, "beanId") ?: batchId?.let { bid ->
+            inv.batches().firstOrNull { it.batch.id == bid && !meta.isDeleted(it.batch.id) }?.batch?.bean?.id
+        } ?: throw IllegalArgumentException("Provide beanId or batchId from list_beans, or set clear=true.")
+        val doseMg = if (args.has("doseGrams") && !args.isNull("doseGrams")) {
+            parseSignedGramsToMg(args.get("doseGrams"), 500.0).also { require(it > 0L) { "doseGrams must be > 0" } }
+        } else null
+        BeanLifecycleOps.setDefaultBean(
+            beanId = resolvedBeanId,
+            preferredBatchId = batchId,
+            explicitDoseMg = doseMg,
+            inventory = inv,
+            metadata = meta,
+            defaultBean = defaultBean,
+            clock = clock,
+        )
+        val saved = defaultBean.current()
+        auditLog.record(
+            ctx.clientId,
+            ctx.clientName,
+            OpenMcpScope.WRITE_BEANS,
+            "set_default_bean",
+            resolvedBeanId,
+            "beanId=$resolvedBeanId batchId=${saved?.preferredBatchId ?: "auto"}",
+            "saved",
+        )
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "saved")
+                .put("beanId", saved?.beanId ?: resolvedBeanId)
+                .put("preferredBatchId", saved?.preferredBatchId ?: JSONObject.NULL)
+                .put("defaultDoseGrams", meta.metadataOf(resolvedBeanId).defaultDoseMg?.div(1000.0) ?: JSONObject.NULL)
+                .toString(),
+        )
+    }
+
+    private fun toolDeleteBeanBatch() = McpToolDefinition(
+        name = "delete_bean_batch",
+        title = "Soft-Delete Coffee Bean Batch(es)",
+        description = "Soft-delete 1..20 explicit bean batches by batchId/batchIds (sets deleted=true, archived=true, storageStatus=DONE while preserving the append-only stock ledger and historical brew links). Refuses batches claimed by an active extraction, cancels deferred preparations on deleted batches, and rolls over or clears the default bean if affected. Requires write:beans scope.",
+        requiredScope = OpenMcpScope.WRITE_BEANS,
+        inputSchema = McpSchemaBuilder.obj {
+            put("batchId", McpSchemaBuilder.string("Single exact batchId from list_beans", maxLength = 80))
+            put(
+                "batchIds",
+                JSONObject()
+                    .put("type", "array")
+                    .put("description", "1..20 explicit exact batchIds from list_beans")
+                    .put("minItems", 1)
+                    .put("maxItems", 20)
+                    .put("items", McpSchemaBuilder.string("Exact batchId from list_beans", maxLength = 80)),
+            )
+        },
+        annotations = destructiveWriteAnnotations,
+    ) { args, ctx ->
+        val ids = linkedSetOf<String>()
+        optString(args, "batchId")?.let(ids::add)
+        if (args.has("batchIds") && !args.isNull("batchIds")) {
+            val arr = args.optJSONArray("batchIds")
+                ?: throw IllegalArgumentException("batchIds must be a JSON array of strings")
+            for (i in 0 until arr.length()) {
+                val raw = arr.get(i)
+                require(raw is String && raw.isNotBlank()) { "batchIds[$i] must be a non-empty string" }
+                ids += raw.trim()
+            }
+        }
+        require(ids.size in 1..AiActionCardV2.MAX_LIFECYCLE_ITEMS) {
+            "Provide 1..${AiActionCardV2.MAX_LIFECYCLE_ITEMS} explicit batchIds from list_beans"
+        }
+        val inv = inventoryProvider()
+        val meta = beanMetadataProvider()
+        val prep = beanPreparationProvider()
+        val undo = BeanLifecycleOps.softDeleteBatches(
+            batchIds = ids.toList(),
+            inventory = inv,
+            metadata = meta,
+            preparation = prep,
+            defaultBean = defaultBeanProvider(),
+            clock = clock,
+        )
+        auditLog.record(
+            ctx.clientId,
+            ctx.clientName,
+            OpenMcpScope.WRITE_BEANS,
+            "delete_bean_batch",
+            ids.joinToString(",").take(120),
+            "soft-deleted ${ids.size} batch(es)",
+            "deleted",
+        )
+        onInboxOrAuditChanged()
+        McpToolResult(
+            JSONObject()
+                .put("status", "deleted")
+                .put("deletedCount", undo.items.size)
+                .put("deletedBatchIds", JSONArray(undo.items.map { it.batchId }))
+                .put("defaultBeanUpdated", undo.defaultBeanChanged)
+                .put("cancelledPreparation", undo.cancelledPreparation != null)
+                .toString(),
+        )
+    }
+
     // =========================================================================
     // D. Curves & Sequences
     // =========================================================================
@@ -677,7 +812,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolListCurves() = McpToolDefinition(
         name = "list_curves",
         title = "List Espresso & Pour-Over Curves",
-        description = "Read bounded factory curves (factory-v3-001..100) and local custom curves (draft-UUID), optionally filtered by name or ID substring. Setpoints are targets, not live readings.",
+        description = "Read bounded factory curves (factory-v3-001..100), built-in weight-first advanced presets (adv-preset-*), and local custom curves (draft-UUID, including schema 4 advanced curves), optionally filtered by name or ID substring. Setpoints are targets, not live readings.",
         requiredScope = OpenMcpScope.READ,
         inputSchema = McpSchemaBuilder.obj {
             put("query", McpSchemaBuilder.string("Optional search by curve name or ID", maxLength = 100))
@@ -694,11 +829,11 @@ internal class OpenHoyiToolRegistry(
 
     private fun toolGetCurveDocument() = McpToolDefinition(
         name = "get_curve_document",
-        title = "Get Complete Curve Document or Factory Copy Template",
-        description = "Read one exact editable local curve document (draft-UUID) or a read-only factory curve copy template (factory-v3-001..100). Required before replacing or copying a curve.",
+        title = "Get Complete Curve Document or Built-in Copy Template",
+        description = "Read one exact editable local curve document (draft-UUID, including schema 4 advanced curves) or a read-only built-in copy template (factory-v3-001..100 or adv-preset-*). Required before replacing or copying a curve.",
         requiredScope = OpenMcpScope.READ,
         inputSchema = McpSchemaBuilder.obj(required = listOf("id")) {
-            put("id", McpSchemaBuilder.string("Exact draft-UUID or factory-v3-001..100 curve ID from list_curves", maxLength = 80))
+            put("id", McpSchemaBuilder.string("Exact draft-UUID, factory-v3-001..100, or adv-preset-* curve ID from list_curves", maxLength = 80))
         },
         annotations = readAnnotations,
     ) { args, _ ->
@@ -706,7 +841,8 @@ internal class OpenHoyiToolRegistry(
         val result = when {
             AiCurveDetail.validId(id) -> AiCurveDetail.result(id, customCurvesProvider().find(id))
             AiCurveDetail.validFactoryId(id) -> AiCurveDetail.factoryResult(id, factoryCurveFinder(id))
-            else -> return@McpToolDefinition errorResult("Invalid curve id '$id'. Expected draft-<UUID> or factory-v3-001..100.")
+            AiCurveDetail.validAdvancedPresetId(id) -> AiCurveDetail.advancedPresetResult(id, factoryCurveFinder(id))
+            else -> return@McpToolDefinition errorResult("Invalid curve id '$id'. Expected draft-<UUID>, factory-v3-001..100, or adv-preset-*.")
         }
         McpToolResult(result)
     }
@@ -748,7 +884,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolProposeCustomCurve() = McpToolDefinition(
         name = "propose_custom_curve",
         title = "Propose Custom Curve Draft (Requires App Confirmation)",
-        description = "Validate and queue a local pressure/flow custom curve proposal (create, replace draft-UUID, or copy_from_factory) in OpenHOYI's Pending Proposals inbox. Never saves silently and never sends commands to the coffee machine. curve must be a complete openhoyi.local-curve JSON object without id (schema 1/2/3, temperatureC 75..105, targetHundredthsGram multiple of 10, controlMode pressure/flow, stages with target in tenths bar or tenths ml/s and waterTenthsMl multiple of 10).",
+        description = "Validate and queue a local pressure/flow/advanced custom curve proposal (create, replace draft-UUID, or copy_from_factory from factory-v3-* or adv-preset-*) in OpenHOYI's Pending Proposals inbox. Never saves silently and never sends commands to the coffee machine. curve must be a complete openhoyi.local-curve JSON object without id (schema 1/2/3 legacy or schema 4 advancedProfile with 1..20 stages). Replacing an existing schema 4 advanced curve requires preserving schema 4 advancedProfile.",
         requiredScope = OpenMcpScope.PROPOSE,
         inputSchema = curveProposalInputSchema(),
         annotations = proposeAnnotations,
@@ -756,11 +892,14 @@ internal class OpenHoyiToolRegistry(
         val proposal = buildValidatedCurveProposal(args)
         val card = AiCurveCard.proposal(proposal)
         val doc = proposal.after
+        val summaryText = doc.advancedProfile?.let { adv ->
+            "${doc.temperatureC}°C · advanced · ${adv.stages.size} stages"
+        } ?: "${doc.temperatureC}°C · ${doc.controlMode.name.lowercase()} · ${doc.stages.size} stages"
         val entry = proposalInbox.enqueue(
             domain = OpenMcpProposalInbox.Domain.CURVE,
             operation = proposal.operation,
             title = "${proposal.operation}: ${doc.name}",
-            summary = "${doc.temperatureC}°C · ${doc.controlMode.name.lowercase()} · ${doc.stages.size} stages",
+            summary = summaryText,
             clientId = ctx.clientId,
             clientName = ctx.clientName,
             cardJson = card.encode().toString(),
@@ -811,7 +950,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolSaveCustomCurve() = McpToolDefinition(
         name = "save_custom_curve",
         title = "Save Custom Curve Directly to Local Draft Library",
-        description = "Validate against OpenHOYI's strict pressure/flow safety policy and save a local custom curve (draft-UUID) directly to CustomCurveStore. Never alters factory curves, never changes Home preset slots, and never sends commands to the coffee machine. Requires write:curves scope.",
+        description = "Validate against OpenHOYI's strict pressure/flow/advanced safety policy and save a local custom curve (draft-UUID, schema 1/2/3 or schema 4 advancedProfile) directly to CustomCurveStore. Refuses overwriting an existing schema 4 advanced curve with a legacy payload lacking advancedProfile. Never alters built-in curves, never changes Home preset slots, and never sends commands to the coffee machine. Requires write:curves scope.",
         requiredScope = OpenMcpScope.WRITE_CURVES,
         inputSchema = curveProposalInputSchema(),
         annotations = destructiveWriteAnnotations,
@@ -899,7 +1038,7 @@ internal class OpenHoyiToolRegistry(
             "Does NOT send hardware power, stop, heating, or setting commands. " +
             "Supported device values: 'coffee' (HOYI coffee machine BLE; pauses automatic reconnection for 5 minutes), " +
             "'scale' (Bluetooth scale BLE; pauses automatic reconnection for 5 minutes), " +
-            "'label_printer' (Supvan T50 Pro on-demand BLE/RFCOMM session), " +
+            "'label_printer' (Supvan T50 Pro / Marklife P50S on-demand BLE/RFCOMM session), " +
             "'receipt_printer' (ephemeral Bluetooth Classic SPP receipt printer; reports no persistent connection). " +
             "Refuses disconnecting coffee or scale while an extraction (including target-weight mode), preheat, tare, or machine write is active, " +
             "and refuses disconnecting the label printer while printing. Already-disconnected devices return idempotent status without error. " +
@@ -1109,6 +1248,10 @@ internal class OpenHoyiToolRegistry(
             factoryCurveFinder(id)
                 ?.takeIf { it.id == id && it.factoryCurve != null && it.customDocument == null && it.sequenceDocument == null }
                 ?.name
+        AiCurveDetail.validAdvancedPresetId(id) ->
+            factoryCurveFinder(id)
+                ?.takeIf { it.id == id && it.isBuiltInAdvancedPreset }
+                ?.name
         AiCurveDetail.validId(id) ->
             customCurvesProvider().find(id)
                 ?.takeIf { it.id == id }
@@ -1129,8 +1272,8 @@ internal class OpenHoyiToolRegistry(
         val inv = inventoryProvider()
         val meta = beanMetadataProvider()
         val coordinator = AiActionProposalCoordinator(
-            findBean = { id -> inv.batches().firstOrNull { it.batch.bean.id == id }?.batch?.bean },
-            findBatch = { id -> inv.batches().firstOrNull { it.batch.id == id }?.batch },
+            findBean = { id -> inv.batches().firstOrNull { it.batch.bean.id == id && !meta.isDeleted(it.batch.id) }?.batch?.bean },
+            findBatch = { id -> inv.batches().firstOrNull { it.batch.id == id && !meta.isDeleted(it.batch.id) }?.batch },
             beanFlavor = { id -> meta.metadataOf(id).flavorNotes.ifBlank { null } },
             beanMetadata = { id -> meta.metadataOf(id) },
             batchMetadata = { id -> meta.batchMetadataOf(id) },
@@ -1198,31 +1341,63 @@ internal class OpenHoyiToolRegistry(
         p: AiActionCard.BeanProposal,
         now: Long,
     ) {
+        val isFullEdit = p.operation == "edit_bean_batch"
         meta.editBeanProfile(beanId, now) { cur ->
-            cur.copy(
-                flavorNotes = p.flavorNotes ?: cur.flavorNotes,
-                defaultCurveId = p.defaultCurveId ?: cur.defaultCurveId,
-                roaster = p.roaster ?: cur.roaster,
-                country = p.country ?: cur.country,
-                region = p.region ?: cur.region,
-                farm = p.farm ?: cur.farm,
-                process = p.process ?: cur.process,
-                variety = p.variety ?: cur.variety,
-                altitude = p.altitude ?: cur.altitude,
-                roastLevel = p.roastLevel ?: cur.roastLevel,
-                agtron = p.agtron ?: cur.agtron,
-                restDays = p.restDays ?: cur.restDays,
-                peakDays = p.peakDays ?: cur.peakDays,
-                brewStyle = p.brewStyle ?: cur.brewStyle,
-                defaultDoseMg = p.defaultDoseMg ?: cur.defaultDoseMg,
-                rating = p.rating ?: cur.rating,
-                brewNotes = p.brewNotes ?: cur.brewNotes,
-            )
+            if (isFullEdit) {
+                cur.copy(
+                    flavorNotes = p.flavorNotes.orEmpty(),
+                    defaultCurveId = p.defaultCurveId ?: "",
+                    roaster = p.roaster.orEmpty(),
+                    country = p.country.orEmpty(),
+                    region = p.region.orEmpty(),
+                    farm = p.farm.orEmpty(),
+                    process = p.process.orEmpty(),
+                    variety = p.variety.orEmpty(),
+                    altitude = p.altitude.orEmpty(),
+                    roastLevel = p.roastLevel.orEmpty(),
+                    agtron = p.agtron,
+                    restDays = p.restDays,
+                    peakDays = p.peakDays,
+                    brewStyle = p.brewStyle.orEmpty(),
+                    defaultDoseMg = p.defaultDoseMg,
+                    lastGrind = p.lastGrind.orEmpty(),
+                    rating = p.rating,
+                    brewNotes = p.brewNotes.orEmpty(),
+                )
+            } else {
+                cur.copy(
+                    flavorNotes = p.flavorNotes ?: cur.flavorNotes,
+                    defaultCurveId = p.defaultCurveId ?: cur.defaultCurveId,
+                    roaster = p.roaster ?: cur.roaster,
+                    country = p.country ?: cur.country,
+                    region = p.region ?: cur.region,
+                    farm = p.farm ?: cur.farm,
+                    process = p.process ?: cur.process,
+                    variety = p.variety ?: cur.variety,
+                    altitude = p.altitude ?: cur.altitude,
+                    roastLevel = p.roastLevel ?: cur.roastLevel,
+                    agtron = p.agtron ?: cur.agtron,
+                    restDays = p.restDays ?: cur.restDays,
+                    peakDays = p.peakDays ?: cur.peakDays,
+                    brewStyle = p.brewStyle ?: cur.brewStyle,
+                    defaultDoseMg = p.defaultDoseMg ?: cur.defaultDoseMg,
+                    lastGrind = p.lastGrind ?: cur.lastGrind,
+                    rating = p.rating ?: cur.rating,
+                    brewNotes = p.brewNotes ?: cur.brewNotes,
+                )
+            }
         }
-        p.lotCode?.let { meta.setLotCode(batchId, it, now) }
-        p.priceCents?.let { meta.setPrice(batchId, it, p.currency ?: BeanMetadataStore.DEFAULT_CURRENCY, now) }
-        p.storageStatus?.let { meta.setStorageStatus(batchId, it, now) }
-        p.remark?.let { meta.setRemark(batchId, it, now) }
+        if (isFullEdit) {
+            meta.setLotCode(batchId, p.lotCode.orEmpty(), now)
+            meta.setPrice(batchId, p.priceCents, p.currency ?: BeanMetadataStore.DEFAULT_CURRENCY, now)
+            p.storageStatus?.let { meta.setStorageStatus(batchId, it, now) }
+            meta.setRemark(batchId, p.remark.orEmpty(), now)
+        } else {
+            p.lotCode?.let { meta.setLotCode(batchId, it, now) }
+            p.priceCents?.let { meta.setPrice(batchId, it, p.currency ?: BeanMetadataStore.DEFAULT_CURRENCY, now) }
+            p.storageStatus?.let { meta.setStorageStatus(batchId, it, now) }
+            p.remark?.let { meta.setRemark(batchId, it, now) }
+        }
     }
 
     /**
@@ -1304,11 +1479,12 @@ internal class OpenHoyiToolRegistry(
         put(
             "defaultCurveId",
             McpSchemaBuilder.nullableString(
-                "Default brew curve or sequence ID to bind to this bean (supports factory-v3-001..100, local custom draft-<UUID>, and curve sequence seq-<UUID> / seq-preset-* from list_curves / list_curve_sequences). Pass null to unbind; omit to preserve existing binding; empty string '' is rejected. Supported on create_bean_batch, add_batch_to_bean, and edit_bean_batch.",
+                "Default brew curve or sequence ID to bind to this bean (supports factory-v3-001..100, built-in advanced preset adv-preset-*, local custom draft-<UUID>, and curve sequence seq-<UUID> / seq-preset-* from list_curves / list_curve_sequences). Pass null to unbind; omit to preserve existing binding; empty string '' is rejected. Supported on create_bean_batch, add_batch_to_bean, and edit_bean_batch.",
                 maxLength = BeanMetadataStore.MAX_CURVE_ID_CHARS,
             ),
         )
         put("defaultDoseGrams", McpSchemaBuilder.number("Default dose in grams", minimum = 0.1, maximum = BeanMetadataStore.MAX_DOSE_MG / 1000.0))
+        put("lastGrind", McpSchemaBuilder.nullableString("Common / last grind setting (pass null to clear on edit_bean_batch)", maxLength = BeanMetadataStore.MAX_GRIND_CHARS))
         put("rating", McpSchemaBuilder.integer("Bean rating (1..5)", minimum = 1, maximum = 5))
         put("brewNotes", McpSchemaBuilder.string("Brewing notes", maxLength = BeanMetadataStore.MAX_BREW_NOTES_CHARS))
         put("lotCode", McpSchemaBuilder.string("Batch lot / harvest code", maxLength = BeanMetadataStore.MAX_LOT_CODE_CHARS))
@@ -1325,8 +1501,8 @@ internal class OpenHoyiToolRegistry(
     ) {
         put("operation", McpSchemaBuilder.string("Curve operation", enum = listOf("create", "replace", "copy_from_factory")))
         put("targetId", McpSchemaBuilder.string("Required for replace: exact draft-UUID from list_curves", maxLength = 80))
-        put("sourceId", McpSchemaBuilder.string("Required for copy_from_factory: exact factory-v3-001..100", maxLength = 80))
-        put("curve", McpSchemaBuilder.rawObject("Complete openhoyi.local-curve JSON object without id (schema 1/2/3)"))
+        put("sourceId", McpSchemaBuilder.string("Required for copy_from_factory: exact factory-v3-001..100 or adv-preset-*", maxLength = 80))
+        put("curve", McpSchemaBuilder.rawObject("Complete openhoyi.local-curve JSON object without id (schema 1/2/3 legacy or schema 4 advancedProfile)"))
     }
 
     private fun sequenceProposalInputSchema(): JSONObject = McpSchemaBuilder.obj(

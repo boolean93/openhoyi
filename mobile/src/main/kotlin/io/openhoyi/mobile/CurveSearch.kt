@@ -18,8 +18,15 @@ object CurveSearch {
     fun filter(items: List<CurveLibraryItem>, category: String, query: String, customOnly: Boolean = false): List<CurveLibraryItem> {
         val needle = query.trim().lowercase(Locale.ROOT)
         return items.filter { item ->
-            (!customOnly || item.customDocument != null || item.sequenceDocument?.isUserEditable == true) &&
-                (category == "全部" || item.category == category) &&
+            val isUserCustom = (item.customDocument != null && !item.isBuiltInAdvancedPreset) ||
+                item.sequenceDocument?.isUserEditable == true
+            val matchesCategory = when (category) {
+                CurveCategoryFilter.ALL.legacyKey -> true
+                CurveCategoryFilter.ADVANCED.legacyKey -> item.isAdvancedCurve
+                else -> item.category == category
+            }
+            (!customOnly || isUserCustom) &&
+                matchesCategory &&
                 (needle.isEmpty() || item.name.lowercase(Locale.ROOT).contains(needle) ||
                     item.id.lowercase(Locale.ROOT).contains(needle))
         }

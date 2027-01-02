@@ -164,6 +164,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
     private lateinit var chartHost: FrameLayout
     private lateinit var liveHeading: TextView
     private lateinit var modeBadge: TextView
+    private lateinit var advancedTargetPill: Button
     private var studioTelemetry: StudioLiveTelemetryPanel? = null
     // Chrome compaction must not depend on height that this same chrome consumes.
     // The workspace independently uses its actual remaining width and height.
@@ -519,6 +520,14 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 service?.dismissDownlinkReconnectedNotice()
                 render()
             },
+            onConnectScale = {
+                openScaleConnection()
+                render()
+            },
+            onDismissAdvancedScaleAlert = {
+                service?.dismissAdvancedScaleDisconnectAlert()
+                render()
+            },
         )
         val islandTopGapDp = if (compactLandscape) 4 else if (!style.studio) 8 else 6
         chartHost.addView(
@@ -527,20 +536,61 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 topMargin = dp(if (compactLandscape) 40 else if (portraitLive) 76 else 52)
             },
         )
-        pageHeader.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val previous = chart.liveHeaderHeightPx
-            chart.liveHeaderHeightPx = pageHeader.height
+        fun syncLiveChartTopBudget() {
+            val headerH = pageHeader.height.takeIf { it > 0 } ?: dp(46)
             val islandLp = dynamicIsland.layoutParams as FrameLayout.LayoutParams
-            val targetTop = (pageHeader.height.takeIf { it > 0 } ?: dp(46)) + dp(islandTopGapDp)
+            val targetTop = headerH + dp(islandTopGapDp)
             if (islandLp.topMargin != targetTop) {
                 islandLp.topMargin = targetTop
                 dynamicIsland.layoutParams = islandLp
             }
-            if (chart.liveHeaderHeightPx != previous) workspace.requestLayout()
+            // On phone portrait, give visible Dynamic Island micro-capsules their own dedicated centered row
+            // strictly above the chart's Y-axis legend row so they never overlap "注水流速 mL/s".
+            val islandRowReserve = if (portraitLive && dynamicIsland.visibility == View.VISIBLE && currentIslandItems.isNotEmpty()) {
+                val islandH = dynamicIsland.height.takeIf { it > 0 }
+                    ?: dynamicIsland.measuredHeight.takeIf { it > 0 }
+                    ?: dp(34)
+                dp(islandTopGapDp) + islandH + dp(6)
+            } else 0
+            val desiredTop = headerH + islandRowReserve
+            if (chart.liveHeaderHeightPx != desiredTop) {
+                chart.liveHeaderHeightPx = desiredTop
+                workspace.requestLayout()
+            }
         }
+        pageHeader.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncLiveChartTopBudget() }
+        dynamicIsland.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncLiveChartTopBudget() }
         val compactHeaderPills = compactLandscape || portraitLive
         seriesSelector = ChartSeriesSelector(chart, compactHeight = compactHeaderPills)
         val chartControlsRow = portraitIdentityRow ?: pageHeader
+        val targetPillInsetDp = if (compactHeaderPills) 8 else 6
+        advancedTargetPill = Button(host).apply {
+            tag = "product/extraction/advanced-target-pill"
+            style.button(this)
+            setTextColor(visual.liveMetric(ChartMetric.YIELD))
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (compactHeaderPills) 11.5f else 12f)
+            typeface = TaskTypography.face(host, 550)
+            includeFontPadding = false
+            minWidth = 0; minimumWidth = dp(48); minHeight = dp(48); minimumHeight = dp(48)
+            val chipRadius = dp(if (style.studio) 999 else 10).toFloat()
+            val pill = android.graphics.drawable.GradientDrawable().apply {
+                setColor(visual.liveHeaderChipFill)
+                cornerRadius = chipRadius
+                setStroke(borderWidth, visual.liveHeaderChipBorder)
+            }
+            val mask = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.WHITE); cornerRadius = chipRadius
+            }
+            background = android.graphics.drawable.InsetDrawable(
+                android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(style.selected), pill, mask),
+                0, dp(targetPillInsetDp), 0, dp(targetPillInsetDp),
+            )
+            OpticalTextCentering.centerPillButton(this, dp(10), dp(targetPillInsetDp), dp(10), dp(targetPillInsetDp))
+            visibility = View.GONE
+            setOnClickListener { openPerShotTargetDialog() }
+        }
+        chartControlsRow.addView(advancedTargetPill,
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) })
         chartControlsRow.addView(seriesSelector!!.button,
             LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) })
         compareButton = ExtractionCompareButton(
@@ -1393,6 +1443,11 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         if (owner.pendingIdleFreshStartActive) { render(); return }
         val library = (application as MobileApplication).curves
         val item = selected()
+        if (item?.advancedProfile?.requiresScale == true && !owner.scaleWeightControlActive) {
+            openScaleConnection()
+            render()
+            return
+        }
         val profile = item?.let { library.resolve(it.id, owner.scaleWeightControlActive, presetSlot) }
         val blocked = owner.extractionStartBlock(profile, item != null && profile == null)
         if (!ExtractionStartAction.permit(blocked, ::toast)) { render(); return }
@@ -1602,7 +1657,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             else -> cupDoseMg ?: readyPreparedDose?.amountMg
         }
         val selectedSequence = (if (observedCup) displayCurve else item)?.sequenceDocument
+        val selectedAdvancedItem = if (observedCup) displayCurve else item
+        val selectedAdvanced = selectedAdvancedItem?.advancedProfile
         val seqLive = cupOwner?.activeSequenceStatus(now)
+        val hotSwitchLive = cupOwner?.activeHotSwitchStatus(now)
+        val perShotTargetOverride = if (!observedCup && item != null) owner?.perShotTargetWeight(item.id) else null
+        val effectiveAdvancedTargetHg = perShotTargetOverride ?: selectedAdvanced?.finalTargetWeightHundredthsGram
         val tempText = if (selectedSequence != null && selectedSequence.initialTemperatureC != selectedSequence.finalTemperatureC) {
             "${selectedSequence.initialTemperatureC} → ${selectedSequence.finalTemperatureC} °C"
         } else recipe?.temperatureC?.let { "$it °C" }
@@ -1611,6 +1671,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             R.string.task_recipe_target to (if (selectedSequence != null) {
                 val cutoff = if (selectedSequence.targetHundredthsGram > 0) " · ${number(selectedSequence.targetHundredthsGram)} g" else ""
                 "${selectedSequence.totalRunsCount}× · ${selectedSequence.totalPlannedWaterMl} mL$cutoff"
+            } else if (selectedAdvanced != null) {
+                val weightPart = effectiveAdvancedTargetHg?.takeIf { it > 0 }?.let { " · ${formatCompactGrams(it)}" }.orEmpty()
+                "${selectedAdvanced.stages.size} ${getString(R.string.advanced_stage_unit_short)}$weightPart"
             } else recipe?.let {
                 if (it.targetHundredthsGram > 0) "${number(it.targetHundredthsGram)} g" else getString(R.string.extraction_no_weight_target)
             }),
@@ -1769,7 +1832,24 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         compactTemperature.show(headerTemp.text)
         compactTemperature.setTextColor(if (headerTemp.available) style.ink else style.muted)
         compactTemperature.contentDescription = "${getString(R.string.task_chart_temperature)} ${headerTemp.text}"
-        compactMode.contentDescription=if(BuildConfig.MOCK_MODE) getString(R.string.extraction_mock_subtitle) else ""
+        val modeBadgeText = buildList {
+            if (BuildConfig.MOCK_MODE) add("Mock")
+            if (selectedAdvanced != null && !compactLandscapeLayout) add(getString(R.string.advanced_app_only_badge))
+        }.joinToString(" · ")
+        compactMode.show(modeBadgeText)
+        compactMode.visibility = if (modeBadgeText.isNotEmpty()) View.VISIBLE else View.GONE
+        compactMode.contentDescription = buildList {
+            if (BuildConfig.MOCK_MODE) add(getString(R.string.extraction_mock_subtitle))
+            if (selectedAdvanced != null) add(getString(R.string.advanced_app_only_desc))
+        }.joinToString(" · ")
+        val showAdvancedTargetPill = !active && !observedCup && !taskHost.observeOnly && !compactLandscapeLayout &&
+            selectedAdvanced != null && selectedAdvanced.finalTargetWeightHundredthsGram > 0 && effectiveAdvancedTargetHg != null && effectiveAdvancedTargetHg > 0
+        advancedTargetPill.visibility = if (showAdvancedTargetPill) View.VISIBLE else View.GONE
+        if (showAdvancedTargetPill && effectiveAdvancedTargetHg != null) {
+            val formatted = formatCompactGrams(effectiveAdvancedTargetHg)
+            advancedTargetPill.show(getString(R.string.advanced_live_target_pill, formatted))
+            advancedTargetPill.contentDescription = getString(R.string.advanced_live_target_pill_desc, formatted)
+        }
         compactGuidance.show("")
         compactGuidance.visibility = View.GONE
         val stageRecipeOverlayEnabled = stageRecipePreference.enabled
@@ -1851,19 +1931,27 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             shownDoseMg?.let { "${BeanQuantity.formatGrams(it)} g" },
         ).joinToString(" · ").takeIf { it.isNotBlank() }
         val targetForOverlay = if (observedCup) cupOwner?.activeShotTargetHundredthsGram
-            else profile?.targetHundredthsGram
+            else (effectiveAdvancedTargetHg ?: profile?.targetHundredthsGram)
         val isManualOverlay = owner?.manualShotActive == true || cupOwner?.chartCurveId == "manual"
+        val abortedEarlyForOverlay = (cupOwner?.stopReason in setOf(
+            StopReason.MANUAL.name,
+            StopReason.SCALE_UNAVAILABLE.name,
+            StopReason.TARE_UNCONFIRMED.name,
+            StopReason.START_CONDITIONS_CHANGED.name,
+        ) || hotSwitchLive?.stoppedEarly == true) && hotSwitchLive?.completedNormally != true
         val stageOverlay = LiveCurveStageProjection.build(
             item = plottedItem,
             profile = if (hasCupTrace) plottedItem?.let { library.resolve(it.id, (targetForOverlay ?: 0) > 0) } ?: profile else profile,
             points = points,
             rawPointsOffsetMs = rawPoints.firstOrNull()?.elapsedMs ?: 0L,
             sequenceStatus = seqLive,
+            hotSwitchStatus = hotSwitchLive,
             extractionState = displayState,
             isManual = isManualOverlay,
-            targetWeightHundredthsGram = targetForOverlay,
+            targetWeightHundredthsGram = targetForOverlay ?: effectiveAdvancedTargetHg,
             beanSummary = beanSummary,
             labels = stageOverlayLabels,
+            abortedEarly = abortedEarlyForOverlay,
         )
         latestStageOverlay = stageOverlay
         if (!stageRecipeOverlayEnabled) {
@@ -1888,20 +1976,35 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 LiveChartStageOverlay.ActivePhase.RUNNING,
                 LiveChartStageOverlay.ActivePhase.BLOOM,
                 LiveChartStageOverlay.ActivePhase.RESTING -> StudioStagePhase.RUNNING
+                LiveChartStageOverlay.ActivePhase.ABORTED -> StudioStagePhase.ABORTED
                 LiveChartStageOverlay.ActivePhase.COMPLETED -> StudioStagePhase.COMPLETED
                 else -> StudioStagePhase.IDLE
             }
             val activeStage = stageOverlay?.activeStageIndex ?: when (stagePhase) {
                 StudioStagePhase.IDLE -> -1
                 StudioStagePhase.COMPLETED -> stagesCount
+                StudioStagePhase.ABORTED -> 0
                 StudioStagePhase.RUNNING -> 0
             }
             val stageProgress = stageOverlay?.activeStageProgress ?: when (stagePhase) {
                 StudioStagePhase.IDLE -> 0f
                 StudioStagePhase.COMPLETED -> 1f
+                StudioStagePhase.ABORTED -> 0.5f
                 StudioStagePhase.RUNNING -> 0.1f
             }
-            panel.present(elapsed, pTenths, scale, headerTemp.text, stagesCount, activeStage, scaleDisplay.number, stagePhase, stageProgress, pureManualLeverActive = pureManualLeverActive)
+            panel.present(
+                elapsed,
+                pTenths,
+                scale,
+                headerTemp.text,
+                stagesCount,
+                activeStage,
+                scaleDisplay.number,
+                stagePhase,
+                stageProgress,
+                pureManualLeverActive = pureManualLeverActive,
+                stageCaptionOverride = stageOverlay?.stageCaptionOverride,
+            )
         }
         chart.unavailableLiveMetrics = buildSet {
             if (frame == null) addAll(listOf(ChartMetric.PRESSURE, ChartMetric.WATER, ChartMetric.WATER_FLOW, ChartMetric.TEMPERATURE, ChartMetric.LEVER_OPENING))
@@ -1911,6 +2014,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         val scaleQuantity = scale != null || snapshot.scaleState == DeviceState.READY
         quantityLabel.show(getString(if (scaleQuantity) R.string.task_extraction_scale else R.string.task_extraction_water))
         val water = (frame as? ExtractionTelemetry)?.takeUnless { it.brewWait || hideRetainedCup }?.totalWaterTenthsMl
+            ?: hotSwitchLive?.takeIf { !hideRetainedCup }?.stitchedWaterTenthsMl
             ?: seqLive?.takeIf { !hideRetainedCup }?.cumulativeWaterTenthsMl
         val waterText = "${water?.let { String.format(Locale.ROOT, "%.1f", it / 10.0) } ?: "—"} ml"
         weightValue.show(if (scaleQuantity) "${scale?.let(::number) ?: "—"} g" else waterText)
@@ -1932,6 +2036,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             val advice = when {
                 owner?.scalePreflight == true -> getString(R.string.extraction_preflight_weight_advice)
                 cupOwner?.stopReason == StopReason.TARGET_WEIGHT.name -> getString(R.string.extraction_target_stop_advice)
+                cupOwner?.stopReason == StopReason.STAGE_COMPLETE.name -> getString(R.string.extraction_stop_stage_complete)
                 cupOwner?.stopReason == StopReason.MANUAL.name -> getString(R.string.extraction_manual_stop_advice)
                 cupOwner?.stopReason == StopReason.SCALE_UNAVAILABLE.name -> getString(R.string.extraction_scale_stop_advice)
                 displayState == ExtractionState.RUNNING -> getString(R.string.extraction_auto_stop_advice)
@@ -1948,12 +2053,24 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 weightControlActive)
             (!observedCup || active) && item?.sequenceDocument != null ->
                 ChartAxisSeed.fromSequence(item.sequenceDocument, weightControlActive)
+            (!observedCup || active) && selectedAdvanced != null ->
+                ChartAxisSeed.fromAdvanced(
+                    selectedAdvanced,
+                    selectedAdvancedItem?.customDocument?.temperatureC ?: 93,
+                    effectiveAdvancedTargetHg,
+                )
             !observedCup || active -> ChartAxisSeed.from(profile)
             else -> emptyMap()
         }
         val isSequenceChart = seqLive != null || (hasCupTrace &&
             (displayCurve?.sequenceDocument != null || cupOwner?.chartCurveId?.let(CurveSequenceDocument::isSequenceId) == true))
         val alignedStageMarkers = when {
+            hotSwitchLive != null -> {
+                val offset = rawPoints.firstOrNull()?.elapsedMs ?: 0L
+                hotSwitchLive.stageStartElapsedMs.mapIndexed { idx, ms ->
+                    if (idx == 0) 0L else (ms - offset).coerceAtLeast(0L)
+                }
+            }
             seqLive != null -> {
                 val offset = rawPoints.firstOrNull()?.elapsedMs ?: 0L
                 seqLive.stageStartElapsedMs.mapIndexed { idx, ms ->
@@ -1964,11 +2081,14 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             else -> emptyList()
         }
         val visibleChartStageOverlay = if (stageRecipeOverlayEnabled) stageOverlay else null
+        val nextCutYieldGuide = LiveCurveStageProjection.resolveNextCutYieldGuide(stageOverlay, alignedStageMarkers)
         val recipeClickHandler: (() -> Unit)? = if (stageRecipeOverlayEnabled) ({ showRecipeSheet() }) else null
         if (chart.stageMarkersMs != alignedStageMarkers) chart.stageMarkersMs = alignedStageMarkers
+        if (chart.nextCutYieldGuide != nextCutYieldGuide) chart.nextCutYieldGuide = nextCutYieldGuide
         if (chart.stageOverlay != visibleChartStageOverlay) chart.stageOverlay = visibleChartStageOverlay
         if ((chart.onRecipeOverlayClick != null) != (recipeClickHandler != null)) chart.onRecipeOverlayClick = recipeClickHandler
         chart.leverOpeningEnabled = pureManualLeverActive || retainedManualLeverTrace
+        chart.forceDefaultYieldForAdvanced = selectedAdvanced?.requiresScale == true
         if (chart.points != points) chart.points = points
         seriesSelector?.refreshReadings()
         traceCurve.show(if(rawPoints.isNotEmpty()) getString(R.string.reference_trace_curve,
@@ -2017,8 +2137,12 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         preparationTools.visibility = if (hideIdlePreparation || taskHost.observeOnly) View.GONE else View.VISIBLE
         cancelPrepare.show(if (preparation == BrewPreparation.State.CANCEL_WRITTEN)
             getString(R.string.extraction_cancel_prepare_again) else getString(R.string.extraction_cancel_prepare))
+        val advancedScaleRequired = !active && !taskHost.observeOnly &&
+            selectedAdvanced?.requiresScale == true && !weightControlActive
+        val advancedScaleDisconnected = owner?.advancedScaleDisconnectAlert == true
         val startAction = if (attention != null) protectedStart else start
-        val startProtected = attention != null || blocked != null || studioBlocked != null || settingBusy || sleepBusy
+        val startProtected = attention != null || blocked != null || studioBlocked != null ||
+            settingBusy || sleepBusy || advancedScaleRequired
         val showPreheatStatus = AutoPreheatPresentation.showStudioStatus(snapshot.settings?.flags,
             owner?.autoPreheatInitialTemperature != null && preparation != BrewPreparation.State.IDLE,
             owner?.autoPreheatMessage)
@@ -2095,6 +2219,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         val buttonMessage = when {
             hardwareAlarmBlockLabelRes != null -> getString(hardwareAlarmBlockLabelRes)
+            advancedScaleRequired -> getString(R.string.advanced_start_connect_scale)
             pendingDeferredStart -> shotLabel(ExtractionState.STARTING)
             showPreheatStatus -> AutoPreheatPresentation.buttonMessage(preheatModel, preparation, owner?.autoPreheatMessage)
             else -> null
@@ -2217,9 +2342,26 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             controlUnresponsive = controlUnresponsive,
             startUnresponsive = startUnresponsive,
             reconnectedNotice = reconnectedNotice,
+            advancedScaleDisconnected = advancedScaleDisconnected,
+            advancedScaleRequired = advancedScaleRequired,
         )
         currentIslandItems = ExtractionIslandQueue.build(islandFacts)
         dynamicIsland.present(islandFacts)
+        if (portraitLiveLayout) {
+            val headerH = pageHeader.height.takeIf { it > 0 } ?: dp(46)
+            val islandGap = dp(if (compactLandscapeLayout) 4 else if (!style.studio) 8 else 6)
+            val islandReserve = if (currentIslandItems.isNotEmpty()) {
+                val islandH = dynamicIsland.height.takeIf { it > 0 }
+                    ?: dynamicIsland.measuredHeight.takeIf { it > 0 }
+                    ?: dp(34)
+                islandGap + islandH + dp(6)
+            } else 0
+            val desiredTop = headerH + islandReserve
+            if (chart.liveHeaderHeightPx != desiredTop) {
+                chart.liveHeaderHeightPx = desiredTop
+                extractionWorkspace.requestLayout()
+            }
+        }
         if (currentIslandItems.isNotEmpty()) {
             PreheatToast.dismiss(host)
         }
@@ -2228,7 +2370,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             snapshot.scaleCapabilities,
             mockMode = BuildConfig.MOCK_MODE && owner?.isFirmwareVmActive != true,
         )
-        val showMissingScaleBanner = !taskHost.observeOnly && !showPreheatRecovery && missingScaleWarning != null &&
+        // Advanced curves use the floating Dynamic Island micro-capsule for scale guidance so zero plot height is lost.
+        val showMissingScaleBanner = !taskHost.observeOnly && !showPreheatRecovery && selectedAdvanced == null &&
+            missingScaleWarning != null &&
             when (missingScaleWarning.reason) {
                 MissingScaleFallback.Reason.SCALE_DISCONNECTED ->
                     showStart && snapshot.coffeeState == DeviceState.READY
@@ -2543,6 +2687,76 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             startActivity(Intent(host, BeanPreparationActivity::class.java))
         }
     }
+    private fun openPerShotTargetDialog() {
+        val owner = service ?: return
+        val item = selected() ?: return
+        val adv = item.advancedProfile ?: return
+        val defaultRaw = adv.finalTargetWeightHundredthsGram
+        if (defaultRaw <= 0) return
+        val minWeightHg = (adv.previousWeightExitBefore(adv.stages.lastIndex) + 50).coerceAtLeast(100)
+        val defaultHg = defaultRaw.coerceAtLeast(minWeightHg)
+        var currentHg = (owner.perShotTargetWeight(item.id) ?: defaultHg).coerceIn(minWeightHg, AdvancedCurveProfile.MAX_WEIGHT_EXIT_HG)
+
+        val container = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        val valueView = TextView(host).apply {
+            text = formatCompactGrams(currentHg)
+            textSize = 26f
+            typeface = TaskTypography.face(host, 700)
+            setTextColor(visual.liveMetric(ChartMetric.YIELD))
+            gravity = android.view.Gravity.CENTER
+            fontFeatureSettings = "tnum"
+        }
+        val hintView = TextView(host).apply {
+            text = getString(R.string.advanced_live_target_hint, formatCompactGrams(defaultHg), formatCompactGrams(minWeightHg))
+            textSize = 12f
+            setTextColor(style.muted)
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(12))
+        }
+        val stepperRow = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER
+        }
+        fun stepButton(label: String, deltaHg: Int) = Button(host).apply {
+            text = label
+            style.button(this)
+            minHeight = dp(48); minimumHeight = dp(48)
+            minWidth = dp(56); minimumWidth = dp(56)
+            setOnClickListener {
+                currentHg = (currentHg + deltaHg).coerceIn(minWeightHg, 25000)
+                valueView.text = formatCompactGrams(currentHg)
+            }
+        }
+        stepperRow.addView(stepButton("-5g", -500), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        stepperRow.addView(stepButton("-1g", -100), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        stepperRow.addView(stepButton("+1g", 100), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        stepperRow.addView(stepButton("+5g", 500), LinearLayout.LayoutParams(-2, -2))
+        container.addView(valueView, LinearLayout.LayoutParams(-1, -2))
+        container.addView(hintView, LinearLayout.LayoutParams(-1, -2))
+        container.addView(stepperRow, LinearLayout.LayoutParams(-1, -2))
+
+        AlertDialog.Builder(host)
+            .setTitle(getString(R.string.advanced_live_target_dialog_title))
+            .setView(container)
+            .setPositiveButton(getString(R.string.advanced_live_target_apply)) { _, _ ->
+                owner.setPerShotTargetWeight(item.id, if (currentHg == defaultHg) null else currentHg)
+                render()
+            }
+            .setNeutralButton(getString(R.string.advanced_live_target_reset)) { _, _ ->
+                owner.setPerShotTargetWeight(item.id, null)
+                render()
+            }
+            .setNegativeButton(getString(R.string.machine_settings_cancel), null)
+            .let(::showTransient)
+    }
+
+    private fun formatCompactGrams(hundredthsGram: Int): String =
+        if (hundredthsGram % 100 == 0) "${hundredthsGram / 100}g"
+        else String.format(Locale.ROOT, "%.1fg", hundredthsGram / 100.0)
+
     private fun shotLabel(state: ExtractionState) = getString(ExtractionStartObservationPresentation.stateLabel(state))
     private fun stopLabel(reason: String) = getString(ExtractionStopReasonPresentation.labelRes(reason))
     private fun number(value: Int): String = String.format(Locale.ROOT, "%.2f", value / 100.0)

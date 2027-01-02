@@ -148,16 +148,20 @@ class AiActionProposalsTest {
             .toString()
         assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeReview(validReview, epoch))
 
-        // Second distinct domain (sequence) is allowed in the same turn (cap = 2).
+        // Second distinct domain (sequence) is allowed in the same turn.
         val validSeq = JSONObject().put("operation", "create").put("sequence", autoPourSequenceJson("Follow-up")).toString()
         assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeSequence(validSeq, epoch))
 
-        // Third domain hits per-turn cap = 2.
-        val validBean = JSONObject().put("operation", "create_bean_batch").put("beanName", "Third").put("initialGrams", 200).toString()
-        assertEquals(AiCurveProposalStatus.REQUIRES_CANCEL, coordinator.proposeBean(validBean, epoch))
+        // Additional distinct proposal cards in the same turn are allowed up to MAX_CARDS_PER_TURN (6).
+        for (i in 3..AiActionCard.MAX_CARDS_PER_TURN) {
+            val extraBean = JSONObject().put("operation", "create_bean_batch").put("beanName", "Extra $i").put("initialGrams", 200).toString()
+            assertEquals(AiCurveProposalStatus.AWAITING_EDITOR, coordinator.proposeBean(extraBean, epoch))
+        }
+        val overflowBean = JSONObject().put("operation", "create_bean_batch").put("beanName", "Overflow").put("initialGrams", 200).toString()
+        assertEquals(AiCurveProposalStatus.REQUIRES_CANCEL, coordinator.proposeBean(overflowBean, epoch))
 
         val cards = coordinator.snapshot(epoch)
-        assertEquals(2, cards.size)
+        assertEquals(AiActionCard.MAX_CARDS_PER_TURN, cards.size)
         val review = requireNotNull(cards[0].reviewProposal())
         assertEquals("bean-2", review.after.beanId)
         assertEquals("Kenya SL28", review.after.beanName)

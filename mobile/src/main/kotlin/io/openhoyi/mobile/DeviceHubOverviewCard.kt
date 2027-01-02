@@ -388,9 +388,15 @@ internal class DeviceHubOverviewCard(
             else -> style.muted
         })
 
-        // 3. Printer tile: model (e.g. T50 Pro) / 未绑定 / amber 暂锁
-        val boundPrinterName = (labelSettings.boundModelHint ?: labelSettings.boundName)
-            ?.takeIf(String::isNotBlank)
+        // 3. Printer tile: localized model (e.g. 凝优 P50S / 硕方 T50 Pro) / 未绑定 / amber 暂锁
+        val boundPrinterName = if (labelSettings.isBound) {
+            LabelPrinterPresentation.displayModelName(
+                context = activity,
+                family = labelSettings.resolvedFamily,
+                rawModelHint = labelSettings.boundModelHint,
+                rawDeviceName = labelSettings.boundName,
+            )
+        } else null
             ?: receiptOptions.printerName?.takeIf(String::isNotBlank)
         setDotColor(printerTile, when {
             extractionActive -> warnColor

@@ -262,6 +262,7 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
             inventoryProvider = { app.beanInventoryResult.getOrThrow() },
             beanMetadataProvider = { app.beanMetadataResult.getOrThrow() },
             beanPreparationProvider = { app.beanPreparationResult.getOrThrow() },
+            defaultBeanProvider = { app.defaultBeanPreferences },
             customCurvesProvider = { app.customCurvesResult.getOrThrow() },
             curveSequencesProvider = { app.curveSequencesResult.getOrThrow() },
             factoryCurveFinder = { id -> app.curves.find(id) },
@@ -545,11 +546,13 @@ internal class OpenMcpOwner(private val app: MobileApplication) {
                     val inventory = app.beanInventoryResult.getOrThrow()
                     val draft = AiActionEditorDrafts.BeanDraft(
                         proposal = proposal,
-                        beanExists = { id -> inventory.batches().any { it.batch.bean.id == id } },
+                        beanExists = { id -> inventory.batches().any { it.batch.bean.id == id && !app.isBatchDeleted(it.batch.id) } },
                         originCurrent = { proposalInbox.find(proposalId)?.status == OpenMcpProposalInbox.Status.PENDING },
                         currentFlavor = { id -> app.beanFlavorFor(id) },
                         currentEditSnapshot = { bid ->
-                            val batch = inventory.batches().firstOrNull { it.batch.id == bid }?.batch
+                            val batch = inventory.batches()
+                                .firstOrNull { it.batch.id == bid && !app.isBatchDeleted(it.batch.id) }
+                                ?.batch
                             batch?.let {
                                 AiActionCard.BeanEditSnapshot.from(
                                     batch = it,

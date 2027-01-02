@@ -5,7 +5,22 @@ import io.openhoyi.protocol.StartParameters
 
 /** The schema-3 path preserves all four wire slots and scale-stop compensation. */
 object CustomCurveAdapter {
-    fun profile(document: CustomCurveDocument, scaleConnected: Boolean, slot: Int = 7): CurveProfile? {
+    fun profile(
+        document: CustomCurveDocument,
+        scaleConnected: Boolean,
+        slot: Int = 7,
+        targetOverrideHundredthsGram: Int? = null,
+    ): CurveProfile? {
+        document.advancedProfile?.let { advanced ->
+            if (slot != 7) return null
+            return advanced.firstStageProfile(
+                id = document.id,
+                name = document.name,
+                temperatureC = document.temperatureC,
+                scaleConnected = scaleConnected,
+                targetOverrideHundredthsGram = targetOverrideHundredthsGram,
+            )
+        }
         val c = document.configuration ?: return CustomPressureCurveAdapter.profile(document, scaleConnected, slot)
         if (runCatching { document.validate() }.isFailure || slot != 7 ||
             document.targetHundredthsGram % 10 != 0 || c.compensationHundredthsGram % 10 != 0 ||

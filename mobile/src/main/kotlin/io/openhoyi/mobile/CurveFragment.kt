@@ -305,6 +305,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                     productStyle.shape(android.graphics.Color.WHITE, radius = 999),
                 )
                 StudioCapsuleGeometry.applyTo(this, heightDp = 38f, verticalPaddingDp = 4, baseTextMarginDp = 13f)
+                OpticalTextCentering.refineExistingPillPadding(this)
             } else {
                 productStyle.button(this)
                 setSingleLine(true)
@@ -387,6 +388,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 } else {
                     setPadding(dp(16), dp(8), dp(16), dp(8))
                 }
+                OpticalTextCentering.refineExistingPillPadding(this)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
@@ -460,6 +462,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                     }
                     val subtitle = HoyiUi.label(host, words, "", 14, muted = true).apply {
                         productStyle.apply(this, TaskProductVisualStyle.auxiliary, true)
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
                         setPadding(0, dp(4), 0, 0)
                     }
                     addView(HomeVisualIcon(host, "chevron", productStyle.muted),
@@ -674,7 +678,19 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) }
         }
         setLeverRecipe = HoyiUi.button(host, detailToolbar, getString(R.string.lever_set_title)) {
-            selected?.let { MachineLeverRecipeUi.confirm(host, it) }
+            selected?.let { item ->
+                if (item.isAdvancedCurve) {
+                    AppDialog.show(
+                        AlertDialog.Builder(host)
+                            .setTitle(R.string.advanced_lever_blocked_title)
+                            .setMessage(R.string.advanced_lever_blocked_message)
+                            .setPositiveButton(android.R.string.ok, null)
+                            .create(),
+                    )
+                } else {
+                    MachineLeverRecipeUi.confirm(host, item)
+                }
+            }
         }.apply {
             visibility = View.GONE; tag = "curve-set-lever-recipe"
             productStyle.button(this)
@@ -696,7 +712,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             setOnClickListener { selected?.let(deletionUi::confirm) }
         }
         detailActions = HoyiUi.button(host, detailToolbar, getString(R.string.task_curve_library_actions)) {
-            deleteCurve.visibility = if (selected?.customDocument != null || selected?.sequenceDocument?.isUserEditable == true) View.VISIBLE else View.GONE
+            deleteCurve.visibility = if ((selected?.customDocument != null && selected?.isBuiltInAdvancedPreset != true) || selected?.sequenceDocument?.isUserEditable == true) View.VISIBLE else View.GONE
             showActions(detailActions, listOf(parameterDetails, shareParameters, editDraft, deleteCurve))
         }.apply {
             iconOnly(this, "more", getString(R.string.task_curve_library_actions))
@@ -987,6 +1003,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         detailCategory.text = when {
             sequence != null -> "${CurveSequencePresentation.modeLabel(host, sequence)} · " +
                 getString(if (sequence.isPreset) R.string.sequence_source_builtin else R.string.sequence_source_local)
+            draft?.isAdvancedMode == true -> getString(R.string.advanced_mode_label)
             draft != null -> getString(R.string.profiles_category)
             else -> CurveCategoryFilter.display(host, item.category)
         }
@@ -1002,7 +1019,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         updateAvailabilityFeedback()
         val copyable = if (sequence == null) runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull() else null
         editDraft.text = getString(
-            if (draft != null || sequence?.isUserEditable == true) R.string.profiles_edit
+            if ((draft != null && !draft.isBuiltInPreset) || sequence?.isUserEditable == true) R.string.profiles_edit
             else R.string.profiles_edit_copy
         )
         editDraft.visibility = View.VISIBLE
@@ -1031,6 +1048,10 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         assignPreset.isEnabled = PresetSlots.canAssign(item, library)
         setLeverRecipe.visibility = if (canStart && sequence == null) View.VISIBLE else View.GONE
         setLeverRecipe.isEnabled = canStart && sequence == null
+        setLeverRecipe.alpha = if (item.isAdvancedCurve) 0.42f else 1f
+        setLeverRecipe.contentDescription = getString(
+            if (item.isAdvancedCurve) R.string.advanced_lever_blocked_title else R.string.lever_set_title,
+        )
         adapter.notifyDataSetChanged()
         viewport?.let { curveList.onRestoreInstanceState(it) }
         lastRenderedFingerprint = currentResumeFingerprint()
@@ -1124,13 +1145,46 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             item.name, detailCategory.text.toString(), usageDetails.text.toString(),
             previewMetrics.contentDescription.toString(), availability.text.toString(),
             if (hasPressure) getString(R.string.curve_plan_title) else previewFallbackText(preview),
-            if (hasPressure) getString(if (preview.hasFlow) R.string.curve_control_short_preview
-                else R.string.task_curve_library_short_preview,
-                preview.stages.mapIndexed { index, stage ->
-                    val water = CurveRecipePlan.from(item).stageWaterTenthsMl.getOrNull(index)
-                    stageDescription(index, stage) + " · " + getString(R.string.curve_plan_stage_water) + " " +
-                        (water?.let { if (it % 10 == 0) "${it / 10} mL" else String.format(java.util.Locale.ROOT, "%.1f mL", it / 10.0) } ?: "—")
-                }.joinToString("; ")) else "",
+            when {
+                item.advancedProfile != null -> {
+                    val adv = requireNotNull(item.advancedProfile)
+                    val summary = adv.stages.mapIndexed { index, st ->
+                        val isLast = index == adv.stages.lastIndex
+                        val actionStr = when (st.action) {
+                            AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT ->
+                                "${getString(R.string.advanced_action_pressure_const)} ${CurveDraftNumber.format(st.targetTenths, 1)} bar"
+                            AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW ->
+                                "${getString(R.string.advanced_action_pressure_follow)} ${CurveDraftNumber.format(st.targetTenths, 1)} bar"
+                            AdvancedCurveProfile.StageAction.FLOW ->
+                                "${getString(R.string.advanced_action_flow)} ${CurveDraftNumber.format(st.targetTenths, 1)} mL/s"
+                            AdvancedCurveProfile.StageAction.BLOOM ->
+                                getString(R.string.advanced_action_bloom)
+                        }
+                        val exitStr = when (st.exitType) {
+                            AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                                val wText = "${CurveDraftNumber.format(st.exitValue, 2)} g"
+                                if (isLast) getString(R.string.advanced_exit_weight_stop, wText)
+                                else getString(R.string.advanced_exit_weight_cut, wText)
+                            }
+                            AdvancedCurveProfile.ExitConditionType.TIME ->
+                                getString(R.string.advanced_exit_time_cut, st.exitValue)
+                            AdvancedCurveProfile.ExitConditionType.WATER ->
+                                getString(R.string.advanced_exit_water_cut, "${CurveDraftNumber.format(st.exitValue, 1)} mL")
+                        }
+                        val title = if (st.name.isNotBlank()) " (${st.name})" else ""
+                        getString(R.string.advanced_details_stage_line, index + 1, title, actionStr, exitStr, "")
+                    }.joinToString("; ")
+                    getString(R.string.curve_control_short_preview, summary)
+                }
+                hasPressure -> getString(if (preview.hasFlow) R.string.curve_control_short_preview
+                    else R.string.task_curve_library_short_preview,
+                    preview.stages.mapIndexed { index, stage ->
+                        val water = CurveRecipePlan.from(item).stageWaterTenthsMl.getOrNull(index)
+                        stageDescription(index, stage) + " · " + getString(R.string.curve_plan_stage_water) + " " +
+                            (water?.let { if (it % 10 == 0) "${it / 10} mL" else String.format(java.util.Locale.ROOT, "%.1f mL", it / 10.0) } ?: "—")
+                    }.joinToString("; "))
+                else -> ""
+            },
         ).filter { it.isNotBlank() }.joinToString("\n\n") else previewFallbackText(preview)
         if (previewFallback.text.toString() != fallbackText) previewFallback.text = fallbackText
     }

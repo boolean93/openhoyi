@@ -63,6 +63,7 @@ internal class AiChatViewState : ViewModel() {
     val lines = mutableListOf<AiChatLine>()
     var usage = AiUsageLedger()
     var protocol = AiProtocolHistory.empty()
+    val compactionCooldown = AiCompactionCooldown()
     var contextGeneration = 0L // Native pending approvals must bind this generation.
     var keyRevision: Long? = null
     var restored = false
@@ -88,9 +89,23 @@ internal class AiChatViewState : ViewModel() {
     var notice = 0
     var selectedTemplateId: String? = null
     val committedActionFingerprints = mutableSetOf<String>()
-    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); committedActionFingerprints.clear(); submission.clear(); unfinished = null; otherDraft = null; selectedTemplateId = null; selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
+    val undoneActionFingerprints = mutableSetOf<String>()
+    val actionUndoTokens = mutableMapOf<String, AiActionUndoToken>()
+    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; compactionCooldown.clear(); usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); committedActionFingerprints.clear(); undoneActionFingerprints.clear(); actionUndoTokens.clear(); submission.clear(); unfinished = null; otherDraft = null; selectedTemplateId = null; selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
     fun clear() { clearCurrent(); inactive.clear(); protocol = AiProtocolHistory.empty() }
     override fun onCleared() = clear()
+}
+
+internal sealed class AiActionUndoToken {
+    data class StockAdjust(val undo: BeanLifecycleOps.StockAdjustUndo) : AiActionUndoToken()
+    data class Lifecycle(val undo: BeanLifecycleOps.LifecycleUndo) : AiActionUndoToken()
+    data class DefaultBean(val undo: BeanLifecycleOps.DefaultBeanUndo) : AiActionUndoToken()
+    data class Preparation(val undo: BeanLifecycleOps.PreparationUndo) : AiActionUndoToken()
+    data class ShotCleanup(val undo: BeanLifecycleOps.ShotCleanupUndo) : AiActionUndoToken()
+    data class CurveMeta(val before: CustomCurveDocument, val after: CustomCurveDocument) : AiActionUndoToken()
+    data class CurveDelete(val deletion: CustomCurveStore.Deletion) : AiActionUndoToken()
+    data class SequenceDelete(val deletion: CurveSequenceStore.Deletion) : AiActionUndoToken()
+    data class PresetSlot(val slot: Int, val previousRaw: String?, val appliedRaw: String?) : AiActionUndoToken()
 }
 
 class AiChatActivity : ThemedActivity() {
@@ -145,6 +160,8 @@ class AiChatActivity : ThemedActivity() {
     private var usageDialog: AlertDialog? = null
     private var recoveryDialog: AlertDialog? = null
     private var flavorDialog: AlertDialog? = null
+    private var actionConfirmDialog: AlertDialog? = null
+    private var lastCurveProposalError: String? = null
     private val curveSession = java.util.UUID.randomUUID().toString()
     private var curveCoordinator: AiCurveWriteCoordinator? = null
     private var actionCoordinator: AiActionProposalCoordinator? = null
@@ -203,8 +220,12 @@ class AiChatActivity : ThemedActivity() {
             onOpenCurve = ::openCurveCard, curveAvailable = ::curveCardAvailable,
             onReviewCurve = ::reviewCurveCard, curveReviewable = ::curveCardReviewable,
             onViewCurve = ::viewCurveInLibrary, curveLibraryAvailable = ::curveLibraryAvailable,
-            onReviewAction = ::reviewActionCard, actionReviewable = ::actionCardReviewable,
+            onReviewAction = ::reviewActionCard,
+            onUndoAction = ::undoActionCard,
+            actionReviewable = ::actionCardReviewable,
             actionCommitted = { card -> card.fingerprint in memory.committedActionFingerprints },
+            actionUndone = { card -> card.fingerprint in memory.undoneActionFingerprints },
+            actionCanUndo = { card -> card.fingerprint in memory.actionUndoTokens },
             resolveActionCurveName = { id -> (application as MobileApplication).historicalCurveName(id) ?: id },
             onSwapDraft = ::swapDraft, onSelectTemplate = ::selectPromptTemplate,
             pageBackgrounds = (application as MobileApplication).pageBackgrounds)
@@ -1042,25 +1063,71 @@ class AiChatActivity : ThemedActivity() {
                 val coordinator = app.customCurvesResult.getOrNull()?.let { store ->
                     curveCoordinator ?: AiCurveWriteCoordinator(store, resolveFactory = { id -> app.curves.find(id) }) { id -> app.curveDeletionGuards.values.none { it(id) } }.also { curveCoordinator = it }
                 }
+                val presetPrefs = getSharedPreferences("presets", MODE_PRIVATE)
                 val actionProposals = AiActionProposalCoordinator(
                     findBean = { id ->
-                        app.beanInventoryResult.getOrNull()?.batches()?.firstOrNull { it.batch.bean.id == id }?.batch?.bean?.let { b ->
-                            io.openhoyi.bean.Bean(b.id, app.beanDisplayNameFor(b.id, b.name))
-                        }
+                        app.beanInventoryResult.getOrNull()?.batches()
+                            ?.firstOrNull { it.batch.bean.id == id && !app.isBatchDeleted(it.batch.id) }
+                            ?.batch?.bean?.let { b ->
+                                io.openhoyi.bean.Bean(b.id, app.beanDisplayNameFor(b.id, b.name))
+                            }
                     },
                     beanFlavor = { id -> app.beanFlavorFor(id) },
                     findBatch = { id ->
-                        app.beanInventoryResult.getOrNull()?.batches()?.firstOrNull { it.batch.id == id }?.batch
+                        app.beanInventoryResult.getOrNull()?.batches()
+                            ?.firstOrNull { it.batch.id == id && !app.isBatchDeleted(it.batch.id) }
+                            ?.batch
+                    },
+                    findBatchBalance = { id ->
+                        app.beanInventoryResult.getOrNull()?.batches()
+                            ?.firstOrNull { it.batch.id == id && !app.isBatchDeleted(it.batch.id) }
                     },
                     beanMetadata = { id -> app.beanMetadataFor(id) },
                     batchMetadata = { id -> app.beanBatchMetadataFor(id) },
+                    isBatchInActiveExtraction = { id ->
+                        BeanLifecycleOps.isBatchInActiveExtraction(id, app.beanPreparationResult.getOrNull())
+                    },
+                    shotCountForBean = { beanId ->
+                        app.journalResult.getOrNull()?.entries()?.count { it.notes.beanId == beanId } ?: 0
+                    },
+                    currentDefaultBean = { app.defaultBeanPreferences.current() },
+                    currentPreparation = { app.beanPreparationResult.getOrNull()?.current() },
+                    findCustomCurve = { id -> app.customCurvesResult.getOrNull()?.find(id) },
                     findUserSequence = { id -> app.curveSequencesResult.getOrNull()?.find(id) },
                     findPresetSequence = { id -> app.curves.find(id)?.sequenceDocument?.takeIf { it.isPreset } },
                     findShot = { id -> app.journalResult.getOrNull()?.find(id) },
+                    refundableMgForShot = { shotId ->
+                        val prep = app.beanPreparationResult.getOrNull()
+                        val inv = app.beanInventoryResult.getOrNull()
+                        if (prep != null && inv != null && prep.canRevertShot(shotId, inv)) {
+                            inv.events().firstOrNull {
+                                it.eventId == BeanPreparation.consumeEventId(shotId) &&
+                                    it.kind == io.openhoyi.bean.InventoryEventKind.CONSUME && it.deltaMg < 0L
+                            }?.let { -it.deltaMg } ?: 0L
+                        } else {
+                            0L
+                        }
+                    },
+                    isShotActive = { shotId ->
+                        val prepCur = app.beanPreparationResult.getOrNull()?.current()
+                        (prepCur != null && prepCur.shotId == shotId && !prepCur.associated) ||
+                            app.history.isActive(shotId)
+                    },
+                    isCurveInUse = { id -> app.curveDeletionGuards.values.any { it(id) } },
+                    affectedPresetSlotsForCurve = { id ->
+                        PresetSlots.userFacing.filter { slot ->
+                            PresetSlots.curveId(slot, presetPrefs.getString(PresetSlots.key(slot), null), app.curves) == id
+                        }
+                    },
+                    currentPresetSlotCurveId = { slot ->
+                        PresetSlots.curveId(slot, presetPrefs.getString(PresetSlots.key(slot), null), app.curves)
+                    },
                     resolveBindableCurve = { id ->
                         when {
                             AiCurveDetail.validFactoryId(id) ->
                                 app.curves.find(id)?.takeIf { it.id == id && it.factoryCurve != null }?.name
+                            AiCurveDetail.validAdvancedPresetId(id) ->
+                                app.curves.find(id)?.takeIf { it.id == id && it.isBuiltInAdvancedPreset }?.name
                             AiCurveDetail.validId(id) ->
                                 app.customCurvesResult.getOrNull()?.find(id)?.takeIf { it.id == id }?.name
                             CurveSequenceDocument.isUserId(id) ->
@@ -1072,34 +1139,77 @@ class AiChatActivity : ThemedActivity() {
                     },
                     selectedHistoryId = selectedHistoryId,
                     otherPendingCount = { if (coordinator?.pending(curveEpoch()) != null) 1 else 0 },
+                    enforceSeenAllowlist = true,
                 ).also { actionCoordinator = it }
+                lastCurveProposalError = null
                 val sink = object : AiCurveProposalSink {
                     override fun propose(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus {
+                        lastCurveProposalError = null
                         if (token != generation || AiKeyStore(this@AiChatActivity).revision() != credentialRevision) return AiCurveProposalStatus.UNAVAILABLE
                         val c = coordinator ?: return AiCurveProposalStatus.UNAVAILABLE
-                        if (c.pending(curveEpoch(credentialRevision)) != null) return AiCurveProposalStatus.REQUIRES_CANCEL
-                        if (actionProposals.snapshot(curveEpoch(credentialRevision)).size >= AiActionCard.MAX_CARDS_PER_TURN) return AiCurveProposalStatus.REQUIRES_CANCEL
+                        if (c.pending(curveEpoch(credentialRevision)) != null) {
+                            lastCurveProposalError = "A curve proposal is already staged in this turn"
+                            return AiCurveProposalStatus.REQUIRES_CANCEL
+                        }
+                        if (actionProposals.snapshot(curveEpoch(credentialRevision)).size >= AiActionCard.MAX_CARDS_PER_TURN) {
+                            lastCurveProposalError = "Maximum proposal cards per turn reached"
+                            return AiCurveProposalStatus.REQUIRES_CANCEL
+                        }
                         return try { c.propose(argumentsJson, curveEpoch(credentialRevision)); AiCurveProposalStatus.AWAITING_EDITOR }
-                        catch (_: Exception) { AiCurveProposalStatus.INVALID_ARGUMENTS }
+                        catch (e: Exception) {
+                            lastCurveProposalError = e.message?.take(220)
+                            AiCurveProposalStatus.INVALID_ARGUMENTS
+                        }
                     }
+                    override fun lastError(credentialRevision: Long): String? =
+                        if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) lastCurveProposalError else null
                     override fun readFactory(id: String, credentialRevision: Long): CurveLibraryItem? =
-                        if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) app.curves.find(id)?.takeIf { it.factoryCurve != null } else null
+                        if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) {
+                            app.curves.find(id)?.takeIf { it.factoryCurve != null || it.isBuiltInAdvancedPreset }
+                        } else null
                     override fun readDocument(id: String, credentialRevision: Long): CustomCurveDocument? =
                         if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) coordinator?.readDocument(id) else null
                 }
                 val actionSink = object : AiActionProposalSink {
-                    override fun proposeBean(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus {
-                        if (token != generation || AiKeyStore(this@AiChatActivity).revision() != credentialRevision) return AiCurveProposalStatus.UNAVAILABLE
-                        return actionProposals.proposeBean(argumentsJson, curveEpoch(credentialRevision))
-                    }
-                    override fun proposeSequence(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus {
-                        if (token != generation || AiKeyStore(this@AiChatActivity).revision() != credentialRevision) return AiCurveProposalStatus.UNAVAILABLE
-                        return actionProposals.proposeSequence(argumentsJson, curveEpoch(credentialRevision))
-                    }
-                    override fun proposeReview(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus {
-                        if (token != generation || AiKeyStore(this@AiChatActivity).revision() != credentialRevision) return AiCurveProposalStatus.UNAVAILABLE
-                        return actionProposals.proposeReview(argumentsJson, curveEpoch(credentialRevision))
-                    }
+                    private fun valid(credentialRevision: Long): Boolean =
+                        token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision
+                    override fun proposeBean(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
+                        if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
+                        else actionProposals.proposeBean(argumentsJson, curveEpoch(credentialRevision))
+                    override fun proposeSequence(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
+                        if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
+                        else actionProposals.proposeSequence(argumentsJson, curveEpoch(credentialRevision))
+                    override fun proposeReview(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
+                        if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
+                        else actionProposals.proposeReview(argumentsJson, curveEpoch(credentialRevision))
+                    override fun proposeBeanStockAdjust(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
+                        if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
+                        else actionProposals.proposeBeanStockAdjust(argumentsJson, curveEpoch(credentialRevision))
+                    override fun proposeBeanLifecycle(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
+                        if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
+                        else actionProposals.proposeBeanLifecycle(argumentsJson, curveEpoch(credentialRevision))
+                    override fun proposeBeanPreparation(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
+                        if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
+                        else actionProposals.proposeBeanPreparation(argumentsJson, curveEpoch(credentialRevision))
+                    override fun proposeShotCleanup(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
+                        if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
+                        else actionProposals.proposeShotCleanup(argumentsJson, curveEpoch(credentialRevision))
+                    override fun proposeCurveMeta(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
+                        if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
+                        else actionProposals.proposeCurveMeta(argumentsJson, curveEpoch(credentialRevision))
+                    override fun proposeCurveDelete(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
+                        if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
+                        else actionProposals.proposeCurveDelete(argumentsJson, curveEpoch(credentialRevision))
+                    override fun proposePresetSlot(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
+                        if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
+                        else actionProposals.proposePresetSlot(argumentsJson, curveEpoch(credentialRevision))
+                    override fun lastError(credentialRevision: Long): String? =
+                        if (valid(credentialRevision)) actionProposals.lastErrorMessage() else null
+                    override fun recordSeenBatchIds(ids: Collection<String>) = actionProposals.recordSeenBatchIds(ids)
+                    override fun recordSeenBeanIds(ids: Collection<String>) = actionProposals.recordSeenBeanIds(ids)
+                    override fun recordSeenShotIds(ids: Collection<String>) = actionProposals.recordSeenShotIds(ids)
+                    override fun recordSeenCurveIds(ids: Collection<String>) = actionProposals.recordSeenCurveIds(ids)
+                    override fun recordSeenSequenceIds(ids: Collection<String>) = actionProposals.recordSeenSequenceIds(ids)
                 }
                 val result = AiChatEngine(this@AiChatActivity, data, memory.usage, sink, actionSink) { id -> app.curves.find(id) }.reply(memory.lines.toList(), text, memory.protocol, attachments, reasoningEffort = reasoningEffort, onProgress = { delta ->
                     preview.append(delta)
@@ -1117,7 +1227,23 @@ class AiChatActivity : ThemedActivity() {
                     }
                 }, onCompactionStarted = {
                     if (token == generation) { compactionStatus = CompactionStatus.RUNNING; render() }
-                }, expectedKeyRevision = expectedKeyRevision, beforeQuestionWrite = { beginQuestionWrite(write) }) { compacted ->
+                }, onCompactionDegraded = { mode, diagnostic ->
+                    if (token == generation) {
+                        if (compactionStatus == CompactionStatus.RUNNING) {
+                            compactionStatus = CompactionStatus.IDLE
+                            render()
+                        }
+                        runCatching {
+                            val fields = linkedMapOf("mode" to mode.name)
+                            diagnostic?.let {
+                                fields["stage"] = it.stage.name
+                                fields["failureKind"] = it.kind.name
+                                it.httpStatus?.takeIf { code -> code in 100..599 }?.let { code -> fields["httpStatus"] = code.toString() }
+                            }
+                            app.logs.record("ai.compaction.degraded", fields)
+                        }
+                    }
+                }, compactionCooldown = memory.compactionCooldown, expectedKeyRevision = expectedKeyRevision, beforeQuestionWrite = { beginQuestionWrite(write) }) { compacted ->
                     if (token != generation || AiKeyStore(this@AiChatActivity).credentialEpoch() != memory.credentialEpoch) false
                     else {
                         val previous = memory.protocol
@@ -1192,7 +1318,7 @@ class AiChatActivity : ThemedActivity() {
                     AiProblem.STORAGE_LIMIT -> R.string.ai_storage_limit
                     AiProblem.MODEL -> R.string.ai_model_incompatible
                     AiProblem.ATTACHMENT -> R.string.ai_attachment_read_failed
-                    AiProblem.COMPACT_FAILED -> R.string.ai_compact_failed
+                    AiProblem.COMPACT_FAILED -> R.string.ai_error_network
                     AiProblem.EMPTY -> R.string.ai_error_empty
                     AiProblem.NETWORK -> networkErrorNotice(failure.diagnostic)
                     AiProblem.PROTOCOL -> R.string.ai_error_protocol
@@ -1334,8 +1460,9 @@ class AiChatActivity : ThemedActivity() {
     }
     private fun actionCardReviewable(card: AiActionCard): Boolean = !busy && !attachmentBusy &&
         card.fingerprint !in memory.committedActionFingerprints &&
+        card.fingerprint !in memory.undoneActionFingerprints &&
         memory.lines.any { line -> !line.user && !line.text.endsWith(AiContextPolicy.INCOMPLETE) && line.actionCards.any { it === card } }
-    private fun reviewActionCard(card: AiActionCard) {
+    private fun reviewActionCard(card: AiActionCard, selectedBatchIds: Set<String>? = null) {
         if (!actionCardReviewable(card)) return
         rememberInput(); if (!persistSession()) return
         val app = application as MobileApplication
@@ -1349,6 +1476,16 @@ class AiChatActivity : ThemedActivity() {
             AlertDialog.Builder(this).setMessage(R.string.ai_action_draft_expired).setPositiveButton(android.R.string.ok, null)
                 .create().also { it.show(); visual.dialog(it) }
         }
+        fun showNotice(message: CharSequence) {
+            AlertDialog.Builder(this).setMessage(message).setPositiveButton(android.R.string.ok, null)
+                .create().also { it.show(); visual.dialog(it) }
+        }
+        fun commitDirect(undoToken: AiActionUndoToken) {
+            origin.committedActionFingerprints += card.fingerprint
+            origin.undoneActionFingerprints -= card.fingerprint
+            origin.actionUndoTokens[card.fingerprint] = undoToken
+            render()
+        }
         when (card.kind) {
             AiActionCard.Kind.BEAN_CREATE, AiActionCard.Kind.BEAN_ADD_BATCH -> {
                 var token: String? = null
@@ -1357,7 +1494,7 @@ class AiChatActivity : ThemedActivity() {
                     val inventory = app.beanInventoryResult.getOrThrow()
                     val draft = AiActionEditorDrafts.BeanDraft(
                         proposal = proposal,
-                        beanExists = { id -> inventory.batches().any { it.batch.bean.id == id } },
+                        beanExists = { id -> inventory.batches().any { it.batch.bean.id == id && !app.isBatchDeleted(it.batch.id) } },
                         originCurrent = ::originCurrent,
                         currentFlavor = { id -> app.beanFlavorFor(id) },
                         onCommitted = { origin.committedActionFingerprints += card.fingerprint },
@@ -1375,10 +1512,10 @@ class AiChatActivity : ThemedActivity() {
                     val proposal = requireNotNull(card.beanProposal())
                     val beanId = requireNotNull(proposal.beanId)
                     val inventory = app.beanInventoryResult.getOrThrow()
-                    val bean = requireNotNull(inventory.batches().firstOrNull { it.batch.bean.id == beanId }?.batch?.bean)
+                    val bean = requireNotNull(inventory.batches().firstOrNull { it.batch.bean.id == beanId && !app.isBatchDeleted(it.batch.id) }?.batch?.bean)
                     fun baselineMatches(): Boolean = originCurrent() &&
                         card.fingerprint !in origin.committedActionFingerprints &&
-                        inventory.batches().any { it.batch.bean.id == beanId } &&
+                        inventory.batches().any { it.batch.bean.id == beanId && !app.isBatchDeleted(it.batch.id) } &&
                         app.beanFlavorFor(beanId).orEmpty() == proposal.previousFlavor.orEmpty()
                     if (!baselineMatches()) { showExpired(); return }
                     flavorDialog?.dismiss()
@@ -1407,17 +1544,19 @@ class AiChatActivity : ThemedActivity() {
                     val metaStore = app.beanMetadataResult.getOrThrow()
                     val draft = AiActionEditorDrafts.BeanDraft(
                         proposal = proposal,
-                        beanExists = { id -> inventory.batches().any { it.batch.bean.id == id } },
+                        beanExists = { id -> inventory.batches().any { it.batch.bean.id == id && !app.isBatchDeleted(it.batch.id) } },
                         originCurrent = ::originCurrent,
                         currentFlavor = { id -> app.beanFlavorFor(id) },
                         currentEditSnapshot = { targetBatchId ->
-                            inventory.batches().firstOrNull { it.batch.id == targetBatchId }?.batch?.let { batch ->
-                                AiActionCard.BeanEditSnapshot.from(
-                                    batch,
-                                    metaStore.metadataOf(batch.bean.id),
-                                    metaStore.batchMetadataOf(batch.id),
-                                )
-                            }
+                            inventory.batches()
+                                .firstOrNull { it.batch.id == targetBatchId && !metaStore.isDeleted(it.batch.id) }
+                                ?.batch?.let { batch ->
+                                    AiActionCard.BeanEditSnapshot.from(
+                                        batch,
+                                        metaStore.metadataOf(batch.bean.id),
+                                        metaStore.batchMetadataOf(batch.id),
+                                    )
+                                }
                         },
                         onCommitted = { origin.committedActionFingerprints += card.fingerprint },
                     )
@@ -1429,6 +1568,349 @@ class AiChatActivity : ThemedActivity() {
                     )
                 } catch (_: Exception) {
                     AiActionEditorDrafts.removeBean(token)
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.BEAN_STOCK_ADJUST -> {
+                try {
+                    if (!originCurrent()) { showExpired(); return }
+                    val proposal = requireNotNull(card.stockAdjustProposal())
+                    val inv = app.beanInventoryResult.getOrThrow()
+                    val meta = app.beanMetadataResult.getOrThrow()
+                    val prep = app.beanPreparationResult.getOrNull()
+                    val undo = BeanLifecycleOps.adjustStock(
+                        specs = proposal.items.map { item ->
+                            BeanLifecycleOps.StockAdjustSpec(
+                                batchId = item.batchId,
+                                targetMg = item.targetMg,
+                                reason = item.reason,
+                                markDone = item.markDone,
+                                expectedBalanceMg = item.currentMg,
+                            )
+                        },
+                        inventory = inv,
+                        metadata = meta,
+                        preparation = prep,
+                        defaultBean = app.defaultBeanPreferences,
+                    )
+                    commitDirect(AiActionUndoToken.StockAdjust(undo))
+                } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.BEAN_MARK_DONE -> {
+                try {
+                    if (!originCurrent()) { showExpired(); return }
+                    val proposal = requireNotNull(card.beanLifecycleProposal())
+                    val inv = app.beanInventoryResult.getOrThrow()
+                    val meta = app.beanMetadataResult.getOrThrow()
+                    val prep = app.beanPreparationResult.getOrNull()
+                    val expectedBalances = proposal.items.associate { it.batchId to it.balanceMg }
+                    val undo = BeanLifecycleOps.markDoneBatches(
+                        batchIds = proposal.items.map { it.batchId },
+                        zeroRemaining = proposal.zeroRemaining,
+                        zeroReason = proposal.reason ?: getString(R.string.ai_card_done_zero_reason),
+                        inventory = inv,
+                        metadata = meta,
+                        preparation = prep,
+                        defaultBean = app.defaultBeanPreferences,
+                        expectedBalances = expectedBalances,
+                    )
+                    commitDirect(AiActionUndoToken.Lifecycle(undo))
+                } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.BEAN_RESTORE -> {
+                try {
+                    if (!originCurrent()) { showExpired(); return }
+                    val proposal = requireNotNull(card.beanLifecycleProposal())
+                    val inv = app.beanInventoryResult.getOrThrow()
+                    val meta = app.beanMetadataResult.getOrThrow()
+                    val undo = BeanLifecycleOps.restoreBatches(
+                        batchIds = proposal.items.map { it.batchId },
+                        inventory = inv,
+                        metadata = meta,
+                    )
+                    commitDirect(AiActionUndoToken.Lifecycle(undo))
+                } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.BEAN_DELETE -> {
+                try {
+                    if (!originCurrent()) { showExpired(); return }
+                    val proposal = requireNotNull(card.beanLifecycleProposal())
+                    val targetItems = if (proposal.items.size >= 2 && selectedBatchIds != null) {
+                        proposal.items.filter { it.batchId in selectedBatchIds }
+                    } else {
+                        proposal.items
+                    }
+                    if (targetItems.isEmpty()) return
+                    val totalMg = targetItems.sumOf { it.balanceMg }
+                    val names = targetItems.joinToString("\n") {
+                        "• ${it.beanName} (${BeanQuantity.formatGrams(it.balanceMg)} g)"
+                    }
+                    val message = getString(
+                        R.string.ai_confirm_delete_beans_message,
+                        targetItems.size,
+                        BeanQuantity.formatGrams(totalMg),
+                        names,
+                    )
+                    actionConfirmDialog?.dismiss()
+                    actionConfirmDialog = AppDialog.confirm(
+                        context = this,
+                        title = getString(R.string.ai_confirm_delete_beans_title),
+                        message = message,
+                        action = AppDialog.Action(
+                            label = getString(R.string.ai_card_action_delete_one),
+                            danger = true,
+                        ) {
+                            actionConfirmDialog = null
+                            try {
+                                if (!originCurrent() || card.fingerprint in origin.committedActionFingerprints) {
+                                    showExpired()
+                                    return@Action
+                                }
+                                val inv = app.beanInventoryResult.getOrThrow()
+                                val meta = app.beanMetadataResult.getOrThrow()
+                                val prep = app.beanPreparationResult.getOrNull()
+                                val undo = BeanLifecycleOps.softDeleteBatches(
+                                    batchIds = targetItems.map { it.batchId },
+                                    inventory = inv,
+                                    metadata = meta,
+                                    preparation = prep,
+                                    defaultBean = app.defaultBeanPreferences,
+                                )
+                                commitDirect(AiActionUndoToken.Lifecycle(undo))
+                            } catch (_: Exception) {
+                                showExpired()
+                            }
+                        },
+                    )
+                } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.BEAN_DEFAULT -> {
+                try {
+                    if (!originCurrent()) { showExpired(); return }
+                    val proposal = requireNotNull(card.defaultBeanProposal())
+                    val inv = app.beanInventoryResult.getOrThrow()
+                    val meta = app.beanMetadataResult.getOrThrow()
+                    val current = app.defaultBeanPreferences.current()
+                    if (current?.beanId != proposal.previousBeanId || current?.preferredBatchId != proposal.previousBatchId) {
+                        showExpired()
+                        return
+                    }
+                    val undo = if (proposal.clear) {
+                        BeanLifecycleOps.clearDefaultBean(app.defaultBeanPreferences, app.beanPreparationResult.getOrNull())
+                    } else {
+                        BeanLifecycleOps.setDefaultBean(
+                            beanId = requireNotNull(proposal.beanId),
+                            preferredBatchId = proposal.preferredBatchId,
+                            explicitDoseMg = proposal.doseMg,
+                            inventory = inv,
+                            metadata = meta,
+                            defaultBean = app.defaultBeanPreferences,
+                            preparation = app.beanPreparationResult.getOrNull(),
+                        )
+                    }
+                    commitDirect(AiActionUndoToken.DefaultBean(undo))
+                } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.BEAN_PREPARATION -> {
+                try {
+                    if (!originCurrent()) { showExpired(); return }
+                    val proposal = requireNotNull(card.beanPreparationProposal())
+                    val inv = app.beanInventoryResult.getOrThrow()
+                    val meta = app.beanMetadataResult.getOrThrow()
+                    val prep = app.beanPreparationResult.getOrThrow()
+                    val current = prep.current()
+                    if (current?.batchId != proposal.previousBatchId || current?.amountMg != proposal.previousDoseMg) {
+                        showExpired()
+                        return
+                    }
+                    val undo = if (proposal.clear) {
+                        BeanLifecycleOps.clearPreparation(prep)
+                    } else {
+                        BeanLifecycleOps.prepareDose(
+                            batchId = requireNotNull(proposal.batchId),
+                            doseMg = requireNotNull(proposal.doseMg),
+                            inventory = inv,
+                            metadata = meta,
+                            preparation = prep,
+                        )
+                    }
+                    commitDirect(AiActionUndoToken.Preparation(undo))
+                } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.SHOT_CLEANUP -> {
+                try {
+                    if (!originCurrent()) { showExpired(); return }
+                    val proposal = requireNotNull(card.shotCleanupProposal())
+                    val refundTotalMg = proposal.items.sumOf { if (it.revertBeans) it.refundableMg else 0L }
+                    val detailLines = proposal.items.joinToString("\n") { item ->
+                        val refundText = if (item.revertBeans && item.refundableMg > 0L) {
+                            " (+${BeanQuantity.formatGrams(item.refundableMg)} g)"
+                        } else ""
+                        "• ${item.curveName}${item.beanName?.let { " · $it" }.orEmpty()}$refundText"
+                    }
+                    val refundSuffix = if (refundTotalMg > 0L) {
+                        getString(R.string.ai_confirm_cleanup_shots_refund_suffix, BeanQuantity.formatGrams(refundTotalMg))
+                            .let { if (it.startsWith("(")) " $it" else it }
+                    } else ""
+                    val message = getString(
+                        R.string.ai_confirm_cleanup_shots_message,
+                        proposal.items.size,
+                        refundSuffix,
+                        detailLines,
+                    )
+                    actionConfirmDialog?.dismiss()
+                    actionConfirmDialog = AppDialog.confirm(
+                        context = this,
+                        title = getString(R.string.ai_confirm_cleanup_shots_title),
+                        message = message,
+                        action = AppDialog.Action(
+                            label = getString(R.string.ai_card_action_delete_one),
+                            danger = true,
+                        ) {
+                            actionConfirmDialog = null
+                            try {
+                                if (!originCurrent() || card.fingerprint in origin.committedActionFingerprints) {
+                                    showExpired()
+                                    return@Action
+                                }
+                                val journal = app.journalResult.getOrThrow()
+                                val inv = app.beanInventoryResult.getOrNull()
+                                val prep = app.beanPreparationResult.getOrNull()
+                                val undo = BeanLifecycleOps.cleanupShots(
+                                    specs = proposal.items.map { BeanLifecycleOps.ShotCleanupSpec(it.shotId, it.revertBeans) },
+                                    journal = journal,
+                                    history = app.history,
+                                    samplesRepository = app.samples,
+                                    inventory = inv,
+                                    preparation = prep,
+                                    defaultBean = app.defaultBeanPreferences,
+                                    revertReason = getString(R.string.ai_card_revert_reason_shot_cleanup),
+                                )
+                                app.updateShotReviewRetention(journal.entries().map { it.observation.id }.toSet())
+                                commitDirect(AiActionUndoToken.ShotCleanup(undo))
+                            } catch (_: Exception) {
+                                showExpired()
+                            }
+                        },
+                    )
+                } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.CURVE_META -> {
+                try {
+                    if (!originCurrent()) { showExpired(); return }
+                    val proposal = requireNotNull(card.curveMetaProposal())
+                    val store = app.customCurvesResult.getOrThrow()
+                    val expectedDoc = CustomCurveDocument.fromJson(org.json.JSONObject(proposal.expectedDocumentJson))
+                    val current = store.find(proposal.curveId)
+                    if (current == null || current != expectedDoc) { showExpired(); return }
+                    if (app.curveDeletionGuards.values.any { it(proposal.curveId) }) {
+                        showNotice(getString(R.string.ai_card_curve_in_use))
+                        return
+                    }
+                    val updated = current.copy(name = proposal.afterName, category = proposal.afterCategory)
+                    store.save(updated, expected = current)
+                    commitDirect(AiActionUndoToken.CurveMeta(before = current, after = updated))
+                } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.CURVE_DELETE -> {
+                try {
+                    if (!originCurrent()) { showExpired(); return }
+                    val proposal = requireNotNull(card.curveDeleteProposal())
+                    val slotsSuffix = if (proposal.affectedSlots.isNotEmpty()) {
+                        getString(R.string.ai_confirm_delete_curve_slots_suffix)
+                            .let { if (it.startsWith("(")) " $it" else it }
+                    } else ""
+                    val message = getString(R.string.ai_confirm_delete_curve_message, proposal.name, slotsSuffix)
+                    actionConfirmDialog?.dismiss()
+                    actionConfirmDialog = AppDialog.confirm(
+                        context = this,
+                        title = getString(R.string.ai_confirm_delete_curve_title),
+                        message = message,
+                        action = AppDialog.Action(
+                            label = getString(R.string.ai_card_action_delete_one),
+                            danger = true,
+                        ) {
+                            actionConfirmDialog = null
+                            try {
+                                if (!originCurrent() || card.fingerprint in origin.committedActionFingerprints) {
+                                    showExpired()
+                                    return@Action
+                                }
+                                if (app.curveDeletionGuards.values.any { it(proposal.targetId) }) {
+                                    showNotice(getString(R.string.ai_card_curve_in_use))
+                                    return@Action
+                                }
+                                val prefs = getSharedPreferences("presets", MODE_PRIVATE)
+                                val bindings = (1..5).mapNotNull { slot -> prefs.getString(PresetSlots.key(slot), null)?.let { slot to it } }.toMap()
+                                if (proposal.isSequence) {
+                                    val expectedDoc = CurveSequenceDocument.fromJson(org.json.JSONObject(proposal.expectedDocumentJson))
+                                    val deletion = app.curveSequencesResult.getOrThrow().delete(
+                                        id = proposal.targetId,
+                                        bindings = bindings,
+                                        expected = expectedDoc,
+                                        permitted = { app.curveDeletionGuards.values.none { it(proposal.targetId) } },
+                                    )
+                                    commitDirect(AiActionUndoToken.SequenceDelete(deletion))
+                                } else {
+                                    val expectedDoc = CustomCurveDocument.fromJson(org.json.JSONObject(proposal.expectedDocumentJson))
+                                    val deletion = app.customCurvesResult.getOrThrow().delete(
+                                        id = proposal.targetId,
+                                        bindings = bindings,
+                                        expected = expectedDoc,
+                                        permitted = { app.curveDeletionGuards.values.none { it(proposal.targetId) } },
+                                    )
+                                    commitDirect(AiActionUndoToken.CurveDelete(deletion))
+                                }
+                            } catch (_: Exception) {
+                                showExpired()
+                            }
+                        },
+                    )
+                } catch (_: Exception) {
+                    showExpired()
+                }
+            }
+            AiActionCard.Kind.PRESET_SLOT -> {
+                try {
+                    if (!originCurrent()) { showExpired(); return }
+                    val proposal = requireNotNull(card.presetSlotProposal())
+                    val prefs = getSharedPreferences("presets", MODE_PRIVATE)
+                    val previousRaw = prefs.getString(PresetSlots.key(proposal.slot), null)
+                    val currentId = PresetSlots.curveId(proposal.slot, previousRaw, app.curves)
+                        .takeUnless { it == PresetSlots.EMPTY }
+                    if (currentId != proposal.beforeCurveId) { showExpired(); return }
+                    val nextRaw = if (proposal.afterCurveId == null) {
+                        PresetSlots.EMPTY
+                    } else {
+                        val item = app.curves.find(proposal.afterCurveId)
+                        if (item == null || !PresetSlots.canAssign(item, app.curves)) {
+                            showExpired()
+                            return
+                        }
+                        PresetSlots.bind(proposal.afterCurveId)
+                    }
+                    if (!prefs.edit().putString(PresetSlots.key(proposal.slot), nextRaw).commit()) {
+                        showExpired()
+                        return
+                    }
+                    commitDirect(AiActionUndoToken.PresetSlot(proposal.slot, previousRaw, nextRaw))
+                } catch (_: Exception) {
                     showExpired()
                 }
             }
@@ -1476,6 +1958,93 @@ class AiChatActivity : ThemedActivity() {
                     showExpired()
                 }
             }
+        }
+    }
+    private fun undoActionCard(card: AiActionCard) {
+        if (busy || attachmentBusy) return
+        val token = memory.actionUndoTokens[card.fingerprint] ?: return
+        val app = application as MobileApplication
+        val ok = runCatching {
+            when (token) {
+                is AiActionUndoToken.StockAdjust -> {
+                    BeanLifecycleOps.undoStockAdjust(
+                        undo = token.undo,
+                        undoReason = getString(R.string.ai_card_undo_reason_stock),
+                        inventory = app.beanInventoryResult.getOrThrow(),
+                        metadata = app.beanMetadataResult.getOrThrow(),
+                        preparation = app.beanPreparationResult.getOrNull(),
+                        defaultBean = app.defaultBeanPreferences,
+                    )
+                }
+                is AiActionUndoToken.Lifecycle -> {
+                    BeanLifecycleOps.undoLifecycle(
+                        undo = token.undo,
+                        undoReason = getString(R.string.ai_card_undo_reason_lifecycle),
+                        inventory = app.beanInventoryResult.getOrThrow(),
+                        metadata = app.beanMetadataResult.getOrThrow(),
+                        preparation = app.beanPreparationResult.getOrNull(),
+                        defaultBean = app.defaultBeanPreferences,
+                    )
+                }
+                is AiActionUndoToken.DefaultBean -> {
+                    BeanLifecycleOps.undoDefaultBean(
+                        undo = token.undo,
+                        metadata = app.beanMetadataResult.getOrThrow(),
+                        defaultBean = app.defaultBeanPreferences,
+                    )
+                }
+                is AiActionUndoToken.Preparation -> {
+                    BeanLifecycleOps.undoPreparation(
+                        undo = token.undo,
+                        inventory = app.beanInventoryResult.getOrThrow(),
+                        preparation = app.beanPreparationResult.getOrThrow(),
+                    )
+                }
+                is AiActionUndoToken.ShotCleanup -> {
+                    val journal = app.journalResult.getOrThrow()
+                    BeanLifecycleOps.undoShotCleanup(
+                        undo = token.undo,
+                        undoReason = getString(R.string.ai_card_undo_reason_shot_cleanup),
+                        journal = journal,
+                        history = app.history,
+                        samplesRepository = app.samples,
+                        inventory = app.beanInventoryResult.getOrNull(),
+                    ).also { restored ->
+                        if (restored) {
+                            app.updateShotReviewRetention(journal.entries().map { it.observation.id }.toSet())
+                        }
+                    }
+                }
+                is AiActionUndoToken.CurveMeta -> {
+                    app.customCurvesResult.getOrThrow().save(token.before, expected = token.after)
+                    true
+                }
+                is AiActionUndoToken.CurveDelete -> {
+                    app.customCurvesResult.getOrThrow().undo(token.deletion)
+                }
+                is AiActionUndoToken.SequenceDelete -> {
+                    app.curveSequencesResult.getOrThrow().undo(token.deletion)
+                }
+                is AiActionUndoToken.PresetSlot -> {
+                    val prefs = getSharedPreferences("presets", MODE_PRIVATE)
+                    if (prefs.getString(PresetSlots.key(token.slot), null) != token.appliedRaw) {
+                        false
+                    } else {
+                        val editor = prefs.edit()
+                        if (token.previousRaw == null) editor.remove(PresetSlots.key(token.slot))
+                        else editor.putString(PresetSlots.key(token.slot), token.previousRaw)
+                        editor.commit()
+                    }
+                }
+            }
+        }.getOrDefault(false)
+        if (ok) {
+            memory.actionUndoTokens.remove(card.fingerprint)
+            memory.undoneActionFingerprints += card.fingerprint
+            render()
+        } else {
+            AlertDialog.Builder(this).setMessage(R.string.ai_card_undo_failed).setPositiveButton(android.R.string.ok, null)
+                .create().also { it.show(); visual.dialog(it) }
         }
     }
     private fun networkErrorNotice(diagnostic: AiDiagnostic?): Int = when (AiErrorPresentation.semantic(AiProblem.NETWORK, diagnostic)) {
@@ -1527,21 +2096,14 @@ class AiChatActivity : ThemedActivity() {
             memory.unfinished != null -> getString(R.string.ai_interrupted)
             else -> ""
         }
-        val compactionMessage = when (compactionStatus) {
-            CompactionStatus.RUNNING -> getString(R.string.ai_compaction_running)
-            CompactionStatus.SAVED -> getString(R.string.ai_compaction_saved)
-            CompactionStatus.FAILED -> if (memory.notice == R.string.ai_compact_failed) "" else getString(R.string.ai_compact_failed)
-            CompactionStatus.IDLE -> ""
-        }
-        val contextStatus = if (memory.protocol.coveredLines > 0) getString(R.string.ai_compacted, memory.protocol.coveredLines / 2) else ""
         val ocrStatus = memory.ocr.filter { record -> memory.attachments.any { it.id == record.original.id } }.joinToString("\n") {
             it.original.name + ": " + getString(ocrNotice(it.status)) + (it.pages?.let { count -> "\n" + getString(R.string.ai_ocr_reference, count, it.referenceInput ?: 0, it.referenceOutput ?: 0) } ?: "")
         }
         val unfinished = memory.unfinished.takeUnless { busy }
-        presentation.render(memory.lines, pendingCompletionQuestion ?: memory.submission.pending ?: memory.draft, busy, listOf(compactionMessage, statusText, contextStatus, ocrStatus).filter { it.isNotBlank() }.joinToString("\n"), memory.attachments, attachmentBusy, memory.protocol.modelId, memory.credentialEpoch, "${memory.credentialEpoch}:${memory.protocol.modelId}:${memory.contextGeneration}",
+        presentation.render(memory.lines, pendingCompletionQuestion ?: memory.submission.pending ?: memory.draft, busy, listOf(statusText, ocrStatus).filter { it.isNotBlank() }.joinToString("\n"), memory.attachments, attachmentBusy, memory.protocol.modelId, memory.credentialEpoch, "${memory.credentialEpoch}:${memory.protocol.modelId}:${memory.contextGeneration}",
             allowDraftWhileBusy = canEditDuringReply(), draftCapacity = memory.submission.remainingDraftCapacity(AiChatPolicy.INPUT_CHARS),
             pendingAttachments = if (pendingCompletionQuestion != null) emptyList() else memory.attachments,
-            showResponseProgress = retryProgress == null && compactionStatus != CompactionStatus.RUNNING,
+            showResponseProgress = retryProgress == null,
             unfinished = unfinished, otherDraftAvailable = memory.otherDraft != null)
         presentation.updateStreamPreview(unfinished?.preview() ?: streamPreview.snapshot())
     }
@@ -1612,7 +2174,7 @@ class AiChatActivity : ThemedActivity() {
         super.onPause()
     }
     override fun onStop() {
-        presentation.dismissOptions(); attachmentDialog?.dismiss(); consentDialog?.dismiss(); linkDialog?.dismiss(); usageDialog?.dismiss(); recoveryDialog?.dismiss(); flavorDialog?.dismiss(); binding.stop()
+        presentation.dismissOptions(); attachmentDialog?.dismiss(); consentDialog?.dismiss(); linkDialog?.dismiss(); usageDialog?.dismiss(); recoveryDialog?.dismiss(); flavorDialog?.dismiss(); actionConfirmDialog?.dismiss(); binding.stop()
         super.onStop()
     }
     override fun onDestroy() {
@@ -1630,6 +2192,7 @@ class AiChatActivity : ThemedActivity() {
         usageDialog?.dismiss()
         recoveryDialog?.dismiss()
         flavorDialog?.dismiss()
+        actionConfirmDialog?.dismiss()
         stopKeyObserver?.invoke(); stopKeyObserver = null
         scope.cancel()
         super.onDestroy()

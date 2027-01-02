@@ -20,9 +20,17 @@ internal class DirectStartChecks(private val test: Instrumentation) {
             val before = service.chartTraceIdentity
             val start = requireNotNull(fragment.requireView().findViewWithTag<Button>("product/extraction/start"))
             verifyProtectedStart(fragment, service, start)
+            service.refreshMockSnapshot(MobileMonotonicClock.elapsedRealtime())
             check(start.isShown && start.isEnabled && start.performClick())
             // A generic confirmation must not be dismissed to get a cup: start is synchronous.
-            check(service.shotState == ExtractionState.RUNNING)
+            check(service.shotState == ExtractionState.RUNNING) {
+                val now = MobileMonotonicClock.elapsedRealtime()
+                val coffeeAgeMs = service.snapshot.coffeeAt?.let { now - it }
+                val scaleAgeMs = service.snapshot.scaleObservation?.receivedAtMs?.let { now - it }
+                "Direct start did not enter RUNNING: shotState=${service.shotState}, " +
+                    "coffeeAgeMs=$coffeeAgeMs, scaleAgeMs=$scaleAgeMs, " +
+                    "startDesc=${start.contentDescription}"
+            }
             val trace = requireNotNull(service.chartTraceIdentity)
             check(trace != before)
             @Suppress("UNCHECKED_CAST")
@@ -117,6 +125,7 @@ internal class DirectStartChecks(private val test: Instrumentation) {
             }
         } finally {
             recoveryField.set(service, original)
+            service.refreshMockSnapshot(MobileMonotonicClock.elapsedRealtime())
             render.invoke(fragment)
         }
     }

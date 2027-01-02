@@ -1,0 +1,24 @@
+# 液重优先高级曲线模式（传统/高级切换 + 0x02 热切引擎 + 双端 UI）
+
+- 需求与范围：
+  - 在现有曲线编辑与曲线库体系内新增「传统 / 高级」模式切换：传统模式 100% 保持原厂 1–4 段变压/变流、离线写入物理拨杆与 Schema 1–3 零回归；高级模式解锁基于 `0x02` 无泄压热切引擎的 **1–20 段**（对标 Decent）混搭能力（单段独立恒压/跟随/恒流/闷蒸、整杯唯一水温、累计出液重/时长/注水量切段、静默推算并可展开微调的安全超时/安全水量兜底、4 条内置高级模板）。
+  - 落地协议与会话热切门禁（`HotSwitchFramePolicy`、`HotSwitchFrameBuilder`、`DeviceSession.hotSwitchExtraction`、`ExtractionController.hotSwitch`）、移动端热切执行器（`HotSwitchExecutionController` 含跨段 `0x80` 计时/水量单调拼接、防误触尖峰过滤、动态流速前瞻、2 连帧防抖与断秤立即安全停机）、Mock 运行时热切演练、Schema 4 存储与 Share v3 编解码、双端 UI（平板横屏左右分栏 + 手机竖屏单手流 + 实时萃取页阶段轨/目标标线/浮动微胶囊 + 物理拨杆“仅 App”防呆）及中英文资源。
+- 来源分支/基线提交：`origin/develop`（`07d08359`）。
+- 工作分支：`feature/weight-first-advanced-curves`。
+- PR目标：`develop`（提交后等待 CI 全绿停止，不自行合并）。
+- 改动文件与步骤：
+  - `protocol-core`：`HotSwitchFramePolicy.kt`、`HotSwitchFramePolicyTest.kt`、`ProtocolChecks.kt`。
+  - `device-session`：`CoffeeDelivery.kt`、`DeviceSession.kt`、`ExtractionController.kt`、`HotSwitchExtractionSessionTest.kt`。
+  - `mobile`：`AdvancedCurveProfile.kt`、`AdvancedCurveMapper.kt`、`AdvancedCurveCatalog.kt`、`HotSwitchExecutionController.kt`、`AdvancedCurveCanvasView.kt`、`AdvancedCurveEditorPane.kt`、`CustomCurveDocument.kt`、`CustomCurveAdapter.kt`、`CustomCurveFingerprint.kt`、`CurveShareCodec.kt`、`CurveLibrary.kt`、`MachineLeverRecipeResolver.kt`、`CurveStageParameters.kt`、`CurveRecipePlan.kt`、`CurveListRowSummary.kt`、`PresetSlots.kt`、`MobileApplication.kt`、`MockDeviceRuntime.kt`、`MobileService.kt`、`StudioVisualComponents.kt`、`ExtractionIslandState.kt`、`ExtractionDynamicIslandView.kt`、`LiveCurveStageOverlay.kt`、`ExtractionHistoryVisualStyle.kt`、`ChartAxisSeed.kt`、`ExtractionFragment.kt`、`TaskCurveEditorForm.kt`、`CurveEditorActivity.kt`、`CurveFragment.kt`、`CurveRecipePlanView.kt`、`CurveDocumentPresentation.kt`、`CurveSharePreview.kt`、`CurveShareCardRenderer.kt`、`CurveImportPreviewActivity.kt`、`TaskProductVisualStyle.kt`、`mobile/src/mock/cpp/hoyi_stm32_board.c`、`values/advanced_weight_curves.xml`、`values-en/advanced_weight_curves.xml`、`AdvancedCurveAndHotSwitchTest.kt`、`CurveShareCodecTest.kt`、`docs/curve-import/contract.json`。
+- 推送与合并：检查工作树 → 本地验证 + STM32 固件虚拟机回测 → 推送 `feature/weight-first-advanced-curves` → 通过 `./scripts/create-pr` 提交 PR 至 `develop` → 盯绿全部必需与触发的 CI 检查 → 停止等待 QA 实机验收与 Owner 确认。
+- 验证证据：
+  - STM32 Unicorn 固件虚拟机（`HOYI-1.1.4.bin` 与 `HOYI-1.1.5.bin`）全量 4 组 8/8 场景回测通过（传统 4 段回归、6 段混搭+闷蒸+跟随、20 段 19 次连续热切 `PA11` 0 泄压与非跟随 `CCR3` 0 归零、中途急停与 15mL 硬件安全水量硬顶自动停机）。
+  - `./scripts/verify-pr-checks full` 全量通过（Python 策略/架构/本地化检查、全模块 JVM 单测含 `AdvancedCurveAndHotSwitchTest` 与 `HotSwitchExtractionSessionTest`、Debug/Mock APK 构建、`lintDebug`、APK 中英文 7,405 条资源一致性校验）。
+  - `:mobile:assembleMockAndroidTest` 编译验证通过。
+  - 未测范围：真实物理咖啡机硬件端到端热切与平板/手机真机 UI 视觉走查留待 QA 验收。
+- 协议与设备风险：
+  - 新增 `CoffeeDelivery.HOT_SWITCH` 与 `DeviceSession.hotSwitchExtraction`，严格绑定当前活动连接 `address`/`slot`/`generation`，沿用 `Unknown` 不自动重试安全边界；热切帧强制校验 `HotSwitchFramePolicy`（压力热切帧锁定 `firstDurationSeconds = 254`、`segmentCount >= 2`、`target1 == target2` 且携带递减的硬件 `maximumWaterMl` 安全硬顶）。
+  - 物理拨杆 `0x08` 入口明确拦截全部高级模式曲线（`MachineLeverRecipeResolver` 返回 `null`），不向 EEPROM 写入超原厂能力配方；传统 Schema 1–3 与既有 0x02 编码/队列/未知恢复状态零改动。
+- 发布：不发版（日常功能 PR，不改版本号、不打标签、不安装或操作真机）。
+- 回退：通过 `git revert` 回退本 PR 提交即可；Schema 1–3 曲线与未知设备操作记录完整保留，已存 Schema 4 曲线降级读取时被安全忽略而不损坏其他数据。
+- 未完成与阻塞：等待 CI 全绿后移交 QA 真机与 Mock UI 验收。

@@ -50,6 +50,7 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
         val lastSyncSummary: String = "",
         val syncedShots: Map<String, PeerShotState> = emptyMap(),
         val linkBaselines: Map<String, PeerLinkBaseline> = emptyMap(),
+        val clientSubmittedEventIds: Set<String> = emptySet(),
     )
 
     private data class State(
@@ -158,6 +159,54 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
     }
 
     @Synchronized
+    fun markPeerClientRevertedShots(
+        peerId: String,
+        shotIdToLinkId: Map<String, String>,
+        syncedAtMs: Long,
+    ) {
+        if (peerId.isBlank() || shotIdToLinkId.isEmpty()) return
+        val cur = state.peers[peerId] ?: PeerCursor(peerId)
+        val shots = LinkedHashMap(cur.syncedShots)
+        var changed = false
+        for ((sid, lid) in shotIdToLinkId) {
+            if (sid.isBlank()) continue
+            val existing = shots[sid]
+            if (existing == null) {
+                shots[sid] = PeerShotState(
+                    shotId = sid,
+                    linkId = lid,
+                    syncedAtMs = syncedAtMs,
+                    revertedPushed = true,
+                    lastNotesUpdatedAtMs = 0L,
+                )
+                changed = true
+            } else if (!existing.revertedPushed) {
+                shots[sid] = existing.copy(revertedPushed = true)
+                changed = true
+            }
+        }
+        if (!changed) return
+        val nextPeers = LinkedHashMap(state.peers)
+        nextPeers[peerId] = cur.copy(syncedShots = shots)
+        commit(state.copy(peers = nextPeers))
+    }
+
+    @Synchronized
+    fun recordPeerClientSubmittedEventIds(peerId: String, eventIds: Collection<String>) {
+        if (peerId.isBlank() || eventIds.isEmpty()) return
+        val cur = state.peers[peerId] ?: PeerCursor(peerId)
+        val nextIds = LinkedHashSet(cur.clientSubmittedEventIds)
+        var changed = false
+        for (id in eventIds) {
+            if (id.isNotBlank() && nextIds.add(id)) changed = true
+        }
+        if (!changed) return
+        val nextPeers = LinkedHashMap(state.peers)
+        nextPeers[peerId] = cur.copy(clientSubmittedEventIds = nextIds)
+        commit(state.copy(peers = nextPeers))
+    }
+
+    @Synchronized
     fun commitPeerCursor(
         peerId: String,
         eventSeq: Long,
@@ -242,6 +291,11 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
             if (baselinesObj.length() > 0) {
                 peerJson.put("linkBaselines", baselinesObj)
             }
+            if (p.clientSubmittedEventIds.isNotEmpty()) {
+                val subArr = JSONArray()
+                p.clientSubmittedEventIds.sorted().forEach { subArr.put(it) }
+                peerJson.put("clientSubmittedEventIds", subArr)
+            }
             peersObj.put(pid, peerJson)
         }
         val payload = JSONObject()
@@ -322,6 +376,12 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
                         linkedAtMs = bo.optLong("linkedAtMs", 0L),
                     )
                 }
+                val submittedIds = linkedSetOf<String>()
+                o.optJSONArray("clientSubmittedEventIds")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i, "").takeIf(String::isNotEmpty)?.let(submittedIds::add)
+                    }
+                }
                 peers[peerId] = PeerCursor(
                     peerId = peerId,
                     lastEventSeq = o.optLong("lastEventSeq", 0L),
@@ -330,6 +390,7 @@ internal class BeanSyncLinkStore(private val storage: Storage) {
                     lastSyncSummary = o.optString("lastSyncSummary", ""),
                     syncedShots = shots,
                     linkBaselines = baselines,
+                    clientSubmittedEventIds = submittedIds,
                 )
             }
 

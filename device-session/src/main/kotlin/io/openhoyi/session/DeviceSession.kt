@@ -1198,6 +1198,42 @@ class DeviceSession(val role:DeviceRole,driver:GattDriver,private val clock:()->
             callback(result)
         }
     }
+    /**
+     * Dispatches a mid-extraction 20-byte `0x02` hot-switch frame without requiring idle `0x40`.
+     * Enforces exact connection generation/address, [HotSwitchFramePolicy], firmware compatibility,
+     * and never retries an `Unknown` write.
+     */
+    fun hotSwitchExtraction(
+        parameters: StartParameters,
+        expectedAddress: String?,
+        expectedGeneration: Long,
+        beforeDispatch: () -> Boolean = { true },
+        callback: (OperationResult) -> Unit,
+    ) {
+        fun sameActiveSession(): Boolean = role == DeviceRole.COFFEE && state == DeviceState.READY &&
+            !downlinkUnresponsive && generation == expectedGeneration &&
+            !expectedAddress.isNullOrBlank() && address?.equals(expectedAddress, ignoreCase = true) == true &&
+            sleepWrite == null && storedRecipeWrite == null && stopAdmissionGeneration != generation &&
+            (lastIdle?.alarmBits?.let(CoffeeAlarmPolicy::permitsNewControl) ?: true)
+        if (!sameActiveSession()) {
+            callback(OperationResult.Failed("hot-switch session not ready or changed")); return
+        }
+        if (!HotSwitchFramePolicy.permits(parameters) ||
+            !CustomCurveFirmwarePolicy.permits(parameters, observedFirmware)) {
+            callback(OperationResult.Failed("hot-switch parameters outside policy")); return
+        }
+        val command = permittedStart(parameters)
+        if (command == null) {
+            callback(OperationResult.Failed("hot-switch frame not permitted by host")); return
+        }
+        send(
+            command,
+            DeviceRole.COFFEE,
+            kind = CoffeeDeliveryKind.HOT_SWITCH,
+            beforeDispatch = { sameActiveSession() && beforeDispatch() && permittedStart(parameters) != null },
+            callback = callback,
+        )
+    }
     fun stopExtraction(slot:Int,callback:(OperationResult)->Unit)=stopExtraction(slot,address,{true},callback)
     fun stopExtraction(slot:Int,expectedAddress:String?,callback:(OperationResult)->Unit)=
         stopExtraction(slot,expectedAddress,{true},callback)

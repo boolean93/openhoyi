@@ -183,7 +183,9 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             if (!phoneHome || !HoyiUi.dark(host)) clipChildren = false
         }
         val shortcutOutset = dp(if (phoneHome) 3 else if (shortHome) 0 else 6)
-        val todayMenuButton = FrameLayout(host).apply {
+        val todayMenuButton = object : FrameLayout(host) {
+            override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+        }.apply {
             tag = "product/home/today-menu"
             contentDescription = getString(R.string.today_menu_open_cd)
             tooltipText = getString(R.string.today_menu_title)
@@ -192,24 +194,68 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             isClickable = true
             isFocusable = true
             keepOwnBackdropTreatment()
-            val visual = FrameLayout(host).apply {
-                alpha = 0.72f
-                isDuplicateParentStateEnabled = true
-                background = android.graphics.drawable.RippleDrawable(
+            val darkTheme = HoyiUi.dark(host)
+            val fgColor = when {
+                productStyle.studio && !darkTheme -> android.graphics.Color.parseColor("#3A3A3F")
+                productStyle.studio && darkTheme -> android.graphics.Color.parseColor("#D8D8DE")
+                !darkTheme -> android.graphics.Color.parseColor("#2E3A40")
+                else -> android.graphics.Color.parseColor("#DCE6E5")
+            }
+            val pillRadiusPx = dp(999).toFloat()
+            val wallpaperFill = GradientDrawable().apply {
+                cornerRadius = pillRadiusPx
+                setColor(if (darkTheme) 0xA8121215.toInt() else 0xB8FFFFFF.toInt())
+                setStroke(dp(1).coerceAtLeast(1), if (darkTheme) 0x2EFFFFFF else 0x24000000)
+            }
+            fun pillRipple(contentDrawable: android.graphics.drawable.Drawable?) =
+                android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(productStyle.selected),
-                    null,
+                    contentDrawable,
                     GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
+                        cornerRadius = pillRadiusPx
                         setColor(android.graphics.Color.WHITE)
                     },
                 )
+            val visual = LinearLayout(host).apply {
+                tag = "product/home/today-menu/visual"
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                isDuplicateParentStateEnabled = true
+                setPaddingRelative(dp(9), 0, dp(9), 0)
+                background = pillRipple(null)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 addView(
-                    HomeVisualIcon(host, "todayMenu", productStyle.muted, strokeDp = 1.6f),
-                    FrameLayout.LayoutParams(dp(22), dp(22), android.view.Gravity.CENTER),
+                    HomeVisualIcon(host, "todayMenu", fgColor, strokeDp = 1.65f),
+                    LinearLayout.LayoutParams(dp(17), dp(17)),
+                )
+                val label = productStyle.text(
+                    getString(R.string.home_today_menu_short),
+                    TaskProductVisualStyle.Type(12, 500, 16),
+                    "product/home/today-menu/label",
+                ).apply {
+                    setTextColor(fgColor)
+                    setSingleLine(true)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    includeFontPadding = false
+                    minHeight = 0
+                }
+                addView(
+                    label,
+                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(5) },
                 )
             }
-            addView(visual, FrameLayout.LayoutParams(dp(40), dp(40), android.view.Gravity.CENTER))
+            visual.observeActiveWallpaper((host.application as MobileApplication).pageBackgrounds) { photo ->
+                visual.background = pillRipple(if (photo) wallpaperFill else null)
+            }
+            addView(
+                visual,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    dp(30),
+                    android.view.Gravity.CENTER,
+                ),
+            )
             setOnClickListener { startActivity(Intent(host, TodayBeanMenuActivity::class.java)) }
         }
         val pageScroll = ScrollView(host).apply {
@@ -222,7 +268,11 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             viewportHost.addView(pageScroll, FrameLayout.LayoutParams(-1, -1))
             viewportHost.addView(
                 todayMenuButton,
-                FrameLayout.LayoutParams(dp(48), dp(48), android.view.Gravity.TOP or android.view.Gravity.END).apply {
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    dp(48),
+                    android.view.Gravity.TOP or android.view.Gravity.END,
+                ).apply {
                     topMargin = dp(6)
                     marginEnd = dp(16)
                 },
@@ -364,7 +414,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         // Landscape mode controls live immediately above the shortcut cards.
         val machineRow = if (!phoneHome) machineHeading.apply {
             tag = "product/home/machine-status"
-        } else MachineModeHeader(host, machineHeading, machineModes, trailingAction = todayMenuButton)
+        } else MachineModeHeader(host, machineHeading, machineModes)
         content.addView(machineRow, LinearLayout.LayoutParams(-1, -2))
         machineHeading.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
         boilerRow = MachineHomeView(
@@ -374,7 +424,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
                 // Navigation only: never selects a recipe or invokes a machine command.
                 startActivity(Intent(host, AiChatActivity::class.java))
             },
-            compactTopAction = if (!phoneHome && shortHome) todayMenuButton else null,
+            compactTopAction = if (phoneHome || shortHome) todayMenuButton else null,
         ).apply { tag = "product/home/boilers" }
         content.addView(boilerRow, LinearLayout.LayoutParams(-1, -2).apply {
             if (spaciousHome) topMargin = dp(8)

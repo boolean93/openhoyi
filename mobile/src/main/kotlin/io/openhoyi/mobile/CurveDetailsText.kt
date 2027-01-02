@@ -51,6 +51,68 @@ internal class CurveDetailsText(private val resolve: (Int, Array<out Any>) -> St
             return@buildList
         }
 
+        val advancedProfile = draft?.advancedProfile
+        if (advancedProfile != null) {
+            val source = "${text(R.string.advanced_mode_badge_full)} · $category"
+            val facts = listOf(
+                text(R.string.curve_parameters_temperature, temperatureC),
+                text(R.string.curve_plan_total_limit, advancedProfile.totalSafetyWaterBudgetMl),
+                text(R.string.curve_parameters_weight, weight(advancedProfile.finalTargetWeightHundredthsGram, isDraft = true)),
+            )
+            add(Section(text(R.string.curve_parameters_basics),
+                text(R.string.curve_parameters_category, source) + "\n" + facts.joinToString(" · ")))
+
+            val stageLines = advancedProfile.stages.mapIndexed { index, st ->
+                val isLast = index == advancedProfile.stages.lastIndex
+                val actionStr = when (st.action) {
+                    AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT ->
+                        "${text(R.string.advanced_action_pressure_const)} ${CurveDraftNumber.format(st.targetTenths, 1)} bar"
+                    AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW ->
+                        "${text(R.string.advanced_action_pressure_follow)} ${CurveDraftNumber.format(st.targetTenths, 1)} bar"
+                    AdvancedCurveProfile.StageAction.FLOW ->
+                        "${text(R.string.advanced_action_flow)} ${CurveDraftNumber.format(st.targetTenths, 1)} mL/s"
+                    AdvancedCurveProfile.StageAction.BLOOM ->
+                        text(R.string.advanced_action_bloom)
+                }
+                val exitStr = when (st.exitType) {
+                    AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                        val wText = "${CurveDraftNumber.format(st.exitValue, 2)} g"
+                        if (isLast) text(R.string.advanced_exit_weight_stop, wText)
+                        else text(R.string.advanced_exit_weight_cut, wText)
+                    }
+                    AdvancedCurveProfile.ExitConditionType.TIME ->
+                        text(R.string.advanced_exit_time_cut, st.exitValue)
+                    AdvancedCurveProfile.ExitConditionType.WATER ->
+                        text(R.string.advanced_exit_water_cut, "${CurveDraftNumber.format(st.exitValue, 1)} mL")
+                }
+                val guardStr = if (st.safetyTimeoutSeconds != null || st.safetyWaterMl != null) {
+                    " · " + text(
+                        R.string.advanced_safety_summary_inline,
+                        advancedProfile.effectiveSafetyTimeoutSeconds(index),
+                        advancedProfile.effectiveSafetyWaterMl(index),
+                    )
+                } else ""
+                val titleSuffix = if (st.name.isNotBlank()) " (${st.name})" else ""
+                text(R.string.advanced_details_stage_line, index + 1, titleSuffix, actionStr, exitStr, guardStr)
+            }
+            add(Section(text(R.string.curve_parameters_stages), stageLines.joinToString("\n")))
+
+            val advDetails = buildList {
+                if (advancedProfile.compensationHundredthsGram != 0) {
+                    add(text(R.string.advanced_details_compensation, CurveDraftNumber.format(advancedProfile.compensationHundredthsGram, 2)))
+                }
+                if (advancedProfile.requiresScale) {
+                    add(text(R.string.advanced_details_scale_required))
+                }
+                add(text(R.string.advanced_app_only_desc))
+            }
+            add(Section(text(R.string.curve_parameters_advanced), advDetails.joinToString("\n")))
+
+            val status = notes.filter(String::isNotBlank).distinct()
+            if (status.isNotEmpty()) add(Section(null, status.joinToString("\n")))
+            return@buildList
+        }
+
         val plan = CurveRecipePlan.from(item)
         val source = if (factory == null) category
             else "$category · ${text(R.string.curve_parameters_factory_source)}"

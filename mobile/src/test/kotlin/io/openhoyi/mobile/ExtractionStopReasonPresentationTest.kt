@@ -9,6 +9,7 @@ class ExtractionStopReasonPresentationTest {
     fun mapsAllStopReasonsAndSequenceTerminalReasonsWithoutFallingBackToUnknown() {
         val expectedMappings = mapOf(
             StopReason.TARGET_WEIGHT.name to R.string.extraction_stop_target,
+            StopReason.STAGE_COMPLETE.name to R.string.extraction_stop_stage_complete,
             StopReason.SCALE_UNAVAILABLE.name to R.string.extraction_stop_scale,
             StopReason.TARE_UNCONFIRMED.name to R.string.extraction_stop_tare,
             StopReason.START_CONDITIONS_CHANGED.name to R.string.extraction_stop_changed,

@@ -102,13 +102,16 @@ class ShotHistory(
 
     fun begin(curveId: String, atMs: Long = now(), slot: Int = 7): String {
         require(activeId == null) { "Previous shot has not been resolved in the history" }
-        val customOrSequence = canonicalDraftId(curveId) || CurveSequenceDocument.isSequenceId(curveId)
+        val customOrSequence = canonicalDraftId(curveId) ||
+            CurveSequenceDocument.isSequenceId(curveId) ||
+            AdvancedCurveProfile.isPresetId(curveId)
         require(isPassiveCurveId(curveId) || CurveCatalog.find(curveId) != null ||
             curveId.matches(Regex("factory-v3-(00[1-9]|0[1-9][0-9]|100)")) || customOrSequence)
         require(when {
             curveId == MANUAL_CURVE_ID -> slot == 6
             curveId == LEVER_AUTO_CURVE_ID -> slot == RIGHT_LEVER_SLOT
             CurveSequenceDocument.isSequenceId(curveId) -> slot == 7
+            AdvancedCurveProfile.isPresetId(curveId) -> slot == 7
             customOrSequence -> slot == 7 || slot == RIGHT_LEVER_SLOT
             else -> slot in 1..5 || slot == 7 || slot == RIGHT_LEVER_SLOT
         })
@@ -222,6 +225,8 @@ class ShotHistory(
 
     internal fun contains(id: String): Boolean = records.any { it.id == id }
 
+    internal fun find(id: String): Entry? = records.firstOrNull { it.id == id }
+
     /** User-initiated deletion of a completed/historical shot; refuses active or unrecognized-row histories. */
     internal fun delete(id: String): Boolean {
         if (activeId == id) return false
@@ -230,6 +235,17 @@ class ShotHistory(
         if (index < 0) return false
         val next = records.toMutableList().apply { removeAt(index) }
         write(next)
+        records.clear()
+        records.addAll(next)
+        return true
+    }
+
+    /** Restores a previously deleted historical shot snapshot when its ID is not present. */
+    internal fun restore(entry: Entry): Boolean {
+        if (unrecognizedRows) return false
+        if (records.any { it.id == entry.id }) return false
+        val next = (records + entry).sortedBy { it.startedAtMs }
+        write(next, next)
         records.clear()
         records.addAll(next)
         return true

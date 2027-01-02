@@ -407,7 +407,7 @@ class ProductPagesTest(unittest.TestCase):
     def test_support_channels_are_linked(self):
         expected = {
             "assets/sponsor/wechat-pay.png": (1180, 1607),
-            "assets/community/wechat-group.png": (720, 1094),
+            "assets/community/wechat-group.png": (1090, 1523),
         }
         for relative, size in expected.items():
             with self.subTest(asset=relative):
@@ -418,9 +418,9 @@ class ProductPagesTest(unittest.TestCase):
                 self.assertIn(f'width="{size[0]}" height="{size[1]}"', self.html)
         group = SITE / "assets/community/wechat-group.png"
         self.assertEqual(hashlib.sha256(group.read_bytes()).hexdigest(),
-                         "e9d7524f2fb8c833207c0b91967bf337710aeb5887fbbd9eab85f555af0338a3")
-        self.assertIn('wechat-group.png?v=20261223', self.html)
-        self.assertIn("12 月 30 日前有效", self.html)
+                         "313f90328d62b94efe8e9e8fb2b26eaafb3898466bf58ec236455c45afa7881c")
+        self.assertIn('wechat-group.png?v=20270101', self.html)
+        self.assertIn("1 月 8 日前有效", self.html)
         support = self.section("support")
         for text in ("请我喝杯咖啡", "OpenHOYI 交流群", "自愿赞助", "群二维码会过期",
                      "应用版本、设备型号与脱敏日志"):
@@ -713,22 +713,35 @@ class ProductPagesTest(unittest.TestCase):
                 "]);"
                 "const grpDecoded = c.decodePayload(b64u(frame(grpBody)));"
                 "const grpSummary = c.summarizeSequence(grpDecoded);"
-                # 3. Future v3 with valid CRC -> UNSUPPORTED_VERSION (foundVersion=3, maxSupportedVersion=2)
-                "const v3 = frame(new Uint8Array([3, 1, 2, 3]));"
+                # 3. v3 weight-first advanced curve payload matching CurveShareCodec.kt v3 wire format
+                "const advName = Buffer.from('五段液重优先', 'utf8');"
+                "const st0Name = Buffer.from('润粉', 'utf8');"
+                "const st1Name = Buffer.from('闷蒸', 'utf8');"
+                "const st2Name = Buffer.from('主萃', 'utf8');"
+                "const advBody = new Uint8Array(["
+                "  3, 0x02, 94, 0x0f, 0xa0, 0x00, 0x78, 2, 3,"
+                "  (2 | (2 << 3) | 0x40 | 0x80), 30, 0x00, 0xc8, 20, 0x00, 0x1e, st0Name.length, ...st0Name,"
+                "  (3 | (1 << 3)), 0, 0x00, 0x12, st1Name.length, ...st1Name,"
+                "  (1 | (0 << 3)), 85, 0x0f, 0xa0, st2Name.length, ...st2Name,"
+                "  (advName.length >> 8) & 0xff, advName.length & 0xff, ...advName"
+                "]);"
+                "const advDecoded = c.decodePayload(b64u(frame(advBody)));"
+                # 4. Future v4 with valid CRC -> UNSUPPORTED_VERSION (foundVersion=4, maxSupportedVersion=3)
+                "const v4 = frame(new Uint8Array([4, 1, 2, 3]));"
                 "let vErr = null;"
-                "try { c.decodePayload(b64u(v3)); } catch (e) { vErr = e; }"
-                "if (!vErr || vErr.code !== 'UNSUPPORTED_VERSION' || vErr.foundVersion !== 3 || vErr.maxSupportedVersion !== 2) process.exit(3);"
-                # 4. Corrupted-CRC v3 must NOT throw UNSUPPORTED_VERSION
-                "v3[v3.length - 1] ^= 0xff;"
+                "try { c.decodePayload(b64u(v4)); } catch (e) { vErr = e; }"
+                "if (!vErr || vErr.code !== 'UNSUPPORTED_VERSION' || vErr.foundVersion !== 4 || vErr.maxSupportedVersion !== 3) process.exit(3);"
+                # 5. Corrupted-CRC v4 must NOT throw UNSUPPORTED_VERSION
+                "v4[v4.length - 1] ^= 0xff;"
                 "let badErr = null;"
-                "try { c.decodePayload(b64u(v3)); } catch (e) { badErr = e; }"
+                "try { c.decodePayload(b64u(v4)); } catch (e) { badErr = e; }"
                 "if (!badErr || badErr.code === 'UNSUPPORTED_VERSION') process.exit(4);"
-                # 5. Version 0 with valid CRC must NOT throw UNSUPPORTED_VERSION
+                # 6. Version 0 with valid CRC must NOT throw UNSUPPORTED_VERSION
                 "const v0 = frame(new Uint8Array([0, 1, 2, 3]));"
                 "let v0Err = null;"
                 "try { c.decodePayload(b64u(v0)); } catch (e) { v0Err = e; }"
                 "if (!v0Err || v0Err.code === 'UNSUPPORTED_VERSION') process.exit(5);"
-                "console.log(JSON.stringify({ v1: d, autoPour: apDecoded, autoPourSummary: apSummary, customGroup: grpDecoded, customGroupSummary: grpSummary }));"
+                "console.log(JSON.stringify({ v1: d, autoPour: apDecoded, autoPourSummary: apSummary, customGroup: grpDecoded, customGroupSummary: grpSummary, v3: advDecoded }));"
             )
             out = subprocess.check_output([node, "-e", probe, str(curve_dir / "curve.js"), vector], text=True)
             result = json.loads(out)
@@ -769,6 +782,24 @@ class ProductPagesTest(unittest.TestCase):
             self.assertEqual(grp["mode"], "custom-group")
             self.assertEqual(grp["name"], "混合多曲线编排")
             self.assertEqual(grp["customGroup"]["groupRepeatCount"], 2)
+
+            v3 = result["v3"]
+            self.assertEqual(v3["kind"], "advanced_curve")
+            self.assertEqual(v3["version"], 3)
+            self.assertEqual(v3["schema"], 4)
+            self.assertEqual(v3["name"], "五段液重优先")
+            self.assertEqual(v3["category"], "浅烘")
+            self.assertEqual(v3["temperatureC"], 94)
+            self.assertEqual(v3["compensationHundredthsGram"], 120)
+            self.assertTrue(v3["requiresScale"])
+            self.assertEqual(v3["finalTargetWeightHundredthsGram"], 4000)
+            self.assertEqual(len(v3["stages"]), 3)
+            self.assertEqual(v3["stages"][0]["action"], "flow")
+            self.assertEqual(v3["stages"][0]["safetyTimeoutSeconds"], 20)
+            self.assertEqual(v3["stages"][0]["safetyWaterMl"], 30)
+            self.assertEqual(v3["stages"][1]["action"], "bloom")
+            self.assertEqual(v3["stages"][1]["exitValue"], 18)
+            self.assertEqual(v3["stages"][2]["action"], "pressure_follow")
             self.assertEqual(len(grp["customGroup"]["steps"]), 2)
             self.assertEqual(grp["customGroup"]["steps"][0]["stepName"], "润湿")
             self.assertEqual(grp["customGroup"]["steps"][1]["curve"]["name"], "浅烘花香 · 变流渐降")

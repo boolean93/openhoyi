@@ -19,7 +19,7 @@ internal class AiCurveCard private constructor(
     override fun equals(other: Any?) = other is AiCurveCard && kind == other.kind && id == other.id &&
         source == other.source && fingerprint == other.fingerprint && snapshot == other.snapshot && beforeSnapshot == other.beforeSnapshot && factorySourceJson == other.factorySourceJson
     override fun hashCode() = listOf(kind, id, source, fingerprint, snapshot, beforeSnapshot, factorySourceJson).hashCode()
-    val document: CustomCurveDocument? get() = if (source == "local") CustomCurveDocument.decode(snapshot) else null
+    val document: CustomCurveDocument? get() = if (source == "local" || source == "advanced-preset") CustomCurveDocument.decode(snapshot) else null
     val factorySource: AiCurveCard? get() = factorySourceJson?.let { decode(JSONObject(it)) }
     val before: CustomCurveDocument? get() = beforeSnapshot?.let(CustomCurveDocument::decode)
     fun matchesProposal(proposal: AiCurveWriteCoordinator.Proposal?): Boolean = proposal != null && kind != Kind.RECOMMENDATION &&
@@ -42,7 +42,11 @@ internal class AiCurveCard private constructor(
         fun recommendation(item: CurveLibraryItem): AiCurveCard {
             val custom = item.customDocument
             require((custom != null) xor (item.factoryCurve != null))
-            val source = if (custom != null) "local" else "factory-v3"
+            val source = when {
+                custom != null && custom.isBuiltInPreset -> "advanced-preset"
+                custom != null -> "local"
+                else -> "factory-v3"
+            }
             val snapshot = custom?.also { require(it.id == item.id && it.isEditable) }?.encode()
                 ?: encodeFactory(requireNotNull(item.factoryCurve).also { require(it.id == item.id) }).toString()
             return make(Kind.RECOMMENDATION, item.id, source, snapshot, null)
@@ -66,28 +70,37 @@ internal class AiCurveCard private constructor(
         private fun make(kind: Kind, id: String, source: String, snapshot: String, before: String?, factorySource: String? = null): AiCurveCard {
             require(snapshot.toByteArray(Charsets.UTF_8).size <= MAX_ENCODED_BYTES / 2)
             require(before == null || before.toByteArray(Charsets.UTF_8).size <= MAX_ENCODED_BYTES / 2)
-            require(source == "local" || source == "factory-v3")
-            if (source == "local") {
-                val doc = CustomCurveDocument.decode(snapshot)
-                require(doc.id == id && AiCurveDetail.validId(id) && doc.isEditable && snapshot == doc.encode())
-                if (kind != Kind.RECOMMENDATION) require(doc.isEditable)
-                before?.let {
-                    val previous = CustomCurveDocument.decode(it)
-                    require(previous.id == id && previous.isEditable && previous.encode() == it)
+            require(source == "local" || source == "factory-v3" || source == "advanced-preset")
+            when (source) {
+                "local" -> {
+                    val doc = CustomCurveDocument.decode(snapshot)
+                    require(doc.id == id && AiCurveDetail.validId(id) && doc.isEditable && snapshot == doc.encode())
+                    if (kind != Kind.RECOMMENDATION) require(doc.isEditable)
+                    before?.let {
+                        val previous = CustomCurveDocument.decode(it)
+                        require(previous.id == id && previous.isEditable && previous.encode() == it)
+                    }
                 }
-            } else {
-                require(kind == Kind.RECOMMENDATION && before == null)
-                val factory = decodeFactory(JSONObject(snapshot))
-                require(factory.id == id && encodeFactory(factory).toString() == snapshot)
+                "advanced-preset" -> {
+                    require(kind == Kind.RECOMMENDATION && before == null && factorySource == null)
+                    val doc = CustomCurveDocument.decode(snapshot)
+                    require(doc.id == id && AiCurveDetail.validAdvancedPresetId(id) && doc.isAdvancedMode && doc.isBuiltInPreset && snapshot == doc.encode())
+                }
+                else -> {
+                    require(kind == Kind.RECOMMENDATION && before == null)
+                    val factory = decodeFactory(JSONObject(snapshot))
+                    require(factory.id == id && encodeFactory(factory).toString() == snapshot)
+                }
             }
             require((kind == Kind.REPLACE || kind == Kind.COPY_FACTORY) == (before != null))
             require((kind == Kind.COPY_FACTORY) == (factorySource != null))
             factorySource?.let {
                 require(it.toByteArray(Charsets.UTF_8).size <= MAX_ENCODED_BYTES / 2)
                 val j = JSONObject(it)
-                require(j.isNull("factorySource") && j.getString("kind") == Kind.RECOMMENDATION.name && j.getString("source") == "factory-v3")
+                val srcKind = j.getString("source")
+                require(j.isNull("factorySource") && j.getString("kind") == Kind.RECOMMENDATION.name && (srcKind == "factory-v3" || srcKind == "advanced-preset"))
                 val sourceCard = decode(j)
-                require(sourceCard.source == "factory-v3")
+                require(sourceCard.source == "factory-v3" || sourceCard.source == "advanced-preset")
                 require(CustomCurveDocument.fromLibraryItem(sourceCard.item, id).encode() == before)
             }
             val bytes = "$source\n$snapshot\n${before ?: ""}\n${factorySource ?: ""}".toByteArray(Charsets.UTF_8)
@@ -133,7 +146,11 @@ internal class AiCurveCardCollector(private val resolve: (String) -> CurveLibrar
             val row = items.optJSONObject(index) ?: continue
             val id = row.optString("id")
             val item = runCatching { resolve(id) }.getOrNull() ?: continue
-            val expectedOrigin = if (item.customDocument != null) "local" else "factory"
+            val expectedOrigin = when {
+                item.isBuiltInAdvancedPreset -> "advanced_preset"
+                item.customDocument != null -> "local"
+                else -> "factory"
+            }
             if (row.optString("origin") != expectedOrigin || item.id != id) continue
             runCatching { AiCurveCard.recommendation(item) }.getOrNull()?.let { fresh[id] = it }
         }

@@ -21,6 +21,8 @@ data class CustomCurveDocument(
     val configuration: Configuration? = null,
     /** Optional roast/style category matching CurveCategoryFilter legacy keys (null = local-draft). */
     val category: String? = null,
+    /** Schema 4 carries an App-only 1–20 stage weight-first / hot-switch profile. */
+    val advancedProfile: AdvancedCurveProfile? = null,
 ) {
     enum class ControlMode { PRESSURE, FLOW, FLOW_RAW }
     data class Stage(val target: Int, val waterTenthsMl: Int)
@@ -33,18 +35,30 @@ data class CustomCurveDocument(
         val compensationHundredthsGram: Int = 0,
         val inactiveStages: List<Stage> = emptyList(),
     )
+    val isAdvancedMode: Boolean get() = advancedProfile != null
+    val isBuiltInPreset: Boolean get() = AdvancedCurveProfile.isPresetId(id)
     val isEditable: Boolean get() = controlMode != ControlMode.FLOW_RAW
-    fun isFlowStage(index: Int): Boolean = configuration?.let {
-        it.variableFlowLogic && (index > 0 || it.firstSegmentFlowMode)
-    } == true
-    val allStages: List<Stage> get() = stages + (configuration?.inactiveStages ?: List(4 - stages.size) { Stage(0, 0) })
+    fun isFlowStage(index: Int): Boolean = advancedProfile?.stages?.getOrNull(index)?.action?.isFlow
+        ?: configuration?.let { it.variableFlowLogic && (index > 0 || it.firstSegmentFlowMode) }
+        ?: false
+    val allStages: List<Stage> get() = stages + (configuration?.inactiveStages ?: List((4 - stages.size).coerceAtLeast(0)) { Stage(0, 0) })
     fun validate() {
-        require(id.startsWith("draft-") && runCatching { UUID.fromString(id.removePrefix("draft-")).toString() == id.removePrefix("draft-") }.getOrDefault(false)) { "Invalid draft ID" }
+        val validDraftId = id.startsWith("draft-") &&
+            runCatching { UUID.fromString(id.removePrefix("draft-")).toString() == id.removePrefix("draft-") }.getOrDefault(false)
+        val validPresetId = advancedProfile != null && AdvancedCurveProfile.isPresetId(id)
+        require(validDraftId || validPresetId) { "Invalid draft ID" }
         require(name.isNotBlank() && name.length <= 100)
         require(category == null || category in ALLOWED_CATEGORIES) { "Unsupported curve category" }
         // Friendly draft limits, narrower than the wire's unsigned 8/16-bit fields.
         require(temperatureC in CurveMetadataInput.temperatureRange)
         require(targetHundredthsGram in CurveMetadataInput.targetWeightRange)
+        if (advancedProfile != null) {
+            require(controlMode != ControlMode.FLOW_RAW)
+            require(configuration == null) { "Advanced mode does not carry legacy configuration" }
+            advancedProfile.validate()
+            require(stages.size in 1..4)
+            return
+        }
         require(stages.size in 1..4)
         require(controlMode != ControlMode.FLOW || configuration != null)
         configuration?.let { c ->
@@ -85,11 +99,20 @@ data class CustomCurveDocument(
     internal fun toJson(): JSONObject {
         val array = JSONArray()
         stages.forEach { array.put(JSONObject().put("target", it.target).put("waterTenthsMl", it.waterTenthsMl)) }
-        return JSONObject().put("schema", if (configuration != null) 3 else if (totalWaterLimitMl == null) 1 else 2).put("kind", "openhoyi.local-curve").put("id", id).put("name", name)
+        val schema = when {
+            advancedProfile != null -> 4
+            configuration != null -> 3
+            totalWaterLimitMl == null -> 1
+            else -> 2
+        }
+        return JSONObject().put("schema", schema).put("kind", "openhoyi.local-curve").put("id", id).put("name", name)
             .put("temperatureC", temperatureC).put("targetHundredthsGram", targetHundredthsGram)
             .put("controlMode", when (controlMode) { ControlMode.PRESSURE -> "pressure"; ControlMode.FLOW -> "flow"; ControlMode.FLOW_RAW -> "flow-raw" }).put("stages", array)
             .also { json ->
-                if (configuration != null) {
+                if (advancedProfile != null) {
+                    json.put("totalWaterLimitMl", totalWaterLimitMl ?: JSONObject.NULL)
+                    json.put("advancedProfile", advancedProfile.toJson())
+                } else if (configuration != null) {
                     val c = configuration
                     json.put("totalWaterLimitMl", totalWaterLimitMl ?: JSONObject.NULL)
                     json.put("configuration", JSONObject().put("pressureLogic", c.pressureLogic)
@@ -108,7 +131,9 @@ data class CustomCurveDocument(
         val ALLOWED_CATEGORIES = setOf("深烘", "中烘", "浅烘", "超萃")
         fun newId(): String = "draft-${UUID.randomUUID()}"
         fun fromLibraryItem(item: CurveLibraryItem, id: String = newId()): CustomCurveDocument {
-            item.customDocument?.let { return it }
+            item.customDocument?.let { doc ->
+                return if (doc.isBuiltInPreset) doc.copy(id = id) else doc
+            }
             val factory = item.factoryCurve
             val profile = item.controlProfile
             require(factory != null || profile != null)
@@ -137,17 +162,22 @@ data class CustomCurveDocument(
         }
         internal fun fromJson(root: JSONObject): CustomCurveDocument {
             val schema = CurveDocumentJson.number(root, "schema")
-            require(schema in 1..3) { "Unsupported curve version" }
+            require(schema in 1..4) { "Unsupported curve version" }
             val keys = setOf("schema", "kind", "id", "name", "temperatureC", "targetHundredthsGram", "controlMode", "stages")
-            val expectedKeys = when(schema) { 1 -> keys; 2 -> keys + "totalWaterLimitMl"; else -> keys + setOf("totalWaterLimitMl", "configuration") }
+            val expectedKeys = when (schema) {
+                1 -> keys
+                2 -> keys + "totalWaterLimitMl"
+                3 -> keys + setOf("totalWaterLimitMl", "configuration")
+                else -> keys + setOf("totalWaterLimitMl", "advancedProfile")
+            }
             val actualKeys = root.keys().asSequence().toSet()
             require(actualKeys == expectedKeys || actualKeys == expectedKeys + "category") { "Unexpected curve keys" }
             val parsedCategory = if (root.has("category")) CurveDocumentJson.string(root, "category") else null
             require(CurveDocumentJson.string(root, "kind") == "openhoyi.local-curve")
             val mode = when (CurveDocumentJson.string(root, "controlMode")) {
                 "pressure" -> ControlMode.PRESSURE
-                "flow" -> { require(schema == 3); ControlMode.FLOW }
-                "flow-raw" -> ControlMode.FLOW_RAW
+                "flow" -> { require(schema in 3..4); ControlMode.FLOW }
+                "flow-raw" -> { require(schema != 4); ControlMode.FLOW_RAW }
                 else -> error("Unsupported control mode")
             }
             val stages = root.getJSONArray("stages")
@@ -165,10 +195,12 @@ data class CustomCurveDocument(
                     CurveDocumentJson.number(c, "firstDurationSeconds"), CurveDocumentJson.number(c, "compensationHundredthsGram"),
                     (0 until tails.length()).map { stage(tails.getJSONObject(it)) })
             } else null
+            val advanced = if (schema == 4) AdvancedCurveProfile.fromJson(root.getJSONObject("advancedProfile")) else null
             return CustomCurveDocument(CurveDocumentJson.string(root, "id"), CurveDocumentJson.string(root, "name"),
                 CurveDocumentJson.number(root, "temperatureC"), CurveDocumentJson.number(root, "targetHundredthsGram"), mode,
                 (0 until stages.length()).map { stage(stages.getJSONObject(it)) },
-                if (schema == 1 || (schema == 3 && root.isNull("totalWaterLimitMl"))) null else CurveDocumentJson.number(root, "totalWaterLimitMl"), configuration, parsedCategory).also { it.validate() }
+                if (schema == 1 || (schema in 3..4 && root.isNull("totalWaterLimitMl"))) null else CurveDocumentJson.number(root, "totalWaterLimitMl"),
+                configuration, parsedCategory, advanced).also { it.validate() }
         }
     }
 }

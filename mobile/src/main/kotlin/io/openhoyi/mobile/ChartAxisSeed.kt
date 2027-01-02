@@ -46,6 +46,28 @@ internal object ChartAxisSeed {
         return base
     }
 
+    fun fromAdvanced(
+        advanced: AdvancedCurveProfile,
+        temperatureC: Int,
+        targetOverrideHundredthsGram: Int? = null,
+    ): Map<ChartMetric, ChartRange> {
+        val peakPressure = advanced.stages
+            .filter { it.action.isPressure }
+            .maxOfOrNull { it.targetTenths }
+        val peakFlow = advanced.stages
+            .filter { it.action.isFlow }
+            .maxOfOrNull { it.targetTenths }
+        val effectiveTarget = (targetOverrideHundredthsGram ?: advanced.finalTargetWeightHundredthsGram)
+            .takeIf { it > 0 }
+        return ranges(
+            peakPressureTenthsBar = peakPressure,
+            targetWeightHundredthsGram = effectiveTarget,
+            temperatureC = temperatureC,
+            maximumWaterMl = advanced.totalSafetyWaterBudgetMl.takeIf { it > 0 },
+            flowTargetTenthsMlPerSecond = peakFlow,
+        )
+    }
+
     /** Pure target rules shared with unit tests; missing inputs simply omit that metric. */
     fun ranges(
         peakPressureTenthsBar: Int?,
@@ -66,6 +88,7 @@ internal object ChartAxisSeed {
         targetGrams?.let { grams ->
             ChartAxisScale.niceBoundary(maxOf(grams * 1.05f, 10f))?.let { boundary ->
                 targets[ChartMetric.WEIGHT] = ChartRange(0f, boundary.high)
+                targets[ChartMetric.YIELD] = ChartRange(0f, boundary.high)
             }
         }
         // Prefer the machine water target (it is what the cup actually stops on); fall back to
