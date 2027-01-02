@@ -9,7 +9,7 @@
     <string name="settings_category_scan_nearby">扫描附近设备</string>
     <string name="settings_category_update">应用更新</string>
     <string name="settings_category_scale_capabilities">设备能力与使用说明</string>
-    <string name="settings_category_ai_hint">API Key、模型、思考强度及萃取后自动评价在 HOYI.AI 对话菜单中管理。</string>
+    <string name="settings_category_ai_hint">管理 AI 服务商与密钥、模型、思考设置及独立绑定的自动萃取评价。</string>
     <string name="settings_category_diagnostics">诊断存储与服务</string>
     <string name="settings_category_brewing">萃取</string>
     <string name="settings_category_project_details">项目与导入指南</string>

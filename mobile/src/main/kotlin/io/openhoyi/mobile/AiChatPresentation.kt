@@ -89,6 +89,9 @@ internal class AiChatPresentation(
     private lateinit var draftImageScroll: HorizontalScrollView
     private var promptTemplateHost: FrameLayout? = null
     private var promptTemplateButtons: List<Button> = emptyList()
+    private lateinit var brandSubtitle: TextView
+    private lateinit var brandHost: LinearLayout
+    private lateinit var actionBannerHost: FrameLayout
     private var imeVisible = false
     private var imagePreviews: AiImagePreviews? = null
     val status: TextView
@@ -97,6 +100,9 @@ internal class AiChatPresentation(
         private set
     private var messageCopyAnchor: View? = null
     private var currentModelId = AiModelPolicy.FLASH
+    private var currentThinkingMenuTitle: String? = null
+    private var currentDocumentOcrSupported = true
+    private var currentNoConfiguredProvider = false
     private var busy = false
     private var lastEnterDownTime = Long.MIN_VALUE
     private fun composing(): Boolean = BaseInputConnection.getComposingSpanStart(input.text) >= 0
@@ -152,17 +158,35 @@ internal class AiChatPresentation(
             tag = "ai/chat/brand-title"
             setShadowLayer(style.dp(2).toFloat(), 0f, 0f, style.page)
         }
-        val brand = object : LinearLayout(context) {
+        brandSubtitle = style.text("", AiChatProviderUi.headerSubtitleType, "ai/chat/brand-subtitle", secondary = true).apply {
+            gravity = Gravity.CENTER
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            setShadowLayer(style.dp(2).toFloat(), 0f, 0f, style.page)
+            visibility = View.GONE
+        }
+        val brandTextColumn = style.column("ai/chat/brand-text").apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(brandTitle, LinearLayout.LayoutParams(-2, -2))
+            addView(brandSubtitle, LinearLayout.LayoutParams(-2, -2))
+        }
+        brandHost = object : LinearLayout(context) {
             init { orientation = HORIZONTAL; gravity = Gravity.CENTER; isBaselineAligned = false }
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val available = View.MeasureSpec.getSize(widthMeasureSpec)
                 val freeHeight = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
                 previousBrandTitle.measure(View.MeasureSpec.makeMeasureSpec(available, View.MeasureSpec.AT_MOST), freeHeight)
-                minimumHeight = style.dp(32) + previousBrandTitle.measuredHeight
-                brandTitle.maxWidth = (available - style.dp(60)).coerceAtLeast(1)
+                minimumHeight = maxOf(style.dp(48), style.dp(32) + previousBrandTitle.measuredHeight)
+                val textMax = (available - style.dp(64)).coerceAtLeast(1)
+                brandTitle.maxWidth = textMax
+                brandSubtitle.maxWidth = textMax
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }.apply {
+            tag = "ai/chat/brand"
+            isFocusable = onModel != null
+            isClickable = onModel != null
+            if (onModel != null) setOnClickListener { if (!busy) onModel.invoke() }
             addView(ImageView(context).apply {
                 tag = "ai/chat/machine-brand"
                 setImageResource(R.drawable.hoyi_machine)
@@ -176,9 +200,9 @@ internal class AiChatPresentation(
                 elevation = style.dp(2).toFloat()
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(style.dp(52), style.dp(52)).apply { marginEnd = style.dp(8) })
-            addView(brandTitle, LinearLayout.LayoutParams(-2, -2))
+            addView(brandTextColumn, LinearLayout.LayoutParams(-2, -2))
         }
-        toolbar.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        toolbar.addView(brandHost, LinearLayout.LayoutParams(0, -2, 1f))
         val menuButton = style.button(object : Button(context) {
             private val icon = HomeVisualIcon.drawable(context, "more", style.accent)
             override fun onDraw(canvas: Canvas) {
@@ -346,6 +370,20 @@ internal class AiChatPresentation(
             setOnClickListener { onSendOrStop() }
         }
         inputFrame.addView(send, LinearLayout.LayoutParams(style.dp(48), style.dp(48)))
+        actionBannerHost = object : FrameLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val width = View.MeasureSpec.getSize(widthMeasureSpec)
+                if (childCount > 0) {
+                    (getChildAt(0).layoutParams as FrameLayout.LayoutParams).width = minOf(width - style.dp(24), style.dp(736)).coerceAtLeast(1)
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
+            tag = "ai/chat/action-banner-host"
+            setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(6))
+            visibility = View.GONE
+        }
+        root.addView(actionBannerHost, LinearLayout.LayoutParams(-1, -2))
         root.addView(View(context).apply {
             tag = "ai/chat/composer-divider"
             setBackgroundColor(style.border)
@@ -488,7 +526,7 @@ internal class AiChatPresentation(
         renderedContent = null
     }
     private fun updatePromptTemplatesVisibility() {
-        promptTemplateHost?.visibility = if (!busy && !imeVisible) View.VISIBLE else View.GONE
+        promptTemplateHost?.visibility = if (!busy && !imeVisible && !currentNoConfiguredProvider) View.VISIBLE else View.GONE
     }
     private fun showAttachmentMenu(anchor: View) {
         if (!anchor.isEnabled || !anchor.isAttachedToWindow) return
@@ -497,9 +535,13 @@ internal class AiChatPresentation(
             setPadding(style.dp(4), style.dp(4), style.dp(4), style.dp(4))
             background = style.shape(style.surface, outline = true, radius = 16)
         }
-        fun choice(label: Int, action: () -> Unit) {
+        fun choice(label: Int, sublabel: String? = null, action: () -> Unit) {
             list.addView(style.button(Button(context)).apply {
-                text = context.getString(label)
+                val titleText = context.getString(label)
+                text = if (sublabel.isNullOrBlank()) titleText else SpannableString("$titleText\n$sublabel").apply {
+                    setSpan(RelativeSizeSpan(0.78f), titleText.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(android.text.style.ForegroundColorSpan(style.muted), titleText.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
                 setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
@@ -511,7 +553,8 @@ internal class AiChatPresentation(
         }
         choice(R.string.ai_attachment_camera) { onChooseAttachment?.invoke(AiAttachmentChoice.CAMERA) ?: onAttachment?.invoke() }
         choice(R.string.ai_attachment_image) { onChooseAttachment?.invoke(AiAttachmentChoice.IMAGE) ?: onAttachment?.invoke() }
-        choice(R.string.ai_attachment_document) { onChooseAttachment?.invoke(AiAttachmentChoice.DOCUMENT) ?: onAttachment?.invoke() }
+        val docSub = if (!currentDocumentOcrSupported) context.getString(R.string.ai_providers_attachment_doc_text_only) else null
+        choice(R.string.ai_attachment_document, sublabel = docSub) { onChooseAttachment?.invoke(AiAttachmentChoice.DOCUMENT) ?: onAttachment?.invoke() }
         val width = minOf(style.dp(208), (root.width - style.dp(24)).coerceAtLeast(style.dp(48)))
         list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
@@ -542,13 +585,16 @@ internal class AiChatPresentation(
                 setOnClickListener { dismissOptions(); action() }
             }, LinearLayout.LayoutParams(-1, -2))
         }
+        // Streamlined 4-item menu: New chat, Thinking (conditional), Usage, Providers & keys.
         option(R.string.ai_new) { onNewChat() }
-        onModel?.let { action -> option(R.string.ai_model_title, textOverride = context.getString(R.string.ai_model_title, AiModelPolicy.known(currentModelId).label)) { action() } }
-        onReasoning?.let { action -> option(R.string.ai_reasoning_title, !busy, context.getString(R.string.ai_reasoning_current, context.getString(AiReasoningPreference.read(context).label))) { action() } }
+        val thinkingTitle = currentThinkingMenuTitle
+        if (onReasoning != null && !thinkingTitle.isNullOrBlank()) {
+            option(R.string.ai_reasoning_title, !busy, thinkingTitle) { onReasoning.invoke() }
+        }
         onUsage?.let { show -> option(R.string.ai_usage_title) { show() } }
-        option(R.string.ai_key_title, keyEnabled) { onKey() }
+        option(R.string.ai_providers_menu_item, keyEnabled) { onKey() }
         val available = (anchor.parent as View).width - style.dp(24)
-        PopupWindow(list, minOf(style.dp(208), available.coerceAtLeast(style.dp(48))), -2, true).apply {
+        PopupWindow(list, minOf(style.dp(224), available.coerceAtLeast(style.dp(48))), -2, true).apply {
             isOutsideTouchable = true
             elevation = style.dp(8).toFloat()
             setBackgroundDrawable(style.shape(Color.TRANSPARENT))
@@ -931,6 +977,7 @@ internal class AiChatPresentation(
         val cardActions: List<CardActions>,
         val actionCardStates: List<ActionCardUiState>,
         val unfinished: AiUnfinishedTurn?,
+        val noConfiguredProvider: Boolean = false,
     )
 
     private var renderedContent: ContentRender? = null
@@ -945,11 +992,17 @@ internal class AiChatPresentation(
         imagePreviews?.begin(ownerEpoch, previewSession, lines.flatMap { it.attachments } + attachments + unfinished?.attachments.orEmpty())
         transcript.removeAllViews()
         completedAnswerPosition = -1
-        if (lines.isEmpty() && !busy && unfinished == null) style.add(transcript, style.text(context.getString(R.string.ai_empty), TaskProductVisualStyle.body, secondary = true).apply {
-            tag = "ai/chat/welcome"
-            protectRoundedBackdropContent(style.surface, style.dp(16))
-            gravity = Gravity.CENTER; setPadding(style.dp(12), style.dp(32), style.dp(12), style.dp(16))
-        })
+        if (lines.isEmpty() && !busy && unfinished == null) {
+            if (state.noConfiguredProvider) {
+                style.add(transcript, AiChatProviderUi.buildOnboardingCard(context, style, onKey), 24)
+            } else {
+                style.add(transcript, style.text(context.getString(R.string.ai_empty), TaskProductVisualStyle.body, secondary = true).apply {
+                    tag = "ai/chat/welcome"
+                    protectRoundedBackdropContent(style.surface, style.dp(16))
+                    gravity = Gravity.CENTER; setPadding(style.dp(12), style.dp(32), style.dp(12), style.dp(16))
+                })
+            }
+        }
         lines.forEachIndexed { index, line ->
             if (!busy && !line.user && index == lines.lastIndex) completedAnswerPosition = transcript.childCount
             bubble(AiImagePreviewPolicy.visibleText(line.text, line.attachments), line.user,
@@ -1020,10 +1073,42 @@ internal class AiChatPresentation(
         input.filters = arrayOf(InputFilter.LengthFilter(capacity))
     }
 
-    fun render(lines: List<AiChatLine>, draft: String, busy: Boolean, statusText: String, attachments: List<AiAttachment> = emptyList(), attachmentBusy: Boolean = false, modelId: String = AiModelPolicy.FLASH, ownerEpoch: String? = null, previewSession: String? = null, allowDraftWhileBusy: Boolean = false, draftCapacity: Int = AiChatPolicy.INPUT_CHARS, pendingAttachments: List<AiAttachment> = attachments, showResponseProgress: Boolean = false, unfinished: AiUnfinishedTurn? = null, otherDraftAvailable: Boolean = false) {
-        currentModelId = AiModelPolicy.known(modelId).id
+    fun render(
+        lines: List<AiChatLine>,
+        draft: String,
+        busy: Boolean,
+        statusText: String,
+        attachments: List<AiAttachment> = emptyList(),
+        attachmentBusy: Boolean = false,
+        modelId: String = AiModelPolicy.FLASH,
+        ownerEpoch: String? = null,
+        previewSession: String? = null,
+        allowDraftWhileBusy: Boolean = false,
+        draftCapacity: Int = AiChatPolicy.INPUT_CHARS,
+        pendingAttachments: List<AiAttachment> = attachments,
+        showResponseProgress: Boolean = false,
+        unfinished: AiUnfinishedTurn? = null,
+        otherDraftAvailable: Boolean = false,
+        headerSubtitle: String? = null,
+        thinkingMenuTitle: String? = null,
+        documentOcrSupported: Boolean = true,
+        noConfiguredProvider: Boolean = false,
+        actionBanner: AiActionBanner? = null,
+    ) {
+        currentModelId = modelId
+        currentThinkingMenuTitle = thinkingMenuTitle
+        currentDocumentOcrSupported = documentOcrSupported
+        currentNoConfiguredProvider = noConfiguredProvider
         this.busy = busy
         responseProgress = busy && showResponseProgress
+        if (!headerSubtitle.isNullOrBlank()) {
+            if (brandSubtitle.text.toString() != headerSubtitle) brandSubtitle.text = headerSubtitle
+            brandSubtitle.visibility = View.VISIBLE
+            brandHost.contentDescription = "${context.getString(R.string.ai_title)}, $headerSubtitle"
+        } else {
+            brandSubtitle.visibility = View.GONE
+            brandHost.contentDescription = context.getString(R.string.ai_title)
+        }
         val cardActions = lines.filterNot { it.user }.flatMap { line ->
             line.curveCards.map { CardActions(curveAvailable(it), !busy && curveReviewable(it), curveLibraryAvailable(it)) }
         }
@@ -1040,7 +1125,7 @@ internal class AiChatPresentation(
         // A status refresh must not detach the view that owns an in-flight long press.
         // Snapshot the mutable host lists; actual content, ownership or card action changes still rebuild.
         val content = ContentRender(lines.toList(), busy, draft.takeIf { busy }, pendingAttachments.takeIf { busy }.orEmpty().toList(), attachments.toList(),
-            !busy && !attachmentBusy, ownerEpoch, previewSession, cardActions, actionStates, unfinished)
+            !busy && !attachmentBusy && !noConfiguredProvider, ownerEpoch, previewSession, cardActions, actionStates, unfinished, noConfiguredProvider)
         if (content != renderedContent) {
             dismissMessageCopy()
             renderContent(content)
@@ -1062,17 +1147,28 @@ internal class AiChatPresentation(
             draftFiles.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
         draftFiles.visibility = if (files.isEmpty()) View.GONE else View.VISIBLE
-        swapDraftButton?.visibility = if (otherDraftAvailable && !busy) View.VISIBLE else View.GONE
-        swapDraftButton?.isEnabled = !attachmentBusy
+        swapDraftButton?.visibility = if (otherDraftAvailable && !busy && !noConfiguredProvider) View.VISIBLE else View.GONE
+        swapDraftButton?.isEnabled = !attachmentBusy && !noConfiguredProvider
+        actionBannerHost.removeAllViews()
+        if (actionBanner != null && !busy) {
+            actionBannerHost.addView(
+                AiChatProviderUi.buildActionBannerView(context, style, actionBanner),
+                FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL),
+            )
+            actionBannerHost.visibility = View.VISIBLE
+        } else {
+            actionBannerHost.visibility = View.GONE
+        }
         updatePromptTemplatesVisibility()
-        promptTemplateButtons.forEach { it.isEnabled = !busy && !attachmentBusy }
-        attachmentButton?.isEnabled = !busy && !attachmentBusy
+        promptTemplateButtons.forEach { it.isEnabled = !busy && !attachmentBusy && !noConfiguredProvider }
+        attachmentButton?.isEnabled = !busy && !attachmentBusy && !noConfiguredProvider
         if (status.text.toString() != statusText) status.text = statusText
         status.visibility = if (statusText.isBlank()) View.GONE else View.VISIBLE
         updateStreamPreview(streamSnapshot)
         setDraftCapacity(draftCapacity)
-        input.isEnabled = (!busy || allowDraftWhileBusy) && !attachmentBusy
-        send.isEnabled = !attachmentBusy
+        input.isEnabled = (!busy || allowDraftWhileBusy) && !attachmentBusy && !noConfiguredProvider
+        send.isEnabled = !attachmentBusy && (!noConfiguredProvider || busy)
+        send.alpha = if (noConfiguredProvider && !busy) 0.4f else 1f
         send.contentDescription = context.getString(if (busy) R.string.ai_stop else R.string.ai_send)
         send.invalidate()
     }

@@ -5,11 +5,13 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.InetAddress
 import java.net.Proxy
 import java.net.URL
 import java.net.URLConnection
 import java.net.URLStreamHandler
 import java.security.cert.Certificate
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -28,8 +30,10 @@ internal class AiAndroidHttpSandbox private constructor() {
         val disconnected = AtomicBoolean()
         val errorRead = AtomicBoolean()
         val authorizationPresent = AtomicBoolean()
+        val capturedHeaders = ConcurrentHashMap<String, String>()
     }
 
+    private val allowedEndpoints = ConcurrentHashMap.newKeySet<String>().apply { add(AiSafeTransport.ENDPOINT) }
     private val pending = ConcurrentLinkedQueue<Reply>()
     private val requests = CopyOnWriteArrayList<FakeConnection>()
     private val openAttempts = AtomicInteger()
@@ -37,6 +41,9 @@ internal class AiAndroidHttpSandbox private constructor() {
     val attemptCount: Int get() = openAttempts.get()
     /** Test assertions only. Never include these strings in instrumentation results or logs. */
     val lastBodies: List<String> get() = requests.map { it.sent.toString("UTF-8") }
+    val lastUrls: List<String> get() = requests.map { it.url.toExternalForm() }
+    fun allowEndpoint(url: String) { allowedEndpoints.add(url) }
+    fun resetAllowedEndpoints() { allowedEndpoints.clear(); allowedEndpoints.add(AiSafeTransport.ENDPOINT) }
     fun enqueue(status: Int = 200, body: String = answer("ok"), blockedRead: Boolean = false, prefix: String = "",
         blockConnect: Boolean = false): Reply = Reply(status, body, blockedRead, prefix, blockConnect).also { pending.add(it) }
     fun enqueuePartialAnswer(text: String) = enqueue(blockedRead = true, prefix = answer(text).substringBefore("\n\n") + "\n\n")
@@ -45,8 +52,8 @@ internal class AiAndroidHttpSandbox private constructor() {
 
     private fun open(url: URL): URLConnection {
         requireInstalled()
-        // Exact match also excludes alternate ports, credentials, query strings and redirects.
-        if (url.toExternalForm() != AiSafeTransport.ENDPOINT) throw IOException("AI sandbox rejected URL")
+        // Exact allowlist match excludes alternate ports, credentials, query strings and redirects.
+        if (url.toExternalForm() !in allowedEndpoints) throw IOException("AI sandbox rejected URL")
         openAttempts.incrementAndGet()
         val reply = pending.poll() ?: throw IOException("AI sandbox response missing")
         return FakeConnection(url, reply).also(requests::add)
@@ -56,7 +63,11 @@ internal class AiAndroidHttpSandbox private constructor() {
         val sent = ByteArrayOutputStream()
         override fun setRequestProperty(key: String, value: String) {
             // Do not retain credentials, even in the in-memory request capture.
-            if (key.equals("Authorization", ignoreCase = true)) reply.authorizationPresent.set(value.startsWith("Bearer "))
+            if (key.equals("Authorization", ignoreCase = true)) {
+                reply.authorizationPresent.set(value.startsWith("Bearer "))
+            } else {
+                reply.capturedHeaders[key] = value
+            }
         }
         override fun getOutputStream() = sent
         override fun getResponseCode() = reply.status
@@ -111,6 +122,11 @@ internal class AiAndroidHttpSandbox private constructor() {
                         override fun openConnection(url: URL): URLConnection = sandbox.open(url)
                         override fun openConnection(url: URL, proxy: Proxy): URLConnection = sandbox.open(url)
                     } else null
+                }
+                // Resolve sandboxed cloud hosts offline to TEST-NET-2 (198.51.100.1) so AiEndpointPolicy passes without live DNS.
+                AiSafeTransport.installSandboxDnsResolver { host ->
+                    if (host == "127.0.0.1" || host == "localhost") arrayOf(InetAddress.getByAddress(host, byteArrayOf(127, 0, 0, 1)))
+                    else arrayOf(InetAddress.getByAddress(host, byteArrayOf(198.toByte(), 51, 100, 1)))
                 }
                 installed = sandbox
                 return sandbox

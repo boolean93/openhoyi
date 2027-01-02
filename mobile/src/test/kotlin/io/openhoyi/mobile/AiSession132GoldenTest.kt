@@ -34,4 +34,173 @@ class AiSession132GoldenTest {
         assertEquals(legacy.usage,migrated.usage);assertTrue(migrated.inactive.isEmpty());assertTrue(migrated.ocr.isEmpty())
         assertTrue(AiContextPolicy.matches(migrated.protocol,migrated.lines))
     }
+
+    @Test fun addingEditingDeletingOtherProvidersNeverMutatesLegacyDeepSeekKeyEpochOrSession() {
+        var dsSealed: String? = null
+        var dsEpoch: String? = null // Pre-epoch legacy user (no stored epoch -> LEGACY fallback)
+        val dsStorage = object : AiCiphertextStorage {
+            override fun contains() = dsSealed != null
+            override fun read() = dsSealed
+            override fun credentialEpoch() = AiCredentialEpochPolicy.resolve(dsEpoch)
+            override fun write(ciphertext: String?): Boolean {
+                dsEpoch = java.util.UUID.randomUUID().toString()
+                dsSealed = ciphertext
+                return true
+            }
+        }
+        val otherSealed = mutableMapOf<String, String>()
+        val otherEpochs = mutableMapOf<String, String>()
+        val otherStorage = object : AiProviderCiphertextStorage {
+            override fun contains(providerId: String) = providerId in otherSealed
+            override fun read(providerId: String) = otherSealed[providerId]
+            override fun write(providerId: String, ciphertext: String?): Boolean {
+                otherEpochs[providerId] = java.util.UUID.randomUUID().toString()
+                if (ciphertext == null) otherSealed.remove(providerId) else otherSealed[providerId] = ciphertext
+                return true
+            }
+            override fun readEpoch(providerId: String) = otherEpochs[providerId]
+            override fun ensureEpoch(providerId: String) = otherEpochs.getOrPut(providerId) { java.util.UUID.randomUUID().toString() }
+            override fun removeProvider(providerId: String): Boolean {
+                otherSealed.remove(providerId); otherEpochs.remove(providerId); return true
+            }
+        }
+        fun keySource(): AiKeySource {
+            var k: javax.crypto.SecretKey? = null
+            return object : AiKeySource {
+                override fun existing() = k
+                override fun create() = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { k = it }
+            }
+        }
+        val dsKeySource = keySource()
+        val otherKeySource = keySource()
+        // Simulate pre-epoch legacy DeepSeek ciphertext already saved before upgrade.
+        val legacyDsKey = "sk-legacy-deepseek-sentinel-001"
+        dsSealed = AiKeyCodec.encrypt(dsKeySource.create(), legacyDsKey)
+
+        val dsStore = AiKeyStore(dsStorage, dsKeySource)
+        val multi = AiProviderKeyStore(dsStore, otherStorage, otherKeySource)
+
+        assertEquals(AiKeyStatus.SAVED, multi.status(AiProviderCatalog.DEEPSEEK_ID))
+        assertEquals(AiCredentialEpochPolicy.LEGACY, multi.credentialEpoch(AiProviderCatalog.DEEPSEEK_ID))
+        assertEquals(legacyDsKey, multi.readForRequest(AiProviderCatalog.DEEPSEEK_ID))
+        val dsRevBefore = multi.revision(AiProviderCatalog.DEEPSEEK_ID)
+        val dsBlobBefore = dsSealed
+
+        // Add, rotate, and delete multiple third-party & custom providers.
+        assertTrue(multi.save(AiProviderCatalog.OPENAI_ID, "sk-openai-sentinel-002"))
+        assertTrue(multi.save(AiProviderCatalog.CLOUDFLARE_ID, "cf-token-sentinel-003"))
+        assertTrue(multi.save("custom-abc123", "custom-key-sentinel-004"))
+        assertEquals("sk-openai-sentinel-002", multi.readForRequest(AiProviderCatalog.OPENAI_ID))
+        assertEquals("cf-token-sentinel-003", multi.readForRequest(AiProviderCatalog.CLOUDFLARE_ID))
+        assertTrue(multi.delete(AiProviderCatalog.OPENAI_ID))
+        assertTrue(multi.removeCustomProvider("custom-abc123"))
+
+        // Legacy DeepSeek key, ciphertext, epoch, and revision remain 100% untouched.
+        assertEquals(dsBlobBefore, dsSealed)
+        assertEquals(AiCredentialEpochPolicy.LEGACY, multi.credentialEpoch(AiProviderCatalog.DEEPSEEK_ID))
+        assertEquals(dsRevBefore, multi.revision(AiProviderCatalog.DEEPSEEK_ID))
+        assertEquals(legacyDsKey, multi.readForRequest(AiProviderCatalog.DEEPSEEK_ID))
+
+        // Cross-provider AAD binding prevents swapping ciphertext between providers.
+        otherSealed["gemini"] = otherSealed.getValue(AiProviderCatalog.CLOUDFLARE_ID)
+        val swapFailure = runCatching { multi.readForRequest("gemini") }.exceptionOrNull() as AiFailure
+        assertEquals(AiProblem.KEY, swapFailure.problem)
+    }
+
+    @Test fun corruptCustomProviderSessionQuarantinesIsolatedWithoutAffectingDeepSeek() {
+        val dir = java.nio.file.Files.createTempDirectory("ai-session-isolation").toFile()
+        fun diskStorage(fileName: String) = object : AiSessionStorage {
+            private val target = java.io.File(dir, fileName)
+            override fun read(): ByteArray? = if (target.exists()) target.readBytes() else null
+            override fun write(bytes: ByteArray) { target.writeBytes(bytes) }
+            override fun preserveUnreadable(): Boolean {
+                val raw = read() ?: return false
+                java.io.File(dir, "${fileName}_quarantine").writeBytes(raw)
+                return true
+            }
+        }
+        try {
+            var sessionKey: javax.crypto.SecretKey? = null
+            val keys = object : AiKeySource {
+                override fun existing() = sessionKey
+                override fun create() = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { sessionKey = it }
+            }
+            val dsEpoch = "00000000-0000-0000-0000-000000000001"
+            val cfEpoch = "00000000-0000-0000-0000-000000000002"
+            val dsStore = AiSessionStore(diskStorage(AiSessionStore.fileNameForProvider(AiProviderCatalog.DEEPSEEK_ID)), keys, AiSessionCipher.DEFAULT_AAD)
+            val cfStore = AiSessionStore(diskStorage(AiSessionStore.fileNameForProvider(AiProviderCatalog.CLOUDFLARE_ID)), keys, AiSessionCipher.aadForProvider(AiProviderCatalog.CLOUDFLARE_ID))
+
+            assertSame(AiSessionLoad.Empty, dsStore.load(dsEpoch))
+            val dsLines = listOf(AiChatLine(true, "DeepSeek question"), AiChatLine(false, "DeepSeek answer"))
+            assertTrue(dsStore.save(AiSession(dsEpoch, dsLines, AiProtocolHistory.checked(AiContextPolicy.lines(dsLines)), "ds draft", AiUsageSnapshot())))
+
+            assertSame(AiSessionLoad.Empty, cfStore.load(cfEpoch))
+            val cfModel = "@cf/qwen/qwen3-30b-a3b-fp8"
+            val cfLines = listOf(AiChatLine(true, "CF question"), AiChatLine(false, "CF answer"))
+            val cfUsage = AiUsageSnapshot(schema = 2, models = listOf(AiModelUsage(cfModel, 1, 1, 50, 20)))
+            assertTrue(cfStore.save(AiSession(cfEpoch, cfLines, AiProtocolHistory.checked(AiContextPolicy.lines(cfLines), modelId = cfModel, allowCustomModel = true), "cf draft", cfUsage, providerId = AiProviderCatalog.CLOUDFLARE_ID)))
+
+            // Corrupt Cloudflare's session file directly on disk.
+            java.io.File(dir, AiSessionStore.fileNameForProvider(AiProviderCatalog.CLOUDFLARE_ID)).writeBytes(byteArrayOf(1, 9, 9, 9, 9))
+
+            // Cloudflare fails closed and requires recovery...
+            val cfReload = AiSessionStore(diskStorage(AiSessionStore.fileNameForProvider(AiProviderCatalog.CLOUDFLARE_ID)), keys, AiSessionCipher.aadForProvider(AiProviderCatalog.CLOUDFLARE_ID))
+            assertSame(AiSessionLoad.Unavailable, cfReload.load(cfEpoch))
+            assertTrue(cfReload.needsRecovery())
+
+            // ...while legacy DeepSeek session remains 100% readable and intact!
+            val dsReload = AiSessionStore(diskStorage(AiSessionStore.fileNameForProvider(AiProviderCatalog.DEEPSEEK_ID)), keys, AiSessionCipher.DEFAULT_AAD)
+            val dsReady = dsReload.load(dsEpoch) as AiSessionLoad.Ready
+            assertEquals("ds draft", dsReady.session.draft)
+            assertEquals(dsLines, dsReady.session.lines)
+            assertFalse(dsReload.needsRecovery())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun cloudflareModelUsageAndSessionSchema10SurviveRestartWithoutLockingWrites() {
+        val cfModel = "@cf/qwen/qwen3-30b-a3b-fp8"
+        val ledger = AiUsageLedger()
+        ledger.begin("r1", AiUsageKind.CHAT, cfModel)
+        ledger.finish("r1", AiReportedUsage(cfModel, 120, 45, 30, 90))
+        val encodedUsage = AiUsageCodec.encode(ledger.snapshot())
+        val decodedUsage = AiUsageCodec.decode(encodedUsage)
+        assertEquals(2, decodedUsage.schema)
+        assertEquals(cfModel, decodedUsage.models.single().model)
+        assertEquals(30L, decodedUsage.cacheHit)
+
+        // Legacy schema 1 usage still decodes cleanly and upgrades to schema 2 when a @cf model is added.
+        val legacyJson = """{"schema":1,"since":1794700800000,"incomplete":false,"searches":1,"searchNonempty":1,"searchEmpty":0,"searchFailed":0,"models":[{"model":"deepseek-flash","requests":2,"reported":2,"input":500,"output":100,"cacheHit":200,"cacheMiss":300,"cacheReported":1}]}"""
+        val restoredLedger = AiUsageLedger(AiUsageCodec.decode(legacyJson))
+        restoredLedger.begin("r2", AiUsageKind.CHAT, cfModel)
+        restoredLedger.finish("r2", AiReportedUsage(cfModel, 80, 15))
+        val combined = AiUsageCodec.decode(AiUsageCodec.encode(restoredLedger.snapshot()))
+        assertEquals(2, combined.schema)
+        assertEquals(setOf("deepseek-flash", cfModel), combined.models.map { it.model }.toSet())
+
+        // Overflow beyond 63 models buckets safely into "other" instead of throwing.
+        val bigLedger = AiUsageLedger()
+        for (i in 1..70) {
+            val id = "req-$i"
+            val m = "@cf/org/model-$i"
+            bigLedger.begin(id, AiUsageKind.CHAT, m)
+            bigLedger.finish(id, AiReportedUsage(m, 10, 5))
+        }
+        val bigSnap = AiUsageCodec.decode(AiUsageCodec.encode(bigLedger.snapshot()))
+        assertTrue(bigSnap.models.size <= 64)
+        assertTrue(bigSnap.models.any { it.model == "other" })
+
+        // Schema 10 session with multi-slot LRU inactive models round-trips cleanly.
+        val epoch = "00000000-0000-0000-0000-000000000009"
+        val base = AiSession(epoch, emptyList(), AiProtocolHistory.empty(cfModel, allowCustomModel = true), "cf draft", combined, providerId = AiProviderCatalog.CLOUDFLARE_ID)
+        val switched = AiModelSessions.switch(base, "@cf/zai-org/glm-4.7-flash", allowCustomModel = true)
+        val switchedAgain = AiModelSessions.switch(switched, "@cf/meta/llama-4-scout-17b-16e-instruct", allowCustomModel = true)
+        val decodedSession = AiSessionCodec.decode(AiSessionCodec.encode(switchedAgain))
+        assertEquals(AiProviderCatalog.CLOUDFLARE_ID, decodedSession.providerId)
+        assertEquals("@cf/meta/llama-4-scout-17b-16e-instruct", decodedSession.modelId)
+        assertEquals(2, decodedSession.inactive.size)
+        val back = AiModelSessions.switch(decodedSession, cfModel, allowCustomModel = true)
+        assertEquals("cf draft", back.draft)
+    }
 }

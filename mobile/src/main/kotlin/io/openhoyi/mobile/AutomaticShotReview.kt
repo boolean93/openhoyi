@@ -19,7 +19,14 @@ internal object ShotReviewWire {
             if (ShotHistory.isPassiveCurveId(entry.curveId) || entry.slot == ShotHistory.RIGHT_LEVER_SLOT) passiveConfirmed
             else entry.observedRunning && !appOutcomeUnknown
 
-    fun request(points: List<ShotPoint>, machineSeconds: Int?, language: AppLanguage): String? {
+    fun request(
+        points: List<ShotPoint>,
+        machineSeconds: Int?,
+        language: AppLanguage,
+        modelId: String = AiModelPolicy.FLASH,
+        protocol: AiWireProtocol = AiWireProtocol.DEEPSEEK_NATIVE,
+        useMaxCompletionTokens: Boolean = false,
+    ): String? {
         val brewing = points.filter { it.brewing == true }
         if (brewing.size < 2 || brewing.last().elapsedMs <= brewing.first().elapsedMs) return null
         val count = minOf(brewing.size, MAX_POINTS)
@@ -50,9 +57,11 @@ internal object ShotReviewWire {
             })
         }
         return buildJsonObject {
-            put("model", AiModelPolicy.FLASH)
-            put("max_tokens", 350)
-            put("thinking", buildJsonObject { put("type", "disabled") })
+            put("model", modelId)
+            if (useMaxCompletionTokens) put("max_completion_tokens", 350) else put("max_tokens", 350)
+            if (protocol == AiWireProtocol.DEEPSEEK_NATIVE) {
+                put("thinking", buildJsonObject { put("type", "disabled") })
+            }
             put("messages", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "system")
@@ -88,14 +97,29 @@ internal object ShotReviewWire {
     suspend fun send(transport: AiSafeTransport, request: String): String =
         transport.post("chat/completions", request, String::class, String::class, emptyMap(), emptyMap())
 
+    internal fun stripMarkdownJsonFence(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("```")) return trimmed
+        val firstNewline = trimmed.indexOf('\n')
+        if (firstNewline < 0) return trimmed
+        val header = trimmed.substring(3, firstNewline).trim().lowercase()
+        if (header.isNotEmpty() && header != "json") return trimmed
+        val body = trimmed.substring(firstNewline + 1)
+        val closing = body.lastIndexOf("```")
+        if (closing < 0 || body.substring(closing + 3).isNotBlank()) return trimmed
+        return body.substring(0, closing).trim()
+    }
+
     fun answer(raw: String): String? = runCatching {
         val choice = Json.parseToJsonElement(raw).jsonObject["choices"]?.jsonArray?.singleOrNull()?.jsonObject
             ?: return null
-        if (choice["finish_reason"] != JsonPrimitive("stop")) return null
+        val finishReason = (choice["finish_reason"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (finishReason != "stop" && finishReason != "end_turn") return null
         val message = choice["message"]?.jsonObject ?: return null
         if ((message["tool_calls"] as? JsonArray)?.isNotEmpty() == true) return null
         val text = (message["content"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-        val slots = Json.parseToJsonElement(text) as? JsonObject ?: return null
+        val jsonText = stripMarkdownJsonFence(text)
+        val slots = Json.parseToJsonElement(jsonText) as? JsonObject ?: return null
         if (slots.keys != reviewSlots.toSet()) return null
         val lines = reviewSlots.map { slot ->
             val value = (slots[slot] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
@@ -109,7 +133,15 @@ internal object ShotReviewWire {
 
 internal enum class ShotReviewStatus { PENDING, READY, FAILED, UNKNOWN }
 internal data class ShotReviewResult(val status: ShotReviewStatus, val text: String? = null)
-internal data class ShotReviewConfig(val consentRevision: Long, val keyRevision: Long, val language: AppLanguage)
+internal data class ShotReviewConfig(
+    val consentRevision: Long,
+    val keyRevision: Long,
+    val language: AppLanguage,
+    val providerId: String = AiProviderCatalog.DEEPSEEK_ID,
+    val modelId: String = AiModelPolicy.FLASH,
+    val protocol: AiWireProtocol = AiWireProtocol.DEEPSEEK_NATIVE,
+    val useMaxCompletionTokens: Boolean = false,
+)
 
 internal interface ShotReviewLedger {
     /** Synchronously persists the attempt fence before the HTTP boundary. */
@@ -144,7 +176,7 @@ internal class AutomaticShotReview(
             var reserved = false
             var outcome = ShotReviewResult(ShotReviewStatus.UNKNOWN)
             try {
-                val request = ShotReviewWire.request(points, machineSeconds, config.language) ?: return@launch
+                val request = ShotReviewWire.request(points, machineSeconds, config.language, config.modelId, config.protocol, config.useMaxCompletionTokens) ?: return@launch
                 if (!current(config) || !ledger.reserve(id)) return@launch
                 reserved = true
                 signal()

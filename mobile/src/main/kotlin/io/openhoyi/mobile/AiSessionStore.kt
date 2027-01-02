@@ -23,11 +23,12 @@ internal data class AiSavedComposer(val text: String, val attachments: List<AiAt
 internal class AiSession(val epoch: String, val lines: List<AiChatLine>, val protocol: AiProtocolHistory,
     val draft: String, val usage: AiUsageSnapshot, val draftAttachments: List<AiAttachment> = emptyList(),
     val inactive: List<AiSession> = emptyList(), val ocr: List<AiOcrRecord> = emptyList(),
-    val unfinished: AiUnfinishedTurn? = null, val otherDraft: AiSavedComposer? = null) {
+    val unfinished: AiUnfinishedTurn? = null, val otherDraft: AiSavedComposer? = null,
+    val providerId: String? = null) {
     val modelId get() = protocol.modelId
-    fun withUsage(next: AiUsageSnapshot) = AiSession(epoch, lines, protocol, draft, next, draftAttachments, inactive, ocr, unfinished, otherDraft)
+    fun withUsage(next: AiUsageSnapshot) = AiSession(epoch, lines, protocol, draft, next, draftAttachments, inactive, ocr, unfinished, otherDraft, providerId)
     fun withWriteStarted() = AiSession(epoch, lines, protocol, draft, usage, draftAttachments, inactive, ocr,
-        requireNotNull(unfinished).copy(writeStarted = true), otherDraft)
+        requireNotNull(unfinished).copy(writeStarted = true), otherDraft, providerId)
     override fun toString() = "AiSession"
 }
 internal object AiSessionCodec {
@@ -50,20 +51,37 @@ internal object AiSessionCodec {
         decode(raw)
         return raw
     }
-    private fun encodeObject(s: AiSession): JsonObject = buildJsonObject {
+    private fun needsSchema10(s: AiSession): Boolean =
+        (s.providerId != null && s.providerId != AiProviderCatalog.DEEPSEEK_ID) ||
+            !AiModelPolicy.isBuiltInDeepSeek(s.modelId) ||
+            s.inactive.size > 1 ||
+            s.inactive.any { !AiModelPolicy.isBuiltInDeepSeek(it.modelId) || (it.providerId != null && it.providerId != AiProviderCatalog.DEEPSEEK_ID) } ||
+            s.usage.models.size > 16 ||
+            s.usage.models.any { it.model !in AiUsagePolicy.LEGACY_MODELS }
+
+    private fun encodeObject(s: AiSession, forceSchema10: Boolean = false): JsonObject = buildJsonObject {
+            val useSchema10 = forceSchema10 || needsSchema10(s)
             val hasActionCards = s.lines.any { it.actionCards.isNotEmpty() } ||
                 s.inactive.any { slot -> slot.lines.any { it.actionCards.isNotEmpty() } }
             val hasCompletion = s.lines.any { it.completionShotId != null } ||
                 s.inactive.any { slot -> slot.lines.any { it.completionShotId != null } }
             put("schema", when {
+                useSchema10 -> 10
                 hasActionCards -> 9
                 s.unfinished != null || s.otherDraft != null -> 8
                 hasCompletion -> 7
                 else -> 6
             })
+            if (useSchema10 && s.providerId != null) {
+                require(AiProviderCatalog.validProviderId(s.providerId))
+                put("providerId", s.providerId)
+            }
             put("model", s.modelId)
-            require(s.inactive.size <= 1 && s.inactive.all { it.inactive.isEmpty() && it.epoch == s.epoch && it.modelId != s.modelId })
-            put("inactive", JsonArray(s.inactive.map(::encodeObject))); put("ocr", AiOcrRecords.encode(s.ocr)); put("epoch", s.epoch); put("draft", s.draft)
+            val maxInactive = if (useSchema10) AiModelSessions.MAX_INACTIVE_SLOTS else 1
+            require(s.inactive.size <= maxInactive && s.inactive.all { it.inactive.isEmpty() && it.epoch == s.epoch && it.modelId != s.modelId })
+            require(s.inactive.map { it.modelId }.distinct().size == s.inactive.size)
+            put("inactive", JsonArray(s.inactive.map { encodeObject(it, forceSchema10 = useSchema10) }))
+            put("ocr", AiOcrRecords.encode(s.ocr)); put("epoch", s.epoch); put("draft", s.draft)
             put("draftAttachments", AiAttachmentConversation.encode(s.draftAttachments))
             put("hoyiScreenshotSourceId", JsonNull)
             s.unfinished?.let { turn ->
@@ -119,7 +137,7 @@ internal object AiSessionCodec {
     }
     private fun decodeObject(o: JsonObject, allowInactive: Boolean): AiSession {
         val schema = o.getValue("schema").jsonPrimitive.int
-        require(schema in 1..9)
+        require(schema in 1..10)
         val expected = buildSet {
             addAll(setOf("schema", "epoch", "draft", "lines", "protocol", "usage"))
             if (schema >= 2) add("context")
@@ -133,15 +151,24 @@ internal object AiSessionCodec {
                 if ("unfinished" in o) add("unfinished")
                 if ("otherDraft" in o) add("otherDraft")
             }
+            if (schema >= 10 && "providerId" in o) add("providerId")
         }
         require(o.keys == expected)
         fun string(obj: JsonObject, name: String) = (obj[name] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: error("Invalid session")
         val epoch = string(o, "epoch"); require(epoch.matches(Regex("[a-f0-9-]{36}")))
+        val providerId = if (schema >= 10 && "providerId" in o) {
+            string(o, "providerId").also { require(AiProviderCatalog.validProviderId(it)) }
+        } else null
         val modelId = if (schema >= 4) string(o, "model") else AiModelPolicy.FLASH
-        AiModelPolicy.known(modelId)
+        val allowCustomModel = schema >= 10
+        if (allowCustomModel) require(AiModelPolicy.validModelId(modelId)) else AiModelPolicy.known(modelId)
+        val maxInactive = if (allowInactive) (if (schema >= 10) AiModelSessions.MAX_INACTIVE_SLOTS else 1) else 0
         val inactive = if (schema >= 4) o.getValue("inactive").jsonArray.let { values ->
-            require(values.size <= if (allowInactive) 1 else 0)
-            values.map { decodeObject(it.jsonObject, false) }.also { slots -> require(slots.all { it.epoch == epoch && it.modelId != modelId }) }
+            require(values.size <= maxInactive)
+            values.map { decodeObject(it.jsonObject, false) }.also { slots ->
+                require(slots.all { it.epoch == epoch && it.modelId != modelId })
+                require(slots.map { it.modelId }.distinct().size == slots.size)
+            }
         } else emptyList()
         val draft = string(o, "draft"); require(draft.length <= AiChatPolicy.INPUT_CHARS)
         val lines = o.getValue("lines").jsonArray.map { element ->
@@ -180,7 +207,8 @@ internal object AiSessionCodec {
             summary = context?.get("summary")?.takeUnless { it == JsonNull }?.let { (it as JsonPrimitive).also { p -> require(p.isString) }.content },
             coveredLines = context?.get("coveredLines")?.jsonPrimitive?.int ?: 0,
             reportedInput = context?.get("reportedInput")?.takeUnless { it == JsonNull }?.jsonPrimitive?.long,
-            reportedOutput = context?.get("reportedOutput")?.jsonPrimitive?.long ?: 0, modelId = modelId)
+            reportedOutput = context?.get("reportedOutput")?.jsonPrimitive?.long ?: 0,
+            modelId = modelId, allowCustomModel = allowCustomModel)
         require(AiContextPolicy.matches(protocol, lines))
         val usage = o.getValue("usage").jsonObject
         require(usage.keys == setOf("schema", "since", "incomplete", "searches", "searchNonempty", "searchEmpty", "searchFailed", "models"))
@@ -213,7 +241,7 @@ internal object AiSessionCodec {
             AiSavedComposer(text, attachments)
         }
         return AiSession(epoch, lines, protocol, draft, AiUsageCodec.decode(usage.toString()), draftAttachments, inactive,
-            if (schema >= 4) AiOcrRecords.decode(o["ocr"]) else emptyList(), unfinished, otherDraft)
+            if (schema >= 4) AiOcrRecords.decode(o["ocr"]) else emptyList(), unfinished, otherDraft, providerId = providerId)
     }
 }
 internal interface AiSessionStorage {
@@ -226,15 +254,19 @@ internal interface AiSessionStorage {
     fun preserveUnreadable(): Boolean = false
 }
 internal object AiSessionCipher {
-    private val aad = "openhoyi:ai-session:v1".toByteArray(Charsets.UTF_8)
-    fun encrypt(key: SecretKey, plain: ByteArray): ByteArray {
+    internal val DEFAULT_AAD = "openhoyi:ai-session:v1".toByteArray(Charsets.UTF_8)
+    fun aadForProvider(providerId: String?): ByteArray =
+        if (providerId == null || providerId == AiProviderCatalog.DEEPSEEK_ID) DEFAULT_AAD
+        else "openhoyi:ai-session:v1:${AiProviderCatalog.sanitizeProviderIdForFile(providerId)}".toByteArray(Charsets.UTF_8)
+
+    fun encrypt(key: SecretKey, plain: ByteArray, aad: ByteArray = DEFAULT_AAD): ByteArray {
         require(plain.size <= AiSessionCodec.MAX_BYTES)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key); cipher.updateAAD(aad)
         require(cipher.iv.size == 12)
         return byteArrayOf(1) + cipher.iv + cipher.doFinal(plain)
     }
-    fun decrypt(key: SecretKey, bytes: ByteArray): ByteArray {
+    fun decrypt(key: SecretKey, bytes: ByteArray, aad: ByteArray = DEFAULT_AAD): ByteArray {
         require(bytes.size in 29..AiSessionCodec.MAX_BYTES + 29 && bytes[0] == 1.toByte())
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes.copyOfRange(1, 13)))
@@ -248,7 +280,11 @@ internal sealed class AiSessionLoad {
     class Ready(val session: AiSession) : AiSessionLoad()
 }
 /** A failed load fences writes. Only an explicit new conversation can replace unreadable data. */
-internal class AiSessionStore(private val storage: AiSessionStorage, private val keys: AiKeySource) {
+internal class AiSessionStore(
+    private val storage: AiSessionStorage,
+    private val keys: AiKeySource,
+    private val aad: ByteArray = AiSessionCipher.DEFAULT_AAD,
+) {
     constructor(context: Context) : this(AndroidAiSessionStorage(context), AndroidAiKeySource("io.openhoyi.mobile.ai_session.v1"))
     private var writable = false
     @Synchronized fun needsRecovery(): Boolean = !writable
@@ -258,7 +294,7 @@ internal class AiSessionStore(private val storage: AiSessionStorage, private val
         val bytes = storage.read(); hasBytes = bytes != null
         if (bytes == null) { writable = true; AiSessionLoad.Empty }
         else {
-            val plain = AiSessionCipher.decrypt(keys.existing() ?: error("Missing session key"), bytes)
+            val plain = AiSessionCipher.decrypt(keys.existing() ?: error("Missing session key"), bytes, aad)
             val session = try { AiSessionCodec.decode(plain) } finally { plain.fill(0) }
             writable = true
             if (session.epoch == epoch) AiSessionLoad.Ready(session) else AiSessionLoad.Empty
@@ -271,7 +307,7 @@ internal class AiSessionStore(private val storage: AiSessionStorage, private val
             try {
                 // Existing ciphertext never licenses silently creating a missing alias.
                 val key = keys.existing() ?: if (!hasBytes) keys.create() else error("Missing session key")
-                storage.write(AiSessionCipher.encrypt(key, plain))
+                storage.write(AiSessionCipher.encrypt(key, plain, aad))
             } finally { plain.fill(0) }
             hasBytes = true; writable = true
         }.isSuccess
@@ -285,18 +321,44 @@ internal class AiSessionStore(private val storage: AiSessionStorage, private val
                 // No alias creation and no active-file write before verified preservation.
                 check(storage.preserveUnreadable())
                 val key = keys.existing() ?: keys.create()
-                storage.write(AiSessionCipher.encrypt(key, plain))
+                storage.write(AiSessionCipher.encrypt(key, plain, aad))
             } finally { plain.fill(0) }
             hasBytes = true; writable = true
         }.isSuccess
     }
+
+    companion object {
+        fun fileNameForProvider(providerId: String): String =
+            if (providerId == AiProviderCatalog.DEEPSEEK_ID) "ai_current_session_v1"
+            else "ai_session_p_${AiProviderCatalog.sanitizeProviderIdForFile(providerId)}_v1"
+
+        fun forProvider(context: Context, providerId: String): AiSessionStore {
+            if (providerId == AiProviderCatalog.DEEPSEEK_ID) return AiSessionStore(context)
+            return AiSessionStore(
+                storage = AndroidAiSessionStorage(context.applicationContext.noBackupFilesDir, fileNameForProvider(providerId)),
+                keys = AndroidAiKeySource("io.openhoyi.mobile.ai_session.v1"),
+                aad = AiSessionCipher.aadForProvider(providerId),
+            )
+        }
+
+        fun deleteProviderSession(context: Context, providerId: String) {
+            require(providerId != AiProviderCatalog.DEEPSEEK_ID) { "Never delete legacy DeepSeek session via custom provider removal" }
+            val dir = context.applicationContext.noBackupFilesDir
+            val name = fileNameForProvider(providerId)
+            runCatching { File(dir, name).delete() }
+            runCatching { File(dir, "$name.bak").delete() }
+        }
+    }
 }
-internal class AndroidAiSessionStorage(private val directory: File) : AiSessionStorage {
+internal class AndroidAiSessionStorage(
+    private val directory: File,
+    private val fileName: String = "ai_current_session_v1",
+) : AiSessionStorage {
     constructor(context: Context) : this(context.applicationContext.noBackupFilesDir)
-    private val file by lazy { AtomicFile(File(directory, "ai_current_session_v1")) }
+    private val file by lazy { AtomicFile(File(directory, fileName)) }
     override fun preserveUnreadable(): Boolean = runCatching {
         val bytes = read() ?: return false
-        val archive = AtomicFile(File(directory, "ai_session_quarantine_" + java.util.UUID.randomUUID()))
+        val archive = AtomicFile(File(directory, "${fileName}_quarantine_" + java.util.UUID.randomUUID()))
         val stream = archive.startWrite()
         try { stream.write(bytes); stream.fd.sync(); archive.finishWrite(stream) }
         catch (e: Exception) { archive.failWrite(stream); throw e }

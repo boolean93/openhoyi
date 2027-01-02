@@ -51,12 +51,12 @@ class AiUsageTest {
         ledger.finish("1", AiReportedUsage("deepseek-v4-pro", 10, 2)); ledger.finish("2")
         assertEquals(2L, ledger.snapshot().models.sumOf { it.requests })
         assertEquals(1L, ledger.snapshot().unknownChat)
-        assertNull(AiUsagePolicy.model("secret\nhello")); assertNull(AiUsagePolicy.model("x".repeat(81)))
+        assertNull(AiUsagePolicy.model("secret\nhello")); assertNull(AiUsagePolicy.model("x".repeat(129)))
     }
     @Test fun codecRoundTripsOnlyCountersAndRejectsFutureOrCorruptState() {
         val value = AiUsageSnapshot(models = listOf(AiModelUsage("deepseek-flash", 2, 1, 100, 10)), searches = 1)
         assertEquals(value, AiUsageCodec.decode(AiUsageCodec.encode(value)))
-        assertTrue(runCatching { AiUsageCodec.decode(AiUsageCodec.encode(value).replace("\"schema\":1", "\"schema\":2")) }.isFailure)
+        assertTrue(runCatching { AiUsageCodec.decode(AiUsageCodec.encode(value).replace("\"schema\":1", "\"schema\":3")) }.isFailure)
         assertTrue(runCatching { AiUsageCodec.decode("{}") }.isFailure)
         assertFalse(AiUsageCodec.encode(value).contains("query"))
     }

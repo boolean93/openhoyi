@@ -13,11 +13,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal class AppShotReview(private val context: Context) {
     private val key = AiKeyStore(context)
+    private val providerKeys = AiProviderKeyStore(context)
+    private val registry get() = AiProviderRegistry.get(context)
     private val settings = context.getSharedPreferences("ai_automatic_shot_review_setting_v1", Context.MODE_PRIVATE)
     private val grant = AndroidShotReviewGrant()
     private val preferences = ShotReviewPreferences(
-        loadEpoch = { settings.getString("authorized_deepseek_epoch", null) },
-        persistEpoch = { epoch -> settings.edit().putString("authorized_deepseek_epoch", epoch).commit() },
+        loadEpoch = { loadAuthorizedToken() },
+        persistEpoch = { token -> persistAuthorizedToken(token) },
         grantExists = grant::exists,
         revokeGrant = grant::revoke,
         createGrant = grant::create,
@@ -42,7 +44,42 @@ internal class AppShotReview(private val context: Context) {
             )
         })
     }
-    init { key.observeMutation(::cancelTransport) }
+    init {
+        providerKeys.observeAnyMutation(::cancelTransport)
+    }
+
+    private fun loadAuthorizedToken(): String? {
+        val customPid = settings.getString("authorized_provider_id", null)
+        val customEpoch = settings.getString("authorized_provider_epoch", null)
+        if (!customPid.isNullOrBlank() && !customEpoch.isNullOrBlank()) {
+            return "$customPid|$customEpoch"
+        }
+        // Legacy DeepSeek users seamlessly inherit authorized_deepseek_epoch untouched.
+        return settings.getString("authorized_deepseek_epoch", null)?.let { "${AiProviderCatalog.DEEPSEEK_ID}|$it" }
+    }
+
+    private fun persistAuthorizedToken(token: String?): Boolean {
+        val editor = settings.edit()
+        if (token == null) {
+            editor.putString("authorized_deepseek_epoch", null)
+            editor.remove("authorized_provider_id")
+            editor.remove("authorized_provider_epoch")
+            return editor.commit()
+        }
+        val sep = token.indexOf('|')
+        val pid = if (sep > 0) token.substring(0, sep) else AiProviderCatalog.DEEPSEEK_ID
+        val epoch = if (sep > 0) token.substring(sep + 1) else token
+        if (pid == AiProviderCatalog.DEEPSEEK_ID) {
+            editor.putString("authorized_deepseek_epoch", epoch)
+            editor.remove("authorized_provider_id")
+            editor.remove("authorized_provider_epoch")
+        } else {
+            editor.putString("authorized_provider_id", pid)
+            editor.putString("authorized_provider_epoch", epoch)
+            editor.putString("authorized_deepseek_epoch", null)
+        }
+        return editor.commit()
+    }
 
     @Volatile private var ready = false
     fun warmup() {
@@ -50,34 +87,85 @@ internal class AppShotReview(private val context: Context) {
         ready = true
     }
 
-    fun enabled(): Boolean = preferences.revision(key.credentialEpoch()) != null && key.hasSavedValue()
+    fun binding(): AiProviderModelRef = registry.autoShotReviewBinding()
+
+    fun boundProvider(): AiProviderConfig? = registry.resolveProvider(binding().providerId)
+
+    fun isBindingReady(): Boolean {
+        val ref = binding()
+        val provider = registry.resolveProvider(ref.providerId) ?: return false
+        return registry.isConfigured(provider, providerKeys) && provider.models.any { it.id == ref.modelId }
+    }
+
+    private fun currentBoundToken(providerId: String): String? {
+        val provider = registry.resolveProvider(providerId) ?: return null
+        if (!registry.isConfigured(provider, providerKeys)) return null
+        val epoch = providerKeys.credentialEpoch(providerId, createIfMissing = provider.authMode == AiAuthMode.OPTIONAL_BEARER) ?: return null
+        return "$providerId|$epoch"
+    }
+
+    fun enabled(): Boolean {
+        val ref = binding()
+        val token = currentBoundToken(ref.providerId) ?: return false
+        return preferences.revision(token) != null
+    }
+
+    fun bindingUnavailable(): Boolean {
+        if (!grant.exists()) return false
+        val stored = loadAuthorizedToken() ?: return false
+        val storedPid = stored.substringBefore('|')
+        val ref = binding()
+        if (storedPid != ref.providerId) return true
+        return !isBindingReady()
+    }
 
     val revocationUnconfirmed: Boolean get() = preferences.revocationUnconfirmed
 
     private fun withAuthorization(cfg: ShotReviewConfig, action: () -> Unit): Boolean =
-        key.publishForRevision(cfg.keyRevision) { epoch ->
-            preferences.publishForRevision(epoch, cfg.consentRevision, action)
+        providerKeys.publishForRevision(cfg.providerId, cfg.keyRevision) { epoch ->
+            preferences.publishForRevision("${cfg.providerId}|$epoch", cfg.consentRevision, action)
         }
 
-    fun setEnabled(enabled: Boolean): Boolean {
+    fun setEnabled(enabled: Boolean, targetBinding: AiProviderModelRef? = null): Boolean {
         if (!enabled) return preferences.set(null).also { cancelTransport() }
-        val snapshot = key.revision()
-        if (key.status() != AiKeyStatus.SAVED) return false
-        return key.publishForRevision(snapshot, preferences::set)
+        val ref = targetBinding ?: binding()
+        val provider = registry.resolveProvider(ref.providerId) ?: return false
+        if (!registry.isConfigured(provider, providerKeys)) return false
+        if (targetBinding != null && !registry.setAutoShotReviewBinding(targetBinding)) return false
+        val snapshot = providerKeys.revision(provider.id)
+        return providerKeys.publishForRevision(provider.id, snapshot) { epoch ->
+            preferences.set("${provider.id}|$epoch")
+        }
     }
 
     fun config(language: AppLanguage): ShotReviewConfig? {
         // The Mock never contacts a live provider, even with a key explicitly saved.
         if (BuildConfig.MOCK_MODE || !ready) return null
-        val keyRevision = key.revision()
-        if (!key.hasSavedValue()) return null
-        val allowed = preferences.enabledRevision() ?: return null
-        return ShotReviewConfig(allowed, keyRevision, language)
+        val ref = binding()
+        val provider = registry.resolveProvider(ref.providerId) ?: return null
+        if (!registry.isConfigured(provider, providerKeys)) return null
+        val keyRevision = providerKeys.revision(provider.id)
+        val token = currentBoundToken(provider.id) ?: return null
+        val allowed = preferences.revision(token) ?: return null
+        val model = provider.resolveModel(ref.modelId)
+        return ShotReviewConfig(
+            consentRevision = allowed,
+            keyRevision = keyRevision,
+            language = language,
+            providerId = provider.id,
+            modelId = model.id,
+            protocol = provider.protocol,
+            useMaxCompletionTokens = model.useMaxCompletionTokens,
+        )
     }
 
-    private fun current(cfg: ShotReviewConfig): Boolean =
-        key.revision() == cfg.keyRevision && key.hasSavedValue() &&
-            preferences.revision(key.credentialEpoch()) == cfg.consentRevision
+    private fun current(cfg: ShotReviewConfig): Boolean {
+        val provider = registry.resolveProvider(cfg.providerId) ?: return false
+        if (!registry.isConfigured(provider, providerKeys)) return false
+        val token = currentBoundToken(cfg.providerId) ?: return false
+        return providerKeys.revision(cfg.providerId) == cfg.keyRevision &&
+            preferences.revision(token) == cfg.consentRevision
+    }
 
     fun updateRetained(ids: Set<String>) {
         if (!ready) return
@@ -91,9 +179,16 @@ internal class AppShotReview(private val context: Context) {
 
     private suspend fun send(cfg: ShotReviewConfig, request: String): String {
         if (!runCatching(grant::exists).getOrDefault(false)) throw AiFailure(AiProblem.KEY)
-        val transport = AiSafeTransport(key = { key.readForRequest(cfg.keyRevision) },
-            keyStillCurrent = { current(cfg) }, budget = AiRequestBudget(), maxResponseBytes = 32_768,
-            sendPermit = { withAuthorization(cfg) {} })
+        val provider = registry.resolveProvider(cfg.providerId) ?: throw AiFailure(AiProblem.KEY)
+        val allowOptional = provider.authMode == AiAuthMode.OPTIONAL_BEARER
+        val transport = AiSafeTransport(
+            key = { providerKeys.readForRequest(provider.id, cfg.keyRevision, allowMissing = allowOptional) },
+            keyStillCurrent = { current(cfg) },
+            budget = AiRequestBudget(),
+            maxResponseBytes = 32_768,
+            sendPermit = { withAuthorization(cfg) {} },
+            endpointConfig = AiTransportEndpoint.fromProvider(provider),
+        )
         transports[transport] = cfg
         try {
             // No retryState, model tools, or web search. Same allow-listed endpoint as manual chat.

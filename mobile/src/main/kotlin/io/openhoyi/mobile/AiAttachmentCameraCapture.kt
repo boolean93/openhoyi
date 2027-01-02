@@ -32,9 +32,10 @@ internal object AiAttachmentCameraPolicy {
         modelId: String,
         existingCount: Int,
         hasEpoch: Boolean,
+        modelSupportsImages: Boolean = AiModelPolicy.known(modelId).images,
     ): Gate = when {
         busy || attachmentBusy || dialogOpen -> Gate.IGNORE
-        !AiModelPolicy.known(modelId).images -> Gate.MODEL_UNSUPPORTED
+        !modelSupportsImages -> Gate.MODEL_UNSUPPORTED
         existingCount >= AiAttachmentPolicy.MAX_COUNT -> Gate.LIMIT_REACHED
         !hasEpoch -> Gate.SESSION_UNAVAILABLE
         else -> Gate.READY

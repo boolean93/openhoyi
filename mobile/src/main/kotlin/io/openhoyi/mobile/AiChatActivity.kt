@@ -61,6 +61,7 @@ import kotlin.coroutines.resumeWithException
 /** Visible state is retained for configuration changes; disk persistence is separately encrypted. */
 internal class AiChatViewState : ViewModel() {
     val lines = mutableListOf<AiChatLine>()
+    var providerId: String = AiProviderCatalog.DEEPSEEK_ID
     var usage = AiUsageLedger()
     var protocol = AiProtocolHistory.empty()
     val compactionCooldown = AiCompactionCooldown()
@@ -87,12 +88,24 @@ internal class AiChatViewState : ViewModel() {
     var failureAttemptId: String? = null
     var failureNotice = 0
     var notice = 0
+    var actionBanner: AiActionBanner? = null
     var selectedTemplateId: String? = null
     val committedActionFingerprints = mutableSetOf<String>()
     val undoneActionFingerprints = mutableSetOf<String>()
     val actionUndoTokens = mutableMapOf<String, AiActionUndoToken>()
-    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; compactionCooldown.clear(); usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); committedActionFingerprints.clear(); undoneActionFingerprints.clear(); actionUndoTokens.clear(); submission.clear(); unfinished = null; otherDraft = null; selectedTemplateId = null; selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
-    fun clear() { clearCurrent(); inactive.clear(); protocol = AiProtocolHistory.empty() }
+    fun clearCurrent() {
+        val allowCustom = providerId != AiProviderCatalog.DEEPSEEK_ID || !AiModelPolicy.isBuiltInDeepSeek(protocol.modelId)
+        ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; compactionCooldown.clear()
+        usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId, allowCustomModel = allowCustom)
+        lines.clear(); committedActionFingerprints.clear(); undoneActionFingerprints.clear(); actionUndoTokens.clear()
+        submission.clear(); unfinished = null; otherDraft = null; selectedTemplateId = null
+        selectionStart = 0; selectionEnd = 0; notice = 0; actionBanner = null; diagnostic = null; failureAttemptId = null; failureNotice = 0
+    }
+    fun clear(targetProviderId: String = providerId, targetModelId: String = AiModelPolicy.FLASH) {
+        providerId = targetProviderId
+        val allowCustom = targetProviderId != AiProviderCatalog.DEEPSEEK_ID || !AiModelPolicy.isBuiltInDeepSeek(targetModelId)
+        clearCurrent(); inactive.clear(); protocol = AiProtocolHistory.empty(targetModelId, allowCustomModel = allowCustom)
+    }
     override fun onCleared() = clear()
 }
 
@@ -135,7 +148,29 @@ class AiChatActivity : ThemedActivity() {
     private var streamPreview = AiStreamPreview()
     private var request: Job? = null
     private var draftSave: Job? = null
-    private val sessionStore by lazy { AiSessionStore(this) }
+    private val registry by lazy { AiProviderRegistry.get(this) }
+    private val providerKeys by lazy { AiProviderKeyStore(this) }
+    private var activeSessionStore: AiSessionStore? = null
+    private var activeSessionStoreProviderId: String? = null
+    private fun sessionStore(): AiSessionStore {
+        val pid = memory.providerId
+        val existing = activeSessionStore
+        if (existing != null && activeSessionStoreProviderId == pid) return existing
+        return AiSessionStore.forProvider(this, pid).also {
+            activeSessionStore = it
+            activeSessionStoreProviderId = pid
+        }
+    }
+    private fun currentProvider(): AiProviderConfig =
+        registry.resolveProvider(memory.providerId) ?: registry.activeProvider(providerKeys)
+    private fun currentModelConfig(): AiProviderModel =
+        currentProvider().resolveModel(memory.protocol.modelId)
+    private fun currentKeyRevision(): Long = providerKeys.revision(memory.providerId)
+    private fun currentCredentialEpoch(createIfMissing: Boolean = false): String? {
+        val provider = currentProvider()
+        return providerKeys.credentialEpoch(provider.id, createIfMissing = createIfMissing || provider.authMode == AiAuthMode.OPTIONAL_BEARER)
+    }
+    private var switcherDialog: android.app.Dialog? = null
     private var sessionLoaded = false
     private val sessionLock = Any()
     private class QuestionWrite { var started = false; var closed = false }
@@ -165,7 +200,7 @@ class AiChatActivity : ThemedActivity() {
     private val curveSession = java.util.UUID.randomUUID().toString()
     private var curveCoordinator: AiCurveWriteCoordinator? = null
     private var actionCoordinator: AiActionProposalCoordinator? = null
-    private fun curveEpoch(revision: Long = AiKeyStore(this).revision()) =
+    private fun curveEpoch(revision: Long = currentKeyRevision()) =
         AiCurveWriteCoordinator.Epoch("$curveSession:${memory.contextGeneration}", revision)
     private fun cancelCurveProposal() {
         curveCoordinator?.cancel()
@@ -248,14 +283,22 @@ class AiChatActivity : ThemedActivity() {
         setContentView(presentation.root)
         render()
         if (memory.focused) input.requestFocus()
-        stopKeyObserver = AiKeyStore(this).observeMutation {
+        stopKeyObserver = providerKeys.observeAnyMutation {
             scope.launch {
-                cancelOcr(false); stop(); clearStreamPreview(); memory.clear(); input.text.clear()
-                memory.credentialEpoch = AiKeyStore(this@AiChatActivity).credentialEpoch()
-                sessionLoaded = false
-                loadSessionFence()
-                configureUsage()
-                memory.keyRevision = AiKeyStore(this@AiChatActivity).revision(); render()
+                val activeRev = currentKeyRevision()
+                // Only reset active chat when the currently active provider's own credential changed.
+                if (memory.keyRevision != null && memory.keyRevision != activeRev) {
+                    val provider = currentProvider()
+                    val defaultModel = registry.selectedModelId(provider)
+                    cancelOcr(false); stop(); clearStreamPreview()
+                    memory.clear(provider.id, defaultModel); input.text.clear()
+                    memory.credentialEpoch = currentCredentialEpoch()
+                    activeSessionStore = null; sessionLoaded = false
+                    loadSessionFence()
+                    configureUsage()
+                    memory.keyRevision = activeRev
+                }
+                render()
             }
         }
         stickToBottomOnEntry = AiChatScrollPolicy.shouldScrollToLatestOnEntry(
@@ -291,13 +334,21 @@ class AiChatActivity : ThemedActivity() {
     }
     override fun onStart() {
         super.onStart()
-        val revision = AiKeyStore(this).revision()
-        if (memory.keyRevision != null && memory.keyRevision != revision) {
-            cancelOcr(false); stop(); clearStreamPreview(); memory.clear(); input.text.clear()
-            memory.credentialEpoch = AiKeyStore(this).credentialEpoch()
-            sessionLoaded = false; loadSessionFence(); configureUsage(); render()
+        registry.invalidateCache()
+        val desiredProvider = registry.activeProvider(providerKeys)
+        val desiredModelId = registry.selectedModelId(desiredProvider)
+        if (desiredProvider.id != memory.providerId) {
+            switchToProviderModel(desiredProvider, desiredProvider.resolveModel(desiredModelId), persistCurrent = false)
+        } else {
+            val revision = currentKeyRevision()
+            if (memory.keyRevision != null && memory.keyRevision != revision) {
+                cancelOcr(false); stop(); clearStreamPreview()
+                memory.clear(desiredProvider.id, desiredModelId); input.text.clear()
+                memory.credentialEpoch = currentCredentialEpoch()
+                activeSessionStore = null; sessionLoaded = false; loadSessionFence(); configureUsage(); render()
+            }
+            memory.keyRevision = revision
         }
-        memory.keyRevision = revision
         if (consented()) binding.start()
     }
     override fun onNewIntent(intent: Intent) {
@@ -339,15 +390,22 @@ class AiChatActivity : ThemedActivity() {
     private fun restoreSession() {
         if (!memory.restored) {
             memory.restored = true
-            memory.credentialEpoch = AiKeyStore(this).credentialEpoch()
+            registry.invalidateCache()
+            val provider = registry.activeProvider(providerKeys)
+            val preferredModel = registry.selectedModelId(provider)
+            val allowCustom = provider.id != AiProviderCatalog.DEEPSEEK_ID || !AiModelPolicy.isBuiltInDeepSeek(preferredModel)
+            memory.providerId = provider.id
+            memory.protocol = AiProtocolHistory.empty(preferredModel, allowCustomModel = allowCustom)
+            memory.credentialEpoch = currentCredentialEpoch()
             val epoch = memory.credentialEpoch
             if (epoch == null) memory.notice = R.string.ai_session_unavailable
-            else when (val loaded = sessionStore.load(epoch)) {
+            else when (val loaded = sessionStore().load(epoch)) {
                 is AiSessionLoad.Ready -> {
                     val state = loaded.session
                     memory.ocr.addAll(state.ocr); memory.inactive.addAll(state.inactive); memory.lines.addAll(state.lines); memory.protocol = state.protocol
                     restoreComposer(state)
                     memory.usage = AiUsageLedger(state.usage)
+                    registry.setSelectedModel(provider.id, state.modelId)
                 }
                 AiSessionLoad.Unavailable -> memory.notice = R.string.ai_session_unavailable
                 AiSessionLoad.Empty -> Unit
@@ -369,12 +427,14 @@ class AiChatActivity : ThemedActivity() {
     private fun loadSessionFence() {
         if (sessionLoaded) return
         memory.credentialEpoch?.let {
-            if (sessionStore.load(it) == AiSessionLoad.Unavailable) memory.notice = R.string.ai_session_unavailable
+            if (sessionStore().load(it) == AiSessionLoad.Unavailable) memory.notice = R.string.ai_session_unavailable
             sessionLoaded = true
         }
     }
     private fun configureUsage() {
         val initial = memory.usage.snapshot()
+        val pid = memory.providerId
+        val store = sessionStore()
         val usageToken = synchronized(sessionLock) {
             sessionUsage = initial
             sessionBase = memory.credentialEpoch?.let { sessionRecord(it, initial) }
@@ -387,8 +447,8 @@ class AiChatActivity : ThemedActivity() {
                 else {
                     sessionUsage = next
                     val base = sessionBase
-                    val success = base != null && AiKeyStore(this).credentialEpoch() == base.epoch &&
-                        sessionStore.save(base.withUsage(next))
+                    val success = base != null && providerKeys.credentialEpoch(pid) == base.epoch &&
+                        store.save(base.withUsage(next))
                     if (!success) sessionUsage = next.copy(incomplete = true)
                     success
                 }
@@ -400,17 +460,21 @@ class AiChatActivity : ThemedActivity() {
     private fun sessionRecord(epoch: String, usage: AiUsageSnapshot): AiSession {
         // A completion review has its own question and never owns the ordinary composer attachments.
         val draftAttachments = if (memory.submission.pending == null) memory.attachments.toList() else emptyList()
+        val pid = memory.providerId.takeUnless { it == AiProviderCatalog.DEEPSEEK_ID }
         return AiSession(epoch, memory.lines.toList(), memory.protocol, memory.draft, usage,
             draftAttachments, memory.inactive.toList(), memory.ocr.toList(),
-            currentSubmission(questionWrite?.started == true) ?: memory.unfinished, memory.otherDraft)
+            currentSubmission(questionWrite?.started == true) ?: memory.unfinished, memory.otherDraft,
+            providerId = pid)
     }
     private fun persistSession(replacedUnfinished: List<AiAttachment> = emptyList()): Boolean {
         loadSessionFence()
         val epoch = memory.credentialEpoch
+        val pid = memory.providerId
+        val store = sessionStore()
         val saved = synchronized(sessionLock) {
             val state = epoch?.let { sessionRecord(it, sessionUsage) }
             state != null && AiSessionTransactions.commit(sessionLock, state,
-                save = { AiKeyStore(this).credentialEpoch() == epoch && sessionStore.save(it) },
+                save = { providerKeys.credentialEpoch(pid) == epoch && store.save(it) },
                 committed = { sessionBase = it })
         }
         if (!saved) {
@@ -424,10 +488,12 @@ class AiChatActivity : ThemedActivity() {
         cancelOcr()
         stop()
         val epoch = memory.credentialEpoch
+        val pid = memory.providerId
+        val store = sessionStore()
         if (epoch == null) { memory.notice = R.string.ai_session_unavailable; render(); return }
         // Recheck the current file/alias before a destructive new-chat choice, including late key loss.
-        synchronized(sessionLock) { sessionStore.load(epoch) }
-        if (!sessionStore.needsRecovery()) {
+        synchronized(sessionLock) { store.load(epoch) }
+        if (!store.needsRecovery()) {
             val oldAttachments = allAttachments()
             clearStreamPreview(); memory.clearCurrent(); configureUsage(); input.text.clear()
             if (persistSession()) removeUnreferenced(epoch, oldAttachments)
@@ -439,13 +505,15 @@ class AiChatActivity : ThemedActivity() {
             .setNegativeButton(R.string.ai_cancel, null)
             .setPositiveButton(R.string.ai_session_recovery_action) { _, _ ->
                 val saved = synchronized(sessionLock) {
-                    val epoch = memory.credentialEpoch
+                    val currentEpoch = memory.credentialEpoch
                     val initial = AiUsageSnapshot()
-                    val recovered = epoch != null && AiKeyStore(this).credentialEpoch() == epoch && sessionStore.recover(
-                        AiSession(epoch, emptyList(), AiProtocolHistory.empty(), "", initial))
+                    val defaultModel = registry.selectedModelId(currentProvider())
+                    val allowCustom = pid != AiProviderCatalog.DEEPSEEK_ID || !AiModelPolicy.isBuiltInDeepSeek(defaultModel)
+                    val recovered = currentEpoch != null && providerKeys.credentialEpoch(pid) == currentEpoch && store.recover(
+                        AiSession(currentEpoch, emptyList(), AiProtocolHistory.empty(defaultModel, allowCustomModel = allowCustom), "", initial, providerId = pid.takeUnless { it == AiProviderCatalog.DEEPSEEK_ID }))
                     if (recovered) {
                         clearStreamPreview()
-                        memory.clear(); memory.usage = AiUsageLedger(initial); configureUsage(); input.text.clear()
+                        memory.clear(pid, defaultModel); memory.usage = AiUsageLedger(initial); configureUsage(); input.text.clear()
                     }
                     recovered
                 }
@@ -465,10 +533,10 @@ class AiChatActivity : ThemedActivity() {
             removed.forEach { vault.remove(it) }
         }
     }
-    private fun consented() = getSharedPreferences("ai_consent", MODE_PRIVATE).getInt(AiConsentPolicy.VERSION_KEY, 0).let(AiConsentPolicy::accepts)
+    private fun consented() = AiConsentPolicy.isConsented(this, currentProvider())
     private fun showUsage() {
         if (usageDialog != null) return
-        AiUsageDialog.create(this, memory.usage.snapshot(), AiUsageStore.get(this).snapshot()).also { dialog ->
+        AiUsageDialog.create(this, memory.usage.snapshot(), AiUsageStore.get(this).snapshot(), showSearchRow = currentProvider().supportsWebSearch).also { dialog ->
             usageDialog = dialog
             dialog.setOnDismissListener { if (usageDialog === dialog) usageDialog = null }
             dialog.show(); visual.dialog(dialog)
@@ -586,70 +654,147 @@ class AiChatActivity : ThemedActivity() {
     }
     private fun showReasoning() {
         if (busy || attachmentBusy || attachmentDialog != null) return
-        val current = AiReasoningPreference.read(this)
-        attachmentDialog = AlertDialog.Builder(this).setTitle(R.string.ai_reasoning_title)
-            .setSingleChoiceItems(AiReasoningEffort.entries.map { getString(it.label) }.toTypedArray(), current.ordinal) { dialog, at ->
-                if (!AiReasoningPreference.save(this, AiReasoningEffort.entries[at])) {
-                    memory.notice = R.string.ai_reasoning_save_failed; render()
-                }
-                dialog.dismiss()
-            }.create().also { dialog ->
-                dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
-                dialog.show(); visual.dialog(dialog)
-            }
+        val provider = currentProvider()
+        val model = currentModelConfig()
+        attachmentDialog = AiChatProviderUi.showThinkingDialog(
+            context = this,
+            visual = visual,
+            provider = provider,
+            model = model,
+            registry = registry,
+            onChanged = { render() },
+            onSaveFailed = { memory.notice = R.string.ai_reasoning_save_failed; render() },
+        )?.also { dialog ->
+            dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
+        }
     }
 
-    private fun modelOptionLabel(spec: AiModelSpec): String {
-        val label = getString(if (spec.id == AiModelPolicy.PRO) R.string.ai_model_option_pro else R.string.ai_model_option_flash)
-        return if (spec.id == memory.protocol.modelId) "$label ✓" else label
+    private fun openProviderSettings(providerId: String? = null) {
+        stop()
+        val intent = Intent(this, AiKeyActivity::class.java)
+        if (!providerId.isNullOrBlank()) intent.putExtra(AiKeyActivity.EXTRA_PROVIDER_ID, providerId)
+        startActivity(intent)
     }
 
     private fun showModels() {
-        if (busy || attachmentBusy || attachmentDialog != null) return
-        val labels = AiModelPolicy.models.map(::modelOptionLabel)
-        val rows = object : BaseAdapter() {
-            override fun getCount() = labels.size
-            override fun getItem(position: Int) = labels[position]
-            override fun getItemId(position: Int) = position.toLong()
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-                (convertView as? TextView ?: TextView(this@AiChatActivity)).apply {
-                    visual.palette.apply(this, TaskProductVisualStyle.body)
-                    text = labels[position]
-                    setSingleLine(false); maxLines = Int.MAX_VALUE; ellipsize = null
-                    minHeight = maxOf(minHeight, visual.palette.dp(48))
-                    setPadding(visual.palette.dp(24), visual.palette.dp(12), visual.palette.dp(24), visual.palette.dp(12))
-                    layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                }
+        if (busy || attachmentBusy || switcherDialog != null) return
+        registry.invalidateCache()
+        val configured = registry.configuredProviders(providerKeys)
+        switcherDialog = AiChatProviderUi.showSwitcherBottomSheet(
+            context = this,
+            style = visual.palette,
+            providers = configured,
+            activeProviderId = memory.providerId,
+            activeModelId = memory.protocol.modelId,
+            onSelect = { provider, model ->
+                val target = model.id
+                if (provider.id == memory.providerId) switchModel(target)
+                else switchToProviderModel(provider, model)
+            },
+            onManageProviders = { openProviderSettings() },
+        ).also { dialog ->
+            dialog.setOnDismissListener { if (switcherDialog === dialog) switcherDialog = null }
         }
-        attachmentDialog = AlertDialog.Builder(this).setTitle(R.string.ai_model_choose_title)
-            .setAdapter(rows) { _, at ->
-                val target = AiModelPolicy.models[at]
-                if (target.id != memory.protocol.modelId) switchModel(target)
-            }.setNegativeButton(R.string.ai_cancel, null).create().also { dialog ->
-                dialog.setOnDismissListener { if (attachmentDialog === dialog) attachmentDialog = null }
-                dialog.show(); visual.dialog(dialog)
-            }
     }
-    private fun switchModel(target: AiModelSpec) {
+
+    private fun switchModel(target: String) {
+        val provider = currentProvider()
+        switchToProviderModel(provider, provider.resolveModel(target))
+    }
+
+    private fun switchToProviderModel(targetProvider: AiProviderConfig, targetModel: AiProviderModel, persistCurrent: Boolean = true) {
         if (busy || attachmentBusy || isFinishing) return
-        val source = memory.protocol.modelId
-        if (target.id == source) return
-        val epoch = memory.credentialEpoch ?: return
+        val sameProvider = targetProvider.id == memory.providerId
+        if (sameProvider && targetModel.id == memory.protocol.modelId) return
         rememberInput(); cancelCurveProposal()
-        val current = sessionRecord(epoch, sessionUsage)
-        val candidate = try { AiModelSessions.switch(current, target.id) } catch (_: Exception) { memory.notice = R.string.ai_session_unavailable; render(); return }
-        val saved = AiSessionTransactions.commit(sessionLock, candidate,
-            save = { AiKeyStore(this).credentialEpoch() == epoch && sessionStore.save(it) },
-            committed = { usageGeneration++; sessionBase = it; sessionUsage = it.usage })
-        if (!saved) { memory.notice = R.string.ai_session_unavailable; render(); return }
+        if (sameProvider) {
+            val epoch = memory.credentialEpoch ?: return
+            val allowCustom = targetProvider.id != AiProviderCatalog.DEEPSEEK_ID || !AiModelPolicy.isBuiltInDeepSeek(targetModel.id)
+            val current = sessionRecord(epoch, sessionUsage)
+            val candidate = try {
+                AiModelSessions.switch(current, targetModel.id, allowCustomModel = allowCustom)
+            } catch (_: Exception) { memory.notice = R.string.ai_session_unavailable; render(); return }
+            val store = sessionStore()
+            val saved = AiSessionTransactions.commit(sessionLock, candidate,
+                save = { providerKeys.credentialEpoch(targetProvider.id) == epoch && store.save(it) },
+                committed = { usageGeneration++; sessionBase = it; sessionUsage = it.usage })
+            if (!saved) { memory.notice = R.string.ai_session_unavailable; render(); return }
+            registry.setSelectedModel(targetProvider.id, targetModel.id)
+            clearStreamPreview()
+            memory.clear(targetProvider.id, targetModel.id); memory.contextGeneration++
+            memory.protocol = candidate.protocol; memory.lines.addAll(candidate.lines)
+            restoreComposer(candidate)
+            memory.ocr.addAll(candidate.ocr); memory.inactive.addAll(candidate.inactive); memory.usage = AiUsageLedger(candidate.usage)
+            configureUsage(); render()
+            if (memory.lines.isNotEmpty() || memory.unfinished != null) scrollToLatestSoon()
+            else scroll?.scrollTo(0, 0)
+            return
+        }
+        // Cross-provider switch: save old provider's isolated session first, NEVER clear old provider's attachments or epoch!
+        if (persistCurrent && memory.credentialEpoch != null) {
+            persistSession()
+        }
+        registry.setActive(targetProvider.id, targetModel.id)
         clearStreamPreview()
-        memory.clear(); memory.contextGeneration++
-        memory.protocol = candidate.protocol; memory.lines.addAll(candidate.lines)
-        restoreComposer(candidate)
-        memory.ocr.addAll(candidate.ocr); memory.inactive.addAll(candidate.inactive); memory.usage = AiUsageLedger(candidate.usage)
-        configureUsage(); render()
+        memory.clear(targetProvider.id, targetModel.id); memory.contextGeneration++
+        memory.credentialEpoch = providerKeys.credentialEpoch(targetProvider.id, createIfMissing = targetProvider.authMode == AiAuthMode.OPTIONAL_BEARER)
+        memory.keyRevision = providerKeys.revision(targetProvider.id)
+        activeSessionStore = null; sessionLoaded = false
+        val newEpoch = memory.credentialEpoch
+        if (newEpoch == null) {
+            memory.notice = R.string.ai_session_unavailable
+        } else {
+            val loaded = sessionStore().load(newEpoch)
+            sessionLoaded = true
+            when (loaded) {
+                is AiSessionLoad.Ready -> {
+                    val allowCustom = targetProvider.id != AiProviderCatalog.DEEPSEEK_ID || !AiModelPolicy.isBuiltInDeepSeek(targetModel.id)
+                    val state = if (loaded.session.modelId == targetModel.id) loaded.session
+                    else runCatching { AiModelSessions.switch(loaded.session, targetModel.id, allowCustomModel = allowCustom) }.getOrElse { loaded.session }
+                    memory.ocr.addAll(state.ocr); memory.inactive.addAll(state.inactive); memory.lines.addAll(state.lines); memory.protocol = state.protocol
+                    restoreComposer(state)
+                    memory.usage = AiUsageLedger(state.usage)
+                }
+                AiSessionLoad.Unavailable -> memory.notice = R.string.ai_session_unavailable
+                AiSessionLoad.Empty -> loadComposer(AiSavedComposer("", emptyList()))
+            }
+        }
+        configureUsage()
+        if (consented()) binding.start()
+        render()
         if (memory.lines.isNotEmpty() || memory.unfinished != null) scrollToLatestSoon()
         else scroll?.scrollTo(0, 0)
+    }
+
+    private fun showVisionUnsupportedBanner() {
+        memory.notice = 0
+        memory.actionBanner = AiActionBanner(
+            message = getString(R.string.ai_model_image_unavailable),
+            actionLabel = getString(R.string.ai_providers_switch_model),
+            isDanger = false,
+            tag = "ai/chat/banner-no-vision",
+            onAction = { showModels() },
+        )
+        render()
+    }
+
+    private fun showPdfDeepSeekOnlyBanner() {
+        memory.notice = 0
+        memory.actionBanner = AiActionBanner(
+            message = getString(R.string.ai_providers_pdf_deepseek_only),
+            actionLabel = getString(R.string.ai_providers_switch_to_deepseek),
+            isDanger = false,
+            tag = "ai/chat/banner-pdf-deepseek-only",
+            onAction = {
+                val ds = registry.resolveProvider(AiProviderCatalog.DEEPSEEK_ID) ?: AiProviderCatalog.deepSeekPreset()
+                if (registry.isConfigured(ds, providerKeys)) {
+                    switchToProviderModel(ds, ds.resolveModel(AiModelPolicy.FLASH))
+                } else {
+                    openProviderSettings(AiProviderCatalog.DEEPSEEK_ID)
+                }
+            },
+        )
+        render()
     }
     private fun chooseAttachment(choice: AiAttachmentChoice) {
         when (choice) {
@@ -666,10 +811,11 @@ class AiChatActivity : ThemedActivity() {
             modelId = memory.protocol.modelId,
             existingCount = memory.attachments.size,
             hasEpoch = memory.credentialEpoch != null,
+            modelSupportsImages = currentModelConfig().images,
         )) {
             AiAttachmentCameraPolicy.Gate.IGNORE -> return
             AiAttachmentCameraPolicy.Gate.MODEL_UNSUPPORTED -> {
-                memory.notice = R.string.ai_model_image_unavailable; render(); scrollToLatestSoon(); return
+                showVisionUnsupportedBanner(); return
             }
             AiAttachmentCameraPolicy.Gate.LIMIT_REACHED -> {
                 memory.notice = R.string.ai_attachment_error_count; render(); scrollToLatestSoon(); return
@@ -704,10 +850,11 @@ class AiChatActivity : ThemedActivity() {
             modelId = memory.protocol.modelId,
             existingCount = memory.attachments.size,
             hasEpoch = memory.credentialEpoch != null,
+            modelSupportsImages = currentModelConfig().images,
         )) {
             AiAttachmentCameraPolicy.Gate.IGNORE -> return
             AiAttachmentCameraPolicy.Gate.MODEL_UNSUPPORTED -> {
-                memory.notice = R.string.ai_model_image_unavailable; render(); scrollToLatestSoon(); return
+                showVisionUnsupportedBanner(); return
             }
             AiAttachmentCameraPolicy.Gate.LIMIT_REACHED -> {
                 memory.notice = R.string.ai_attachment_error_count; render(); scrollToLatestSoon(); return
@@ -739,8 +886,8 @@ class AiChatActivity : ThemedActivity() {
     }
     private fun pickAttachment(image: Boolean) {
         if (busy || attachmentBusy || attachmentDialog != null) return
-        if (image && !AiModelPolicy.known(memory.protocol.modelId).images) {
-            memory.notice = R.string.ai_model_image_unavailable; render(); return
+        if (image && !currentModelConfig().images) {
+            showVisionUnsupportedBanner(); return
         }
         rememberInput()
         pickerEpoch = memory.credentialEpoch; pickerGeneration = memory.attachmentGeneration
@@ -750,6 +897,10 @@ class AiChatActivity : ThemedActivity() {
     }
     private fun selectPromptTemplate(template: AiPromptTemplate) {
         if (busy || attachmentBusy || attachmentDialog != null) return
+        if (template.id == "bean_bag" && !currentModelConfig().images) {
+            showVisionUnsupportedBanner()
+            return
+        }
         val text = getString(template.promptRes)
         when (AiPromptTemplates.applyAction(input.text.toString(), text)) {
             AiPromptTemplates.ApplyAction.NO_OP -> {
@@ -903,12 +1054,16 @@ class AiChatActivity : ThemedActivity() {
                         finally { runCatching { stream.getAndSet(null)?.close() } }
                     }
                 }
-                if (epoch != memory.credentialEpoch || version != memory.attachmentGeneration || AiKeyStore(this@AiChatActivity).credentialEpoch() != epoch) {
+                if (epoch != memory.credentialEpoch || version != memory.attachmentGeneration || providerKeys.credentialEpoch(memory.providerId) != epoch) {
+                    return@launch
+                }
+                if (item.kind == AiAttachmentKind.DOCUMENT && !currentProvider().supportsDocumentOcr) {
+                    showPdfDeepSeekOnlyBanner()
                     return@launch
                 }
                 attachmentTrace.event(AiAttachmentStage.READY, bytes = item.size)
                 memory.attachments.add(item); referenced = true; memory.attachmentGeneration++
-                memory.contextGeneration++; cancelCurveProposal()
+                memory.contextGeneration++; cancelCurveProposal(); memory.actionBanner = null
                 memory.notice = if (item.kind == AiAttachmentKind.DOCUMENT) R.string.ai_ocr_selected else R.string.ai_attachment_local
                 persistSession()
             } catch (_: CancellationException) { throw CancellationException() }
@@ -946,8 +1101,17 @@ class AiChatActivity : ThemedActivity() {
         if (busy || attachmentBusy) return
         val text = input.text.toString().ifBlank { if (memory.attachments.isNotEmpty()) getString(R.string.ai_attachment_question) else "" }
         if (!AiChatPolicy.accepts(memory.lines, text)) { memory.notice = if (text.length > AiChatPolicy.INPUT_CHARS || text.isBlank()) R.string.ai_input_limit else R.string.ai_storage_limit; render(); return }
-        if (AiKeyStore(this).status() != AiKeyStatus.SAVED) {
-            memory.notice = R.string.ai_key_unavailable; render(); return
+        val provider = currentProvider()
+        if (!registry.isConfigured(provider, providerKeys)) {
+            memory.notice = R.string.ai_key_unavailable
+            memory.actionBanner = AiActionBanner(
+                message = getString(R.string.ai_key_unavailable),
+                actionLabel = getString(R.string.ai_providers_go_configure_key),
+                isDanger = true,
+                tag = "ai/chat/banner-key",
+                onAction = { openProviderSettings(provider.id) },
+            )
+            render(); return
         }
         withChatConsent { sendAfterConsent(text) }
     }
@@ -955,18 +1119,31 @@ class AiChatActivity : ThemedActivity() {
     private fun withChatConsent(onCancelled: () -> Unit = {}, onAuthorized: () -> Unit) {
         if (consented()) { onAuthorized(); return }
         if (consentDialog != null) return
+        val provider = currentProvider()
+        val english = AiChatProviderUi.isEnglish(this)
+        val displayName = provider.displayName(english)
+        val host = AiEndpointPolicy.normalizedHostKey(provider.baseUrl).ifBlank { provider.baseUrl }
+        val (title, body) = when {
+            provider.id == AiProviderCatalog.DEEPSEEK_ID ->
+                getString(R.string.ai_consent_title) to getString(R.string.ai_consent_body, AiChatPolicy.SEARCH_CALLS)
+            provider.allowInsecureLanHttp ->
+                getString(R.string.ai_providers_consent_local_title, displayName) to
+                    getString(R.string.ai_providers_consent_local_body, host)
+            else ->
+                getString(R.string.ai_providers_consent_cloud_title, displayName) to
+                    getString(R.string.ai_providers_consent_cloud_body, displayName, host)
+        }
         var agreed = false
-        consentDialog = AlertDialog.Builder(this).setTitle(R.string.ai_consent_title).setMessage(getString(R.string.ai_consent_body, AiChatPolicy.SEARCH_CALLS))
+        consentDialog = AlertDialog.Builder(this).setTitle(title).setMessage(body)
             .setNegativeButton(R.string.ai_cancel, null)
             .setPositiveButton(R.string.ai_agree) { _, _ ->
-                // Memory-only assent is sufficient for this send if persistence fails; retry asks again.
-                getSharedPreferences("ai_consent", MODE_PRIVATE).edit().putInt(AiConsentPolicy.VERSION_KEY, AiConsentPolicy.CURRENT_VERSION).commit()
+                AiConsentPolicy.recordConsent(this, provider)
                 binding.start()
                 agreed = true
                 onAuthorized()
             }.create().also { dialog ->
                 dialog.setOnDismissListener {
-                    consentDialog = null
+                    if (consentDialog === dialog) consentDialog = null
                     if (!agreed) onCancelled()
                 }
                 dialog.show(); visual.dialog(dialog)
@@ -978,8 +1155,13 @@ class AiChatActivity : ThemedActivity() {
     // First-use consent covers chat, attachments and document OCR without repeated cost dialogs.
     private fun sendAfterConsent(text: String) {
         if (busy || attachmentBusy) return
+        val provider = currentProvider()
         val document = memory.attachments.firstOrNull { it.kind == AiAttachmentKind.DOCUMENT && memory.ocr.none { r -> r.original.id == it.id && r.status == AiOcrStatus.READY } }
         if (document != null) {
+            if (!provider.supportsDocumentOcr) {
+                showPdfDeepSeekOnlyBanner()
+                return
+            }
             val attempt = memory.ocr.firstOrNull { it.original.id == document.id }
             if (attempt == null) {
                 val epoch = memory.credentialEpoch
@@ -990,7 +1172,8 @@ class AiChatActivity : ThemedActivity() {
             }
             return
         }
-        if (memory.attachments.any { it.kind == AiAttachmentKind.DOCUMENT } && AiContextPolicy.projected(AiProtocolHistory.empty(memory.protocol.modelId), text, AiAttachmentConversation.tokens(listOf(AiAttachmentConversation.message(text, sendAttachments())))) > AiContextPolicy.INPUT_TOKENS) {
+        val budget = AiContextBudget.forModel(currentModelConfig().contextTokens, currentModelConfig().maxOutputTokens)
+        if (memory.attachments.any { it.kind == AiAttachmentKind.DOCUMENT } && AiContextPolicy.projected(AiProtocolHistory.empty(memory.protocol.modelId, allowCustomModel = provider.id != AiProviderCatalog.DEEPSEEK_ID), text, AiAttachmentConversation.tokens(listOf(AiAttachmentConversation.message(text, sendAttachments())))) > budget.inputTokens) {
             memory.notice = R.string.ai_ocr_context_limit; render(); return
         }
         begin(text)
@@ -1032,9 +1215,13 @@ class AiChatActivity : ThemedActivity() {
         presentation.resetStreamPreview()
         val preview = streamPreview
         val token = ++generation
-        val retryKeyRevision = AiKeyStore(this).revision()
+        val activeProvider = currentProvider()
+        val activeProviderId = activeProvider.id
+        val retryKeyRevision = providerKeys.revision(activeProviderId)
         val reasoningEffort = AiReasoningPreference.read(this)
+        val thinkingEnabled = registry.isThinkingEnabled(activeProviderId)
         memory.notice = 0
+        memory.actionBanner = null
         memory.diagnostic = null
         memory.failureAttemptId = null; memory.failureNotice = 0; retryProgress = null
         if (!preservesDraft) {
@@ -1145,7 +1332,7 @@ class AiChatActivity : ThemedActivity() {
                 val sink = object : AiCurveProposalSink {
                     override fun propose(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus {
                         lastCurveProposalError = null
-                        if (token != generation || AiKeyStore(this@AiChatActivity).revision() != credentialRevision) return AiCurveProposalStatus.UNAVAILABLE
+                        if (token != generation || providerKeys.revision(activeProviderId) != credentialRevision) return AiCurveProposalStatus.UNAVAILABLE
                         val c = coordinator ?: return AiCurveProposalStatus.UNAVAILABLE
                         if (c.pending(curveEpoch(credentialRevision)) != null) {
                             lastCurveProposalError = "A curve proposal is already staged in this turn"
@@ -1162,17 +1349,17 @@ class AiChatActivity : ThemedActivity() {
                         }
                     }
                     override fun lastError(credentialRevision: Long): String? =
-                        if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) lastCurveProposalError else null
+                        if (token == generation && providerKeys.revision(activeProviderId) == credentialRevision) lastCurveProposalError else null
                     override fun readFactory(id: String, credentialRevision: Long): CurveLibraryItem? =
-                        if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) {
+                        if (token == generation && providerKeys.revision(activeProviderId) == credentialRevision) {
                             app.curves.find(id)?.takeIf { it.factoryCurve != null || it.isBuiltInAdvancedPreset }
                         } else null
                     override fun readDocument(id: String, credentialRevision: Long): CustomCurveDocument? =
-                        if (token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision) coordinator?.readDocument(id) else null
+                        if (token == generation && providerKeys.revision(activeProviderId) == credentialRevision) coordinator?.readDocument(id) else null
                 }
                 val actionSink = object : AiActionProposalSink {
                     private fun valid(credentialRevision: Long): Boolean =
-                        token == generation && AiKeyStore(this@AiChatActivity).revision() == credentialRevision
+                        token == generation && providerKeys.revision(activeProviderId) == credentialRevision
                     override fun proposeBean(argumentsJson: String, credentialRevision: Long): AiCurveProposalStatus =
                         if (!valid(credentialRevision)) AiCurveProposalStatus.UNAVAILABLE
                         else actionProposals.proposeBean(argumentsJson, curveEpoch(credentialRevision))
@@ -1211,7 +1398,7 @@ class AiChatActivity : ThemedActivity() {
                     override fun recordSeenCurveIds(ids: Collection<String>) = actionProposals.recordSeenCurveIds(ids)
                     override fun recordSeenSequenceIds(ids: Collection<String>) = actionProposals.recordSeenSequenceIds(ids)
                 }
-                val result = AiChatEngine(this@AiChatActivity, data, memory.usage, sink, actionSink) { id -> app.curves.find(id) }.reply(memory.lines.toList(), text, memory.protocol, attachments, reasoningEffort = reasoningEffort, onProgress = { delta ->
+                val result = AiChatEngine(this@AiChatActivity, data, memory.usage, sink, actionSink) { id -> app.curves.find(id) }.reply(memory.lines.toList(), text, memory.protocol, attachments, reasoningEffort = reasoningEffort, provider = activeProvider, thinkingEnabled = thinkingEnabled, onProgress = { delta ->
                     preview.append(delta)
                     scheduleStreamPreview(token, retryKeyRevision, preview)
                 }, onToolStarted = {
@@ -1219,7 +1406,7 @@ class AiChatActivity : ThemedActivity() {
                     scheduleStreamPreview(token, retryKeyRevision, preview)
                 }, onRetry = { progress ->
                     scope.launch {
-                        if (token == generation && busy && AiKeyStore(this@AiChatActivity).revision() == retryKeyRevision) {
+                        if (token == generation && busy && providerKeys.revision(activeProviderId) == retryKeyRevision) {
                             retryProgress = progress
                             progress?.takeIf { it.waitMillis > 0 }?.let { requestDiagnostics.retry(attempt, it) }
                             render()
@@ -1244,7 +1431,7 @@ class AiChatActivity : ThemedActivity() {
                         }
                     }
                 }, compactionCooldown = memory.compactionCooldown, expectedKeyRevision = expectedKeyRevision, beforeQuestionWrite = { beginQuestionWrite(write) }) { compacted ->
-                    if (token != generation || AiKeyStore(this@AiChatActivity).credentialEpoch() != memory.credentialEpoch) false
+                    if (token != generation || providerKeys.credentialEpoch(activeProviderId) != memory.credentialEpoch) false
                     else {
                         val previous = memory.protocol
                         memory.protocol = compacted
@@ -1301,6 +1488,7 @@ class AiChatActivity : ThemedActivity() {
                     AiProblem.LIMIT -> R.string.ai_limit
                     AiProblem.INPUT_LIMIT -> R.string.ai_input_limit
                     AiProblem.CONTEXT_LIMIT -> R.string.ai_context_limit
+                    AiProblem.CONTEXT_WINDOW_TOO_SMALL -> R.string.ai_providers_error_context_too_small
                     AiProblem.RESPONSE_LIMIT -> when (failure.diagnostic?.kind) {
                         AiFailureKind.RESPONSE_SIZE_LIMIT -> R.string.ai_response_memory_limit
                         AiFailureKind.STREAM_WIRE_LIMIT -> R.string.ai_response_wire_limit
@@ -1317,12 +1505,14 @@ class AiChatActivity : ThemedActivity() {
                     AiProblem.REQUEST_LIMIT -> R.string.ai_request_limit
                     AiProblem.STORAGE_LIMIT -> R.string.ai_storage_limit
                     AiProblem.MODEL -> R.string.ai_model_incompatible
+                    AiProblem.MODEL_NOT_FOUND -> R.string.ai_providers_error_model_not_found
                     AiProblem.ATTACHMENT -> R.string.ai_attachment_read_failed
                     AiProblem.COMPACT_FAILED -> R.string.ai_error_network
                     AiProblem.EMPTY -> R.string.ai_error_empty
                     AiProblem.NETWORK -> networkErrorNotice(failure.diagnostic)
                     AiProblem.PROTOCOL -> R.string.ai_error_protocol
                     }
+                    memory.actionBanner = recoverableErrorBanner(failure.problem, failure.diagnostic, activeProviderId)
                     memory.failureAttemptId = attempt.id; memory.failureNotice = memory.notice
                 }
             } catch (_: Exception) {
@@ -1355,7 +1545,7 @@ class AiChatActivity : ThemedActivity() {
         presentation.root.postDelayed({
             preview.updateDelivered()
             if (token == generation && busy && streamPreview === preview &&
-                AiKeyStore(this).revision() == revision) presentation.updateStreamPreview(preview.snapshot())
+                currentKeyRevision() == revision) presentation.updateStreamPreview(preview.snapshot())
         }, 120L)
     }
 
@@ -1369,7 +1559,7 @@ class AiChatActivity : ThemedActivity() {
         val checkpoint = sessionBase?.takeIf { it.unfinished != null }?.withWriteStarted()
             ?: throw AiFailure(AiProblem.STORAGE_LIMIT)
         // Save uncertainty before opening the output stream. A failed save must not send the question.
-        if (AiKeyStore(this).credentialEpoch() != checkpoint.epoch || !sessionStore.save(checkpoint))
+        if (providerKeys.credentialEpoch(memory.providerId) != checkpoint.epoch || !sessionStore().save(checkpoint))
             throw AiFailure(AiProblem.STORAGE_LIMIT)
         sessionBase = checkpoint
         write.started = true
@@ -1442,12 +1632,13 @@ class AiChatActivity : ThemedActivity() {
         val origin = memory
         val contextVersion = memory.contextGeneration
         val epoch = memory.credentialEpoch
-        val credentialRevision = AiKeyStore(this).revision()
+        val pid = memory.providerId
+        val credentialRevision = providerKeys.revision(pid)
         var handoff: String? = null
         try {
             val draft = AiCurveEditorDraft.open(card, store, { id -> app.curves.find(id) }) {
                 origin.contextGeneration == contextVersion && origin.credentialEpoch == epoch &&
-                    AiKeyStore(app).revision() == credentialRevision
+                    origin.providerId == pid && AiProviderKeyStore(app).revision(pid) == credentialRevision
             }
             handoff = AiCurveEditorDrafts.put(draft)
             cancelCurveProposal()
@@ -1469,9 +1660,10 @@ class AiChatActivity : ThemedActivity() {
         val origin = memory
         val contextVersion = memory.contextGeneration
         val epoch = memory.credentialEpoch
-        val credentialRevision = AiKeyStore(this).revision()
+        val pid = memory.providerId
+        val credentialRevision = providerKeys.revision(pid)
         fun originCurrent() = origin.contextGeneration == contextVersion && origin.credentialEpoch == epoch &&
-            AiKeyStore(app).revision() == credentialRevision
+            origin.providerId == pid && AiProviderKeyStore(app).revision(pid) == credentialRevision
         fun showExpired() {
             AlertDialog.Builder(this).setMessage(R.string.ai_action_draft_expired).setPositiveButton(android.R.string.ok, null)
                 .create().also { it.show(); visual.dialog(it) }
@@ -2051,6 +2243,7 @@ class AiChatActivity : ThemedActivity() {
         AiErrorPresentation.Semantic.PROTOCOL -> R.string.ai_error_protocol
         AiErrorPresentation.Semantic.ACCESS -> R.string.ai_error_auth
         AiErrorPresentation.Semantic.RATE -> R.string.ai_error_rate
+        AiErrorPresentation.Semantic.MODEL_NOT_FOUND -> R.string.ai_providers_error_model_not_found
         AiErrorPresentation.Semantic.CONNECTION -> R.string.ai_error_connection
         AiErrorPresentation.Semantic.CONNECT_TIMEOUT -> R.string.ai_error_connect_timeout
         AiErrorPresentation.Semantic.READ_TIMEOUT -> R.string.ai_error_read_timeout
@@ -2059,6 +2252,43 @@ class AiChatActivity : ThemedActivity() {
         AiErrorPresentation.Semantic.SERVICE -> R.string.ai_error_service
         AiErrorPresentation.Semantic.LOCAL_PROCESSING -> R.string.ai_error_local_processing
         else -> R.string.ai_error_unknown
+    }
+
+    private fun recoverableErrorBanner(problem: AiProblem, diagnostic: AiDiagnostic?, providerId: String): AiActionBanner? {
+        return when (AiErrorPresentation.semantic(problem, diagnostic)) {
+            AiErrorPresentation.Semantic.KEY, AiErrorPresentation.Semantic.ACCESS -> AiActionBanner(
+                message = getString(if (problem == AiProblem.KEY) R.string.ai_key_unavailable else R.string.ai_error_auth),
+                actionLabel = getString(R.string.ai_providers_go_configure_key),
+                isDanger = true,
+                tag = "ai/chat/banner-auth",
+                onAction = { openProviderSettings(providerId) },
+            )
+            AiErrorPresentation.Semantic.RATE -> AiActionBanner(
+                message = getString(R.string.ai_error_rate),
+                actionLabel = getString(R.string.ai_providers_switch_provider),
+                isDanger = true,
+                tag = "ai/chat/banner-rate",
+                onAction = {
+                    if (registry.configuredProviders(providerKeys).size > 1) showModels()
+                    else openProviderSettings()
+                },
+            )
+            AiErrorPresentation.Semantic.MODEL_NOT_FOUND -> AiActionBanner(
+                message = getString(R.string.ai_providers_error_model_not_found),
+                actionLabel = getString(R.string.ai_providers_check_model_config),
+                isDanger = true,
+                tag = "ai/chat/banner-model-404",
+                onAction = { openProviderSettings(providerId) },
+            )
+            AiErrorPresentation.Semantic.CONTEXT_WINDOW_TOO_SMALL -> AiActionBanner(
+                message = getString(R.string.ai_providers_error_context_too_small),
+                actionLabel = getString(R.string.ai_providers_switch_model),
+                isDanger = true,
+                tag = "ai/chat/banner-context-small",
+                onAction = { showModels() },
+            )
+            else -> null
+        }
     }
     private fun canEditDuringReply() = memory.otherDraft == null &&
         (compactionStatus == CompactionStatus.RUNNING || compactionStatus == CompactionStatus.SAVED)
@@ -2085,6 +2315,10 @@ class AiChatActivity : ThemedActivity() {
     }
 
     private fun render() {
+        val provider = currentProvider()
+        val modelConfig = currentModelConfig()
+        val configuredProviders = registry.configuredProviders(providerKeys)
+        val noConfiguredProvider = configuredProviders.isEmpty() && memory.lines.isEmpty() && memory.unfinished == null
         val statusText = when {
             busy -> retryProgress?.let { progress ->
                 if (progress.waitMillis > 0) getString(R.string.ai_retry_wait, progress.index, AiRetryPolicy.MAX_RETRIES, progress.waitMillis / 1000)
@@ -2100,11 +2334,30 @@ class AiChatActivity : ThemedActivity() {
             it.original.name + ": " + getString(ocrNotice(it.status)) + (it.pages?.let { count -> "\n" + getString(R.string.ai_ocr_reference, count, it.referenceInput ?: 0, it.referenceOutput ?: 0) } ?: "")
         }
         val unfinished = memory.unfinished.takeUnless { busy }
-        presentation.render(memory.lines, pendingCompletionQuestion ?: memory.submission.pending ?: memory.draft, busy, listOf(statusText, ocrStatus).filter { it.isNotBlank() }.joinToString("\n"), memory.attachments, attachmentBusy, memory.protocol.modelId, memory.credentialEpoch, "${memory.credentialEpoch}:${memory.protocol.modelId}:${memory.contextGeneration}",
-            allowDraftWhileBusy = canEditDuringReply(), draftCapacity = memory.submission.remainingDraftCapacity(AiChatPolicy.INPUT_CHARS),
+        val headerSubtitle = if (noConfiguredProvider) null else AiChatProviderUi.headerLabel(this, provider, memory.protocol.modelId)
+        val thinkingMenuTitle = AiChatProviderUi.thinkingMenuTitle(this, provider, modelConfig, registry)
+        presentation.render(
+            lines = memory.lines,
+            draft = pendingCompletionQuestion ?: memory.submission.pending ?: memory.draft,
+            busy = busy,
+            statusText = listOf(statusText, ocrStatus).filter { it.isNotBlank() }.joinToString("\n"),
+            attachments = memory.attachments,
+            attachmentBusy = attachmentBusy,
+            modelId = memory.protocol.modelId,
+            ownerEpoch = memory.credentialEpoch,
+            previewSession = "${memory.credentialEpoch}:${memory.protocol.modelId}:${memory.contextGeneration}",
+            allowDraftWhileBusy = canEditDuringReply(),
+            draftCapacity = memory.submission.remainingDraftCapacity(AiChatPolicy.INPUT_CHARS),
             pendingAttachments = if (pendingCompletionQuestion != null) emptyList() else memory.attachments,
             showResponseProgress = retryProgress == null,
-            unfinished = unfinished, otherDraftAvailable = memory.otherDraft != null)
+            unfinished = unfinished,
+            otherDraftAvailable = memory.otherDraft != null,
+            headerSubtitle = headerSubtitle,
+            thinkingMenuTitle = thinkingMenuTitle,
+            documentOcrSupported = provider.supportsDocumentOcr,
+            noConfiguredProvider = noConfiguredProvider,
+            actionBanner = memory.actionBanner,
+        )
         presentation.updateStreamPreview(unfinished?.preview() ?: streamPreview.snapshot())
     }
     private fun restoreUnsentSubmission() {
@@ -2174,7 +2427,7 @@ class AiChatActivity : ThemedActivity() {
         super.onPause()
     }
     override fun onStop() {
-        presentation.dismissOptions(); attachmentDialog?.dismiss(); consentDialog?.dismiss(); linkDialog?.dismiss(); usageDialog?.dismiss(); recoveryDialog?.dismiss(); flavorDialog?.dismiss(); actionConfirmDialog?.dismiss(); binding.stop()
+        presentation.dismissOptions(); switcherDialog?.dismiss(); switcherDialog = null; attachmentDialog?.dismiss(); consentDialog?.dismiss(); linkDialog?.dismiss(); usageDialog?.dismiss(); recoveryDialog?.dismiss(); flavorDialog?.dismiss(); actionConfirmDialog?.dismiss(); binding.stop()
         super.onStop()
     }
     override fun onDestroy() {
@@ -2187,6 +2440,7 @@ class AiChatActivity : ThemedActivity() {
         synchronized(sessionLock) { usageGeneration++ }
         presentation.dismissOptions()
         presentation.closeImagePreviews()
+        switcherDialog?.dismiss(); switcherDialog = null
         attachmentDialog?.dismiss()
         linkDialog?.dismiss()
         usageDialog?.dismiss()

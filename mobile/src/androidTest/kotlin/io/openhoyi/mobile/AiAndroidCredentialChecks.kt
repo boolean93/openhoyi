@@ -121,11 +121,68 @@ internal class AiAndroidCredentialChecks(context: Context) {
                 expect(storage.read() == null)
                 expect(notifications == 2)
             } finally { unsubscribe() }
+            assertions += verifyMultiProviderIsolation(id)
             return assertions
         } catch (_: Exception) {
             throw IllegalStateException("Credential verification check failed")
         } finally {
             cleanup(id)
+        }
+    }
+
+    /** Real AndroidKeyStore isolation between legacy DeepSeek and non-DeepSeek providers + isolated sessions. */
+    fun verifyMultiProviderIsolation(id: String): Int {
+        validate(id)
+        var count = 0
+        fun expect(cond: Boolean) { check(cond); count++ }
+        val dsStorage = PreferencesAiCiphertextStorage(context, "ai_mp_ds_$id")
+        val otherStorage = PreferencesAiProviderCiphertextStorage(context, "ai_mp_other_$id")
+        val dsAlias = "io.openhoyi.mobile.test.mp.ds.$id"
+        val otherAlias = "io.openhoyi.mobile.test.mp.other.$id"
+        val sessionAlias = "io.openhoyi.mobile.test.mp.session.$id"
+        val tempDir = java.io.File(context.noBackupFilesDir, "ai_mp_sessions_$id").apply { mkdirs() }
+        try {
+            val dsKeyStore = AiKeyStore(dsStorage, AndroidAiKeySource(dsAlias))
+            val multiStore = AiProviderKeyStore(dsKeyStore, otherStorage, AndroidAiKeySource(otherAlias))
+            val dsToken = "fake-deepseek-$id"
+            val oaToken = "fake-openai-$id"
+            expect(multiStore.save(AiProviderCatalog.DEEPSEEK_ID, dsToken))
+            val dsEpochBefore = requireNotNull(multiStore.credentialEpoch(AiProviderCatalog.DEEPSEEK_ID))
+            val dsRevBefore = multiStore.revision(AiProviderCatalog.DEEPSEEK_ID)
+            expect(multiStore.save(AiProviderCatalog.OPENAI_ID, oaToken))
+            expect(multiStore.readForRequest(AiProviderCatalog.OPENAI_ID) == oaToken)
+            expect(multiStore.readForRequest(AiProviderCatalog.DEEPSEEK_ID) == dsToken)
+            // Mutating/deleting OpenAI MUST NOT rotate DeepSeek's epoch or revision.
+            expect(multiStore.credentialEpoch(AiProviderCatalog.DEEPSEEK_ID) == dsEpochBefore)
+            expect(multiStore.revision(AiProviderCatalog.DEEPSEEK_ID) == dsRevBefore)
+            expect(multiStore.delete(AiProviderCatalog.OPENAI_ID))
+            expect(multiStore.credentialEpoch(AiProviderCatalog.DEEPSEEK_ID) == dsEpochBefore)
+            expect(multiStore.readForRequest(AiProviderCatalog.DEEPSEEK_ID) == dsToken)
+
+            // Isolated sessions: corrupt custom provider session never affects DeepSeek session.
+            val dsSessionStore = AiSessionStore(AndroidAiSessionStorage(tempDir, "ai_current_session_v1"), AndroidAiKeySource(sessionAlias), AiSessionCipher.DEFAULT_AAD)
+            val customId = "custom-iso123"
+            val customSessionStore = AiSessionStore(AndroidAiSessionStorage(tempDir, AiSessionStore.fileNameForProvider(customId)), AndroidAiKeySource(sessionAlias), AiSessionCipher.aadForProvider(customId))
+            val dsLines = listOf(AiChatLine(true, "legacy question"), AiChatLine(false, "legacy answer"))
+            expect(dsSessionStore.load(dsEpochBefore) is AiSessionLoad.Empty)
+            expect(dsSessionStore.save(AiSession(dsEpochBefore, dsLines, AiProtocolHistory.checked(AiContextPolicy.lines(dsLines)), "ds draft", AiUsageSnapshot())))
+            val customEpoch = requireNotNull(multiStore.credentialEpoch(customId, createIfMissing = true))
+            val customLines = listOf(AiChatLine(true, "custom q"), AiChatLine(false, "custom a"))
+            expect(customSessionStore.load(customEpoch) is AiSessionLoad.Empty)
+            expect(customSessionStore.save(AiSession(customEpoch, customLines, AiProtocolHistory.checked(AiContextPolicy.lines(customLines), modelId = "gpt-4o", allowCustomModel = true), "custom draft", AiUsageSnapshot(), providerId = customId)))
+            // Corrupt custom session file on disk
+            java.io.File(tempDir, AiSessionStore.fileNameForProvider(customId)).writeBytes(byteArrayOf(1, 2, 3, 4))
+            val customReload = AiSessionStore(AndroidAiSessionStorage(tempDir, AiSessionStore.fileNameForProvider(customId)), AndroidAiKeySource(sessionAlias), AiSessionCipher.aadForProvider(customId))
+            expect(customReload.load(customEpoch) === AiSessionLoad.Unavailable)
+            val dsReload = AiSessionStore(AndroidAiSessionStorage(tempDir, "ai_current_session_v1"), AndroidAiKeySource(sessionAlias), AiSessionCipher.DEFAULT_AAD)
+            val dsReady = dsReload.load(dsEpochBefore) as AiSessionLoad.Ready
+            expect(dsReady.session.draft == "ds draft" && dsReady.session.lines.size == 2)
+            return count
+        } finally {
+            runCatching { context.deleteSharedPreferences("ai_mp_ds_$id") }
+            runCatching { context.deleteSharedPreferences("ai_mp_other_$id") }
+            listOf(dsAlias, otherAlias, sessionAlias).forEach { a -> runCatching { keyStore().deleteEntry(a) } }
+            runCatching { tempDir.deleteRecursively() }
         }
     }
 

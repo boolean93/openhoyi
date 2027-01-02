@@ -19,7 +19,7 @@ internal object AiUsageStore {
                     val output = java.io.ByteArrayOutputStream()
                     val buffer = ByteArray(4096)
                     while (true) { val n = input.read(buffer); if (n < 0) break
-                        require(output.size() + n <= 65536); output.write(buffer, 0, n) }
+                        require(output.size() + n <= 131072); output.write(buffer, 0, n) }
                     output.toByteArray()
                 }
                 AiUsageCodec.decode(bytes.toString(Charsets.UTF_8))
