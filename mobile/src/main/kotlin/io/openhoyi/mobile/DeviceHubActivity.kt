@@ -738,7 +738,12 @@ class DeviceHubActivity : ThemedActivity() {
             }
             DeviceHubChrome.styleStatus(row.status, this, style, warning, label, tone, alwaysMutedText = true)
             val metaText = if (labelSettings.isBound) {
-                (labelSettings.boundModelHint ?: labelSettings.boundName)?.takeIf(String::isNotBlank) ?: "T50 Pro"
+                LabelPrinterPresentation.displayModelName(
+                    context = this,
+                    family = labelSettings.resolvedFamily,
+                    rawModelHint = labelSettings.boundModelHint,
+                    rawDeviceName = labelSettings.boundName,
+                )
             } else {
                 getString(R.string.device_hub_label_sub_unbound)
             }

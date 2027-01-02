@@ -109,11 +109,19 @@
     <string name="device_hub_cap_unsupported">不支持</string>
 
     <string name="device_hub_label_hero_sub">打印时自动连接，平时不占蓝牙</string>
+    <string name="device_hub_label_p50s_disconnect_note">打印完自动断开蓝牙，不影响其他打印软件使用</string>
     <string name="device_hub_label_choose">选择打印机</string>
     <string name="device_hub_label_test_connect">测试连接</string>
     <string name="device_hub_label_test_connect_desc">检查蓝牙通信与当前纸卷状态</string>
+    <string name="device_hub_label_test_connect_desc_ephemeral">验证蓝牙连通性并立即断开</string>
+    <string name="device_hub_label_test_connect_ok">连接正常</string>
     <string name="device_hub_label_paper_label">纸卷规格</string>
     <string name="device_hub_label_density_desc">共 4 档，1 档最浅、4 档最深</string>
+    <string name="device_hub_label_offset_title">横向偏移</string>
+    <string name="device_hub_label_offset_desc">非 40mm 纸若印偏，微调后打自检签核对</string>
+    <string name="device_hub_label_offset_reset">归零</string>
+    <string name="device_hub_label_offset_decrease">向左微调 0.5 mm</string>
+    <string name="device_hub_label_offset_increase">向右微调 0.5 mm</string>
     <string name="device_hub_label_self_test_title">打印自检签</string>
     <string name="device_hub_label_self_test_desc">检验走纸偏移与浓度表现</string>
     <string name="device_hub_label_sub_unbound">标签打印</string>

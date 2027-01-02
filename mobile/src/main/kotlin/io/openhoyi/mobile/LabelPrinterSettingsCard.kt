@@ -129,7 +129,12 @@ internal object LabelPrinterSettingsCard {
                 boundSummary.text = activity.getString(
                     R.string.label_printer_settings_bound_summary,
                     current.boundName ?: current.boundAddress.orEmpty(),
-                    current.boundModelHint ?: "T50 Pro",
+                    LabelPrinterPresentation.displayModelName(
+                        context = activity,
+                        family = current.resolvedFamily,
+                        rawModelHint = current.boundModelHint,
+                        rawDeviceName = current.boundName,
+                    ),
                     LabelPrinterPresentation.transportLabel(activity, current.preferredTransport),
                 )
                 unbindBtn.visibility = View.VISIBLE
@@ -176,6 +181,7 @@ internal object LabelPrinterSettingsCard {
                     displayName = picked.name,
                     modelHint = picked.modelHint,
                     preferredKind = preferred,
+                    protocolId = picked.protocolId,
                 )
             }
             activity.trackDialog(dialog)

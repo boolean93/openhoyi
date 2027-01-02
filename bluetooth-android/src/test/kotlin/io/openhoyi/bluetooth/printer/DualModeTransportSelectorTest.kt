@@ -96,4 +96,26 @@ class DualModeTransportSelectorTest {
             assertEquals(0, rfcomm.connectCalls)
         }
     }
+
+    @Test
+    fun disablesClassicRfcommFallbackForBleOnlyPrintersLikeMarklifeP50S() = runBlocking {
+        val ble = StubTransport(TransportKind.BLE_GATT, failWith = PrinterError.Timeout("ble_connect"))
+        val rfcomm = StubTransport(TransportKind.CLASSIC_RFCOMM)
+        val selector = DualModeTransportSelector(
+            createTransport = { kind -> if (kind == TransportKind.BLE_GATT) ble else rfcomm },
+        )
+
+        try {
+            selector.connect(
+                address = "B0:50:50:00:00:01",
+                preferredKind = TransportKind.BLE_GATT,
+                allowFallback = false,
+            )
+            fail("Expected BLE timeout without RFCOMM fallback")
+        } catch (err: PrinterError.Timeout) {
+            assertEquals("ble_connect", err.stage)
+            assertEquals(1, ble.connectCalls)
+            assertEquals(0, rfcomm.connectCalls)
+        }
+    }
 }

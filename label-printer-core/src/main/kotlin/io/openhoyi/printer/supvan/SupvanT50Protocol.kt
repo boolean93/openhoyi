@@ -2,12 +2,15 @@ package io.openhoyi.printer.supvan
 
 import io.openhoyi.printer.DetectedMedia
 import io.openhoyi.printer.LabelPaperSpec
+import io.openhoyi.printer.LabelPrinterFamily
 import io.openhoyi.printer.LabelPrinterProtocol
 import io.openhoyi.printer.LabelPrinterTransport
 import io.openhoyi.printer.MonoBitmap
 import io.openhoyi.printer.PrintJobConfig
 import io.openhoyi.printer.PrintPhase
 import io.openhoyi.printer.PrintProgress
+import io.openhoyi.printer.PrinterCapabilities
+import io.openhoyi.printer.PrinterConnectionPolicy
 import io.openhoyi.printer.PrinterDeviceInfo
 import io.openhoyi.printer.PrinterError
 import io.openhoyi.printer.PrinterStatus
@@ -46,6 +49,8 @@ class SupvanT50Protocol(
     private val trace: (String) -> Unit = {},
 ) : LabelPrinterProtocol {
     override val protocolId: String = PROTOCOL_ID
+    override val family: LabelPrinterFamily = LabelPrinterFamily.SUPVAN_T50
+    override val capabilities: PrinterCapabilities = CAPABILITIES
 
     private val accumulator = Supvan7E5ACodec.FrameAccumulator()
 
@@ -495,5 +500,12 @@ class SupvanT50Protocol(
 
     companion object {
         const val PROTOCOL_ID = "supvan-t50-7e5a"
+        val CAPABILITIES = PrinterCapabilities(
+            connectionPolicy = PrinterConnectionPolicy.ON_DEMAND_KEEP_ALIVE_45S,
+            supportsRfid = true,
+            supportsBatteryQuery = true,
+            supportsClassicRfcomm = true,
+            supportsHorizontalOffset = false,
+        )
     }
 }

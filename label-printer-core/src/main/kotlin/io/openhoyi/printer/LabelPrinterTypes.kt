@@ -17,6 +17,58 @@ enum class TransportKind(val key: String) {
 }
 
 /**
+ * Supported thermal label printer protocol families.
+ */
+enum class LabelPrinterFamily(val protocolId: String) {
+    SUPVAN_T50("supvan-t50-7e5a"),
+    MARKLIFE_P50S("marklife-p50s-ble");
+
+    companion object {
+        fun fromProtocolId(protocolId: String?): LabelPrinterFamily? =
+            entries.firstOrNull { it.protocolId.equals(protocolId?.trim(), ignoreCase = true) }
+    }
+}
+
+/**
+ * Bluetooth link lifecycle policy for a label printer protocol family.
+ */
+enum class PrinterConnectionPolicy {
+    /** Connect on workbench entry / print, keep alive for 45 s idle, disconnect on exit/background. */
+    ON_DEMAND_KEEP_ALIVE_45S,
+
+    /**
+     * Exclusive BLE link: never pre-connect on preview entry; connect only when printing
+     * (or verifying connectivity) and disconnect immediately once the job finishes so other
+     * companion apps are not locked out.
+     */
+    EPHEMERAL_PER_JOB,
+}
+
+/**
+ * Feature & lifecycle capability matrix advertised by each [LabelPrinterProtocol].
+ */
+data class PrinterCapabilities(
+    val connectionPolicy: PrinterConnectionPolicy = PrinterConnectionPolicy.ON_DEMAND_KEEP_ALIVE_45S,
+    val supportsRfid: Boolean = true,
+    val supportsBatteryQuery: Boolean = true,
+    val supportsClassicRfcomm: Boolean = true,
+    val supportsHorizontalOffset: Boolean = false,
+)
+
+/**
+ * BLE GATT service & characteristic profile for a label printer family.
+ */
+data class PrinterBleGattProfile(
+    val name: String,
+    val family: LabelPrinterFamily,
+    val serviceUuid: String,
+    val writeCharUuid: String,
+    val notifyCharUuid: String? = null,
+    val secondaryNotifyCharUuid: String? = null,
+    val notifyOptional: Boolean = false,
+)
+
+/**
  * Supvan firmware material/paper types (`PaperTypeEnum` from heeen/supvan-cups `rfid.rs`).
  */
 enum class LabelPaperType(val wireCode: Int) {
@@ -102,6 +154,14 @@ sealed class DetectedMedia {
     data class NoChipFallback(
         val fallbackSpec: LabelPaperSpec,
         val rawUuidHex: String = "00000000000000",
+    ) : DetectedMedia()
+
+    /**
+     * Printer model does not support RFID consumable detection (e.g. Marklife P50S).
+     * UI keeps manual paper size selection active without showing a "no original chip" warning.
+     */
+    data class UnsupportedByPrinter(
+        val manualSpec: LabelPaperSpec,
     ) : DetectedMedia()
 }
 
@@ -285,6 +345,11 @@ data class PrintJobConfig(
     val marginBottomDots: Int = DEFAULT_MARGIN_DOTS,
     /** True when the loaded roll has no RFID chip (allows `labelRwError` + triggers `0x5D` setup). */
     val noChipPaperMode: Boolean = false,
+    /**
+     * Fine horizontal alignment offset in 203 DPI dots (`4 dots = 0.5 mm`, range `-32..+32 dots`)
+     * applied by protocols with [PrinterCapabilities.supportsHorizontalOffset] (e.g. Marklife P50S).
+     */
+    val horizontalOffsetDots: Int = 0,
     val tuning: SupvanHardwareTuning = SupvanHardwareTuning(),
 ) {
     init {
@@ -292,6 +357,9 @@ data class PrintJobConfig(
         require(copies in 1..MAX_COPIES) { "copies=$copies outside 1..$MAX_COPIES" }
         require(marginTopDots in 0..900) { "marginTopDots=$marginTopDots outside 0..900" }
         require(marginBottomDots in 0..900) { "marginBottomDots=$marginBottomDots outside 0..900" }
+        require(horizontalOffsetDots in -MAX_HORIZONTAL_OFFSET_DOTS..MAX_HORIZONTAL_OFFSET_DOTS) {
+            "horizontalOffsetDots=$horizontalOffsetDots outside -$MAX_HORIZONTAL_OFFSET_DOTS..$MAX_HORIZONTAL_OFFSET_DOTS"
+        }
     }
 
     companion object {
@@ -299,6 +367,8 @@ data class PrintJobConfig(
         const val MAX_DENSITY = 15
         const val MAX_COPIES = 20
         const val DEFAULT_MARGIN_DOTS = 8
+        const val HORIZONTAL_OFFSET_STEP_DOTS = 4 // 0.5 mm at 203 DPI
+        const val MAX_HORIZONTAL_OFFSET_DOTS = 32 // ±4.0 mm at 203 DPI
 
         /** Maps a 1..4 user UI density preset to Supvan's 0..15 hardware `nodu` trim. */
         fun hardwareDensityForPreset(preset: Int): Int = when (preset.coerceIn(1, 4)) {
