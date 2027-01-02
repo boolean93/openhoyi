@@ -53,6 +53,8 @@ internal class AiChatEngine(private val context: Context, private val data: AiRe
         onProgress: (AiStreamDelta) -> Unit = {},
         onToolStarted: () -> Unit = {},
         onCompactionStarted: () -> Unit = {},
+        onCompactionDegraded: (AiCompactionDegradation, AiDiagnostic?) -> Unit = { _, _ -> },
+        compactionCooldown: AiCompactionCooldown? = null,
         expectedKeyRevision: Long? = null,
         beforeQuestionWrite: () -> Unit = {},
         onCompacted: (AiProtocolHistory) -> Boolean = { false }): AiChatReply {
@@ -80,17 +82,31 @@ internal class AiChatEngine(private val context: Context, private val data: AiRe
             val stopObserving = credentials.observeMutation(transport::close)
             try {
                 val working = if (AiContextPolicy.needsCompact(history, input, extraTokens, imageBytes, schemaTokens)) {
-                    onCompactionStarted()
                     val summaryTransport = AiSafeTransport({ credentials.readForRequest(revision) },
-                        { credentials.revision() == revision }, budget, diagnostics = diagnostics, usage = usage, retryState = retries, onRetry = onRetry)
+                        { credentials.revision() == revision }, budget, diagnostics = diagnostics, usage = usage,
+                        retryState = retries, onRetry = onRetry,
+                        readTimeoutMillis = AiContextPolicy.SUMMARY_READ_TIMEOUT_MS)
                     val stopSummary = credentials.observeMutation(summaryTransport::close)
-                    val compacted = try { AiContextCompactor.prepare(history, lines, input, summaryTransport, attachments, vault::load, schemaTokens) {
-                        if (credentials.revision() != revision) throw AiFailure(AiProblem.KEY)
-                        onCompacted(it)
-                    } }
-                        finally { stopSummary(); summaryTransport.close() }
+                    val outcome = try {
+                        AiContextCompactor.prepareOrDegrade(
+                            history = history,
+                            lines = lines,
+                            input = input,
+                            transport = summaryTransport,
+                            attachments = attachments,
+                            loadAttachment = vault::load,
+                            schemaTokens = schemaTokens,
+                            diagnostics = diagnostics,
+                            cooldown = compactionCooldown,
+                            onCompactionStarted = onCompactionStarted,
+                        ) {
+                            if (credentials.revision() != revision) throw AiFailure(AiProblem.KEY)
+                            onCompacted(it)
+                        }
+                    } finally { stopSummary(); summaryTransport.close() }
                     if (credentials.revision() != revision) throw AiFailure(AiProblem.KEY)
-                    compacted
+                    outcome.degraded?.let { onCompactionDegraded(it, outcome.diagnostic) }
+                    outcome.history
                 } else history
                 val turn = AiProtocolTurn(working, lines, input, transport, diagnostics = diagnostics, attachments = attachments, loadAttachment = vault::load, schemaTokens = schemaTokens)
                 val result = try {
