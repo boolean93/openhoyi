@@ -54,11 +54,11 @@
 
 | Scope | 默认 | 工具 / 资源 |
 |---|---|---|
-| `read` | 默认勾选 | `get_current_status`、`get_machine_context`、`list_extraction_history`（支持 `sinceMs`/`updatedSinceMs`）、`get_extraction_samples`、`get_shot_ai_review`、`list_recent_events`、`list_beans`、`get_bean_detail`、`list_bean_ledger`、`list_curves`、`get_curve_document`、`list_curve_sequences`、`get_curve_sequence_document`、SSE 资源 `openhoyi://events` 与 `openhoyi://telemetry/live` |
-| `propose` | 默认关闭 | `propose_brew_review`、`propose_bean_entry`、`propose_custom_curve`、`propose_curve_sequence`、`get_proposal_status`（入本地「待审外部提案收件箱」，点开进原生编辑页手动点保存生效） |
+| `read` | 默认勾选 | `get_current_status`、`get_machine_context`、`list_extraction_history`（支持 `sinceMs`/`updatedSinceMs`，含白名单 `stopReason`）、`get_extraction_samples`（含高级曲线持久化 `stageMarkers`）、`get_shot_ai_review`、`list_recent_events`、`list_beans`、`get_bean_detail`、`list_bean_ledger`、`list_curves`（含内置高级模板 `adv-preset-*` 与 `mode=traditional/advanced` 过滤）、`get_curve_document`（支持 Schema 1–4 与 `adv-preset-*` 只读模板）、`list_curve_sequences`、`get_curve_sequence_document`、SSE 资源 `openhoyi://events` 与 `openhoyi://telemetry/live` |
+| `propose` | 默认关闭 | `propose_brew_review`、`propose_bean_entry`、`propose_custom_curve`（支持 Schema 1–4 与 `adv-preset-*` 另存，Schema 4 冗余旧字段自动派生）、`propose_curve_sequence`、`get_proposal_status`（入本地「待审外部提案收件箱」，点开进原生编辑页手动点保存生效） |
 | `write:notes` | 默认关闭 | `update_brew_review`（走 `BrewJournal.editUserNotes` 刷新 `notesUpdatedAtMs` 兼容豆仓 LWW，并触发 `shot.updated`） |
-| `write:beans` | 默认关闭 | `upsert_bean_batch`、`adjust_bean_stock`（幂等防负余额）、`set_prepared_dose`（全部走 `BeanInventory` / `BeanMetadataStore` / `BeanPreparation` 领域接口） |
-| `write:curves` | 默认关闭 | `save_custom_curve`、`save_curve_sequence`（复用完整安全参数校验，仅写 `draft-*` / `seq-*`，绝不修改工厂曲线、槽位或下发机器） |
+| `write:beans` | 默认关闭 | `upsert_bean_batch`、`adjust_bean_stock`（幂等防负余额）、`set_prepared_dose`、`set_default_bean`、`delete_bean_batch`（全部走 `BeanInventory` / `BeanMetadataStore` / `BeanPreparation` 领域接口，`defaultCurveId` 支持 `adv-preset-*`） |
+| `write:curves` | 默认关闭 | `save_custom_curve`（复用完整安全参数与热切策略校验，支持 Schema 1–4，拦截高级曲线静默降级，仅写 `draft-*`，绝不修改内置模板/槽位或下发机器）、`save_curve_sequence`（仅写 `seq-*`，拒绝嵌套 Schema 4 高级曲线） |
 | `control:device` | 默认关闭 | `disconnect_device`（蓝牙传输层安全断连：支持 `coffee` / `scale` / `label_printer` / `receipt_printer`；不发送机器控制命令；旧客户端升级反序列化绝不隐式授予） |
 | `control:power` | 默认关闭 | `sleep_coffee_machine`（咖啡机空闲态安全立即休眠：仅在 `READY` + 新鲜清醒 `IDLE` + 无阻断告警且无活跃写入时复用既有休眠命令；旧客户端升级反序列化绝不隐式授予） |
 
@@ -196,3 +196,27 @@ App（`MachineAlarms`）与 MCP 共享 `:device-session` 中的纯 Kotlin 位表
 | `device.offline` | 咖啡机或电子秤真实离线（意外断连超过 10s、非休眠遥测超时 > 15s、显式手动断连或固件不支持） | `device`、`status`、`previousStatus`、`reason`（`"connection_lost"`/`"telemetry_stale"`/`"disconnected"`/`"unsupported"`）、`telemetryAgeMs`、`message`、`localizedMessage` | 离线重试循环零重复；物理静默休眠不误发离线 |
 | `alarm.raised` | 新鲜 `0x40` 帧中某告警位从 `0` 置 `1`（覆盖阻断告警与 `C16` 非阻断预警） | `device="coffee"`、`bit`、`mask`、`code`、`key`、`blocking`、`severity`、`message`、`localizedMessage`、`alarmBits`、`alarmHex` | 连续相同 `0x40` 帧不重复触发；10s 防抖内短暂断连重连不重发 |
 | `alarm.cleared` | 新鲜 `0x40` 帧中已触发告警位从 `1` 复归 `0` | 同 `alarm.raised`（其中 `alarmBits`/`alarmHex` 为复归后的当前掩码） | 萃取中仅收 `0x80` 帧导致 `alarmFresh=false` 时**绝不误发 `alarm.cleared`**；断连离线不误发 `alarm.cleared` |
+
+## 7. 高级曲线（Schema 4 液重优先热切）与复盘证据对齐规范
+
+外部 MCP 与内置 HOYI.AI 共享同一套查询、复盘证据、提案归一化与硬件安全门禁，保证两端行为 100% 一致：
+
+- **列表查询与防截断分页（`list_curves`）**：
+  - 返回全部本地自定义曲线（`draft-*`，含 Schema 1–4）、4 条内置只读高级模板（`adv-preset-*`，`origin="advanced_preset"`）与原厂曲线（`factory-v3-*`）。
+  - 支持可选 `mode` 精确筛选：`"traditional"`（仅传统 Schema 1–3 / 原厂曲线）或 `"advanced"`（仅 Schema 4 高级曲线与 `adv-preset-*`）。
+  - 为防止 18–20 段高级曲线触碰列表单页 6000 字符上限，列表页对超过 6 段的高级曲线返回前 6 段紧凑预览并标记 `stagesTruncated=true`、`totalStages=N`（单条超长时自动回退无 `recipe` 摘要且绝不截空死循环）；读取完整 1–20 段配置统一调用 `get_curve_document(id)`（单文档支持最高 24 KiB）。
+- **文档读取与另存模板（`get_curve_document`）**：
+  - 支持 `draft-<UUID>`（返回完整 Schema 1–4 `document`，高级曲线附带 `isAdvanced=true`）、`factory-v3-001..100` 与 `adv-preset-*`（返回 `readOnly=true`、`origin="advanced_preset"` 与去 `id` 的 `copyTemplate`）。
+  - `adv-preset-*` 亦可用于豆仓 `defaultCurveId` 绑定，且永不允许被覆盖或删除。
+- **提案与写入归一化 + 硬件红线（`propose_custom_curve` / `save_custom_curve`）**：
+  - 支持 `create`、`replace`（`draft-*`）与 `copy_from_factory`（`sourceId` 同时接受 `factory-v3-*` 与 `adv-preset-*`）；单次提案入参上限 16 KiB。
+  - **Schema 4 自动归一化**：提交 `schema=4` 时可省略兼容旧字段（`stages`、`controlMode`、`targetHundredthsGram`、`totalWaterLimitMl`）、`advancedProfile.compensationHundredthsGram`（默认 `0`）与段名 `name`（默认 `""`），服务端基于 `advancedProfile` 自动派生规范字段；同时 100% 兼容完整 Schema 4 JSON。
+  - **严格硬校验（复用 `AdvancedCurveProfile.validate()` + `permitsHotSwitchParameters()`）**：
+    - 整条曲线唯一固定水温 `temperatureC`（`75..105 °C`，不支持中段变温）；
+    - 段数 `1..20`，支持 `pressure_constant`（1.0–12.0 bar）、`pressure_follow`（1.0–12.0 bar）、`flow`（1.0–10.0 mL/s）、`bloom`（停泵闷蒸，`targetTenths` 必须为 `0` 且 `exitType` 必须为 `"time"`）；
+    - 切段条件为单段单条件：`weight`（`50..20000` 百分克、0.1 g 步进、跨段严格递增）、`time`（`1..120` s）、`water`（`50..3000` 十分毫升、1 mL 步进）；
+    - 末段为 `weight` 时 `compensationHundredthsGram < finalWeight`；总安全水量预算硬上限 `500 mL`；
+    - **禁止静默降级**：`replace` 已有 Schema 4 高级曲线时，严禁以不含 `advancedProfile` 的传统 Schema 1–3 覆盖；允许传统曲线升级为 Schema 4；高级曲线仅 App 运行（不可写物理拨杆、不可嵌套进 `curve_sequences`）。
+- **冲煮复盘证据（`list_extraction_history` & `get_extraction_samples`）**：
+  - `list_extraction_history`（含 `limit <= 10` 与 `limit > 10` 两条分页路径）统一输出白名单化的 `stopReason`（如 `TARGET_WEIGHT`、`STAGE_COMPLETE`、`SCALE_UNAVAILABLE`、`MANUAL`、`SAFETY_TIMEOUT`、`SAFETY_WATER`、`SCALE_DISCONNECTED` 及编排终态码，绝不泄露原始内部错误文本）。
+  - `get_extraction_samples` 自动附带高级热切萃取持久化的 `stageMarkers`（`[{stageNumber, elapsedMs, summary}]`），无切段记录的历史杯次省略该字段，保持 100% 向后兼容。

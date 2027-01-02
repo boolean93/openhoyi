@@ -26,6 +26,8 @@ import kotlin.math.roundToLong
 internal interface AiReadOnlyData {
     fun currentStatus(): String
     fun curves(query: String = "", offset: Int = 0, limit: Int = 10): String
+    fun curvesFiltered(query: String = "", mode: String? = null, offset: Int = 0, limit: Int = 10): String =
+        curves(query, offset, limit)
     fun history(curveId: String? = null, offset: Int = 0, limit: Int = 10): String
     fun historyFiltered(
         curveId: String? = null,
@@ -73,8 +75,13 @@ internal class LocalAiReadOnlyData(
         AiReadOnlyQuery.currentStatus(state, now, epoch, normalized)
     }
 
-    override fun curves(query: String, offset: Int, limit: Int): String {
-        if (!AiReadOnlyQuery.validQuery(query)) return AiReadOnlyQuery.invalidArguments()
+    override fun curves(query: String, offset: Int, limit: Int): String =
+        curvesFiltered(query = query, mode = null, offset = offset, limit = limit)
+
+    override fun curvesFiltered(query: String, mode: String?, offset: Int, limit: Int): String {
+        if (!AiReadOnlyQuery.validQuery(query) || !AiReadOnlyQuery.validCurveMode(mode)) {
+            return AiReadOnlyQuery.invalidArguments()
+        }
         return safe {
             // No application lazy stores: querying must not initialize a recovering writer.
             val factory = context.assets.open("factory_curves_v3.tsv").use(FactoryCurveCatalog::load)
@@ -87,7 +94,7 @@ internal class LocalAiReadOnlyData(
             val rows = custom.map(AiReadOnlyQuery::fromDocument) +
                 advancedPresets.map(AiReadOnlyQuery::fromDocument) +
                 factory.map(AiReadOnlyQuery::fromFactory)
-            AiReadOnlyQuery.curves(rows, query, offset, limit)
+            AiReadOnlyQuery.curves(rows, query, offset, limit, mode = mode)
         }
     }
 
@@ -135,12 +142,19 @@ internal class LocalAiReadOnlyData(
         }
     }
 
-    override fun samples(shotId: String, offset: Int, limit: Int): String =
-        AiExtractionSamples.read(shotId, offset, limit,
+    override fun samples(shotId: String, offset: Int, limit: Int): String {
+        val store = ShotSamplesStore(File(context.filesDir, "shot_samples"))
+        return AiExtractionSamples.read(
+            shotId = shotId,
+            offset = offset,
+            limit = limit,
             observations = ::historyObservations,
-            load = ShotSamplesStore(File(context.filesDir, "shot_samples"))::load,
+            load = store::load,
             selectedHistoryId = selectedHistoryId,
-            authorizedShotId = authorizedShotId).toString()
+            authorizedShotId = authorizedShotId,
+            loadStageMarkers = store::loadStageMarkers,
+        ).toString()
+    }
 
     override fun beans(query: String, includeEmpty: Boolean, offset: Int, limit: Int): String =
         beansFiltered(query = query, includeEmpty = includeEmpty, storageStatus = null, offset = offset, limit = limit)
@@ -617,9 +631,33 @@ internal object AiReadOnlyQuery {
     fun validQuery(query: String) = query.length <= 100
     fun validCurveId(curveId: String?) = curveId == null || curveId.length <= 80
     fun validBeanId(beanId: String?) = beanId == null || beanId.length <= 80
+    fun validCurveMode(mode: String?) = mode == null || mode in setOf("traditional", "advanced")
     fun validSequenceMode(mode: String?) = mode == null || mode in setOf("auto-pour", "custom-group")
     fun validStorageStatus(status: String?) = status == null || status.trim().uppercase(Locale.ROOT) in VALID_STORAGE_STATUS_FILTERS
     fun invalidArguments() = JSONObject().put("status", "invalid_arguments").toString()
+
+    /** Whitelist only known product stop-reason codes so raw internal error strings never leak. */
+    fun safeStopReason(reason: String?): String? = when (reason?.trim()) {
+        null, "" -> null
+        "TARGET_WEIGHT", "目标液重停机" -> "TARGET_WEIGHT"
+        "STAGE_COMPLETE" -> "STAGE_COMPLETE"
+        "SCALE_UNAVAILABLE" -> "SCALE_UNAVAILABLE"
+        "TARE_UNCONFIRMED" -> "TARE_UNCONFIRMED"
+        "START_CONDITIONS_CHANGED" -> "START_CONDITIONS_CHANGED"
+        "MANUAL", "手动停止" -> "MANUAL"
+        "SAFETY_TIMEOUT" -> "SAFETY_TIMEOUT"
+        "SAFETY_WATER" -> "SAFETY_WATER"
+        "SCALE_DISCONNECTED" -> "SCALE_DISCONNECTED"
+        SequenceExecutionController.REASON_COMPLETED,
+        SequenceExecutionController.REASON_NEXT_RUN_NOT_STARTED,
+        SequenceExecutionController.REASON_NEXT_RUN_CONDITIONS_NOT_MET,
+        SequenceExecutionController.REASON_NEXT_RUN_UNKNOWN,
+        SequenceExecutionController.REASON_SUB_RUN_UNKNOWN,
+        SequenceExecutionController.REASON_INTER_POUR_DISCONNECTED,
+        SequenceExecutionController.REASON_CONNECTION_UNAVAILABLE,
+        SequenceExecutionController.REASON_DEVICE_STATE_CHANGED -> reason.trim()
+        else -> null
+    }
 
     private val VALID_STORAGE_STATUS_FILTERS = setOf(
         BeanMetadataStore.STATUS_STOCK,
@@ -630,9 +668,13 @@ internal object AiReadOnlyQuery {
     )
     private const val LIST_BREW_NOTES_MAX_CHARS = 120
     private const val LIST_REMARK_MAX_CHARS = 100
+    private const val LIST_MAX_ADVANCED_STAGES = 6
+    private const val LIST_STAGE_NAME_MAX_CHARS = 24
 
-    private fun advancedRecipeJson(recipe: AdvancedRecipe): JSONObject =
-        JSONObject()
+    private fun advancedRecipeJson(recipe: AdvancedRecipe): JSONObject {
+        val shownStages = recipe.stages.take(LIST_MAX_ADVANCED_STAGES)
+        val truncated = recipe.stages.size > shownStages.size
+        return JSONObject()
             .put("valueKind", "recipe_settings_not_live_readings")
             .put("mode", "advanced")
             .put("schema", 4)
@@ -640,14 +682,15 @@ internal object AiReadOnlyQuery {
             .put("requiresScale", recipe.requiresScale)
             .put("weightCompensationGrams", recipe.weightCompensationGrams)
             .put("totalSafetyWaterBudgetMl", recipe.totalSafetyWaterBudgetMl)
-            .put("stages", JSONArray(recipe.stages.map { st ->
+            .put("stages", JSONArray(shownStages.map { st ->
+                val shortName = if (st.name.length > LIST_STAGE_NAME_MAX_CHARS) {
+                    st.name.take(LIST_STAGE_NAME_MAX_CHARS - 1) + "…"
+                } else st.name
                 JSONObject()
                     .put("index", st.index)
-                    .put("name", st.name)
+                    .put("name", shortName)
                     .put("action", st.action)
                     .put("exitType", st.exitType)
-                    .put("effectiveSafetyTimeoutSeconds", st.effectiveSafetyTimeoutSeconds)
-                    .put("effectiveSafetyWaterMl", st.effectiveSafetyWaterMl)
                     .also { json ->
                         st.targetBar?.let { json.put("targetBar", it) }
                         st.targetMlPerSecond?.let { json.put("targetMlPerSecond", it) }
@@ -658,11 +701,50 @@ internal object AiReadOnlyQuery {
                         st.safetyWaterMl?.let { json.put("safetyWaterMl", it) }
                     }
             }))
+            .also { json ->
+                if (truncated) {
+                    json.put("stagesTruncated", true)
+                    json.put("totalStages", recipe.stages.size)
+                }
+            }
+    }
 
-    fun curves(rows: List<Curve>, query: String, offset: Int, limit: Int): JSONObject {
-        if (!validQuery(query)) return JSONObject(invalidArguments())
-        val matching = rows.filter { it.name.contains(query, ignoreCase = true) || it.id.contains(query, ignoreCase = true) }
-        return page(matching, offset, limit) { curve ->
+    private fun compactCurveJson(curve: Curve): JSONObject =
+        JSONObject().put("id", curve.id.take(80)).put("name", curve.name.take(100))
+            .put("origin", curve.origin).put("temperatureC", curve.temperatureC)
+            .put("targetWeightGrams", curve.targetWeightGrams ?: JSONObject.NULL)
+            .put("stageCount", curve.stageCount)
+            .put("recipeTruncated", true)
+            .also { json ->
+                if (curve.isAdvanced) {
+                    json.put("isAdvanced", true)
+                    json.put("mode", "advanced")
+                    curve.advancedRecipe?.let { adv ->
+                        json.put("controlMode", adv.controlMode)
+                        json.put("requiresScale", adv.requiresScale)
+                        json.put("totalSafetyWaterBudgetMl", adv.totalSafetyWaterBudgetMl)
+                    }
+                }
+            }
+
+    fun curves(rows: List<Curve>, query: String, offset: Int, limit: Int, mode: String? = null): JSONObject {
+        if (!validQuery(query) || !validCurveMode(mode)) return JSONObject(invalidArguments())
+        val matching = rows.filter { row ->
+            val modeMatches = when (mode) {
+                "advanced" -> row.isAdvanced
+                "traditional" -> !row.isAdvanced
+                else -> true
+            }
+            modeMatches && (row.name.contains(query, ignoreCase = true) || row.id.contains(query, ignoreCase = true))
+        }
+        val extra = if (mode != null) mapOf<String, Any>("modeFilter" to mode) else emptyMap()
+        return page(
+            rows = matching,
+            requestedOffset = offset,
+            requestedLimit = limit,
+            extra = extra,
+            compactProject = ::compactCurveJson,
+        ) { curve ->
             JSONObject().put("id", curve.id.take(80)).put("name", curve.name.take(100))
                 .put("origin", curve.origin).put("temperatureC", curve.temperatureC)
                 .put("targetWeightGrams", curve.targetWeightGrams ?: JSONObject.NULL)
@@ -741,6 +823,7 @@ internal object AiReadOnlyQuery {
     private fun observationJson(shot: BrewJournal.Observation): JSONObject =
         JSONObject().put("shotId", shot.id).put("startedAtEpochMs", shot.startedAtMs).put("status", shot.status)
             .put("curveId", shot.curveId.take(80))
+            .put("stopReason", safeStopReason(shot.reason) ?: JSONObject.NULL)
             .put("observedDurationSeconds", shot.observedMachineElapsedSeconds
                 ?.takeUnless { shot.machineTimingInterrupted == true } ?: JSONObject.NULL)
             .put("preInterruptionMachineElapsedSeconds", shot.observedMachineElapsedSeconds
@@ -1297,6 +1380,7 @@ internal object AiReadOnlyQuery {
         extra: Map<String, Any> = emptyMap(),
         maxLimit: Int = 10,
         maxChars: Int = 6000,
+        compactProject: ((T) -> JSONObject)? = null,
         project: (T) -> JSONObject,
     ): JSONObject {
         val offset = requestedOffset.coerceIn(0, 500)
@@ -1314,6 +1398,14 @@ internal object AiReadOnlyQuery {
                 .also { json -> extra.forEach { (k, v) -> json.put(k, v) } }
         }
         var result = result()
+        while (result.toString().length > maxChars && selected.size > 1) {
+            selected.removeAt(selected.lastIndex)
+            result = result()
+        }
+        if (selected.size == 1 && result.toString().length > maxChars && compactProject != null && offset < rows.size) {
+            selected[0] = compactProject(rows[offset])
+            result = result()
+        }
         while (result.toString().length > maxChars && selected.isNotEmpty()) {
             selected.removeAt(selected.lastIndex)
             result = result()

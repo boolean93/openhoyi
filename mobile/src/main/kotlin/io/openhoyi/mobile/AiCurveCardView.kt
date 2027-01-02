@@ -28,16 +28,24 @@ internal class AiCurveCardView(
         fun label(text: String, type: TaskProductVisualStyle.Type = TaskProductVisualStyle.body) =
             style.text(text, type).also { addView(it, LayoutParams(-1, -2)) }
         val item = card.item
+        val advProfile = item.advancedProfile
+        val isAdvanced = advProfile != null
+        val isTraditionalUpgrade = card.kind == AiCurveCard.Kind.REPLACE &&
+            card.before?.isAdvancedMode == false && isAdvanced
         val badge = style.text(when (card.kind) {
             AiCurveCard.Kind.RECOMMENDATION -> when {
                 card.source == "factory-v3" -> words("Factory · read only", "内置 · 只读")
                 card.source == "advanced-preset" -> words("Advanced · preset", "高级 · 预设")
-                card.document?.isAdvancedMode == true -> words("Advanced · custom", "高级 · 自定义")
+                isAdvanced -> words("Advanced · custom", "高级 · 自定义")
                 else -> words("Custom", "自定义")
             }
-            AiCurveCard.Kind.CREATE -> words("New draft", "新建草稿")
-            AiCurveCard.Kind.REPLACE -> words("Edit draft", "修改草稿")
-            AiCurveCard.Kind.COPY_FACTORY -> words("Save-as draft", "另存草稿")
+            AiCurveCard.Kind.CREATE -> if (isAdvanced) words("Advanced · new draft", "高级 · 新建草稿") else words("New draft", "新建草稿")
+            AiCurveCard.Kind.REPLACE -> when {
+                isTraditionalUpgrade -> words("Traditional → Advanced", "传统 → 高级")
+                isAdvanced -> words("Advanced · edit draft", "高级 · 修改草稿")
+                else -> words("Edit draft", "修改草稿")
+            }
+            AiCurveCard.Kind.COPY_FACTORY -> if (isAdvanced) words("Advanced · save-as draft", "高级 · 另存草稿") else words("Save-as draft", "另存草稿")
         }, TaskProductVisualStyle.auxiliary).apply {
             setTextColor(style.accent); background = style.shape(style.selected, radius = 20)
             setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
@@ -79,7 +87,6 @@ internal class AiCurveCardView(
         }
         header.addView(identity, LayoutParams(-1, -2))
         val diagram = AiCurveRecipeDiagram.from(item)
-        val advProfile = item.advancedProfile
         val headerMetaText = if (advProfile != null) {
             val targetStr = advProfile.finalTargetWeightHundredthsGram.takeIf { it > 0 }?.let {
                 "${CurveDraftNumber.format(it, 2)} g"
@@ -92,22 +99,150 @@ internal class AiCurveCardView(
         }
         header.addView(style.text(headerMetaText, TaskProductVisualStyle.auxiliary).apply { setTextColor(style.muted) }, LayoutParams(-2, -2))
         addView(header, LayoutParams(-1, -2))
-        if (diagram.renderable) {
-            val plot = AiCurveRecipeDiagramView(context, diagram, style)
-            val scroll = AiCurveRecipeDiagramScrollView(context, plot).apply {
-                contentDescription = words("Ordinal recipe stage targets, not elapsed time. Scroll horizontally if needed.", "配方段序目标，非时间轴；空间不足时可横向滚动。")
+        if (advProfile != null) {
+            val execNotice = context.getString(
+                if (advProfile.requiresScale) R.string.ai_card_advanced_exec_scale
+                else R.string.ai_card_advanced_exec_app_only,
+            )
+            addView(
+                style.text(execNotice, TaskProductVisualStyle.auxiliary, "ai/curve-card/${card.id}/exec-hint", secondary = true).apply {
+                    setTextIsSelectable(false)
+                    setSingleLine(false)
+                    maxLines = Int.MAX_VALUE
+                    ellipsize = null
+                },
+                LayoutParams(-1, -2).apply { topMargin = style.dp(4) },
+            )
+            if (isTraditionalUpgrade) {
+                val upgradeRow = LinearLayout(context).apply {
+                    orientation = HORIZONTAL
+                    tag = "ai/curve-card/${card.id}/upgrade-notice"
+                }
+                upgradeRow.addView(
+                    View(context).apply {
+                        setBackgroundColor((style.ink and 0x00FFFFFF) or (140 shl 24))
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    },
+                    LayoutParams(style.dp(2).coerceAtLeast(2), -1),
+                )
+                upgradeRow.addView(
+                    style.text(context.getString(R.string.ai_card_advanced_upgrade_notice), TaskProductVisualStyle.auxiliary, secondary = true).apply {
+                        setTextIsSelectable(false)
+                        setSingleLine(false)
+                        maxLines = Int.MAX_VALUE
+                        ellipsize = null
+                    },
+                    LayoutParams(0, -2, 1f).apply { marginStart = style.dp(8) },
+                )
+                addView(upgradeRow, LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+            }
+            val advModel = AiAdvancedCurveDiagram.from(advProfile)
+            val plot = AiAdvancedCurveDiagramView(context, advModel, style, english)
+            val scroll = AiAdvancedCurveDiagramScrollView(context, plot).apply {
+                contentDescription = words(
+                    "Ordinal advanced recipe stages with action and exit condition. Scroll horizontally if needed.",
+                    "高级曲线分段动作与切段条件，非时间轴；空间不足时可横向滚动。",
+                )
             }
             addView(scroll, LayoutParams(-1, -2).apply { topMargin = style.dp(8); bottomMargin = style.dp(4) })
             val hint = label(words("Swipe for more stages →", "横滑查看其余分段 →"), TaskProductVisualStyle.auxiliary).apply { visibility = View.GONE }
             scroll.viewTreeObserver.addOnGlobalLayoutListener {
-                // Wait for the entire child layout: a scroll-view layout callback can run before
-                // its child acquires the final width, especially after a narrow-window resize.
                 val next = if (scroll.canScrollHorizontally(1) || scroll.canScrollHorizontally(-1)) View.VISIBLE else View.GONE
                 if (hint.visibility != next) hint.visibility = next
             }
+            if (advModel.hasMixedUnits) {
+                label(words("bar / mL/s · independent scales", "bar / mL/s · 分别定标"), TaskProductVisualStyle.auxiliary)
+            }
+        } else {
+            if (diagram.renderable) {
+                val plot = AiCurveRecipeDiagramView(context, diagram, style)
+                val scroll = AiCurveRecipeDiagramScrollView(context, plot).apply {
+                    contentDescription = words("Ordinal recipe stage targets, not elapsed time. Scroll horizontally if needed.", "配方段序目标，非时间轴；空间不足时可横向滚动。")
+                }
+                addView(scroll, LayoutParams(-1, -2).apply { topMargin = style.dp(8); bottomMargin = style.dp(4) })
+                val hint = label(words("Swipe for more stages →", "横滑查看其余分段 →"), TaskProductVisualStyle.auxiliary).apply { visibility = View.GONE }
+                scroll.viewTreeObserver.addOnGlobalLayoutListener {
+                    // Wait for the entire child layout: a scroll-view layout callback can run before
+                    // its child acquires the final width, especially after a narrow-window resize.
+                    val next = if (scroll.canScrollHorizontally(1) || scroll.canScrollHorizontally(-1)) View.VISIBLE else View.GONE
+                    if (hint.visibility != next) hint.visibility = next
+                }
+            }
+            if (diagram.stages.map { it.unit }.distinct().size > 1)
+                label(words("bar / mL/s · independent scales", "bar / mL/s · 分别定标"), TaskProductVisualStyle.auxiliary)
         }
-        if (diagram.stages.map { it.unit }.distinct().size > 1)
-            label(words("bar / mL/s · independent scales", "bar / mL/s · 分别定标"), TaskProductVisualStyle.auxiliary)
+        val beforeDoc = card.before
+        val afterDoc = card.document
+        if ((card.kind == AiCurveCard.Kind.REPLACE || card.kind == AiCurveCard.Kind.COPY_FACTORY) &&
+            beforeDoc != null && afterDoc != null) {
+            val changes = AiCurveRecipeChanges.from(beforeDoc, afterDoc, english)
+            if (changes.isNotEmpty()) {
+                addView(
+                    View(context).apply {
+                        tag = "ai/curve-card/${card.id}/changes-divider"
+                        setBackgroundColor(style.border)
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    },
+                    LayoutParams(-1, style.dp(1).coerceAtLeast(1)).apply {
+                        topMargin = style.dp(8)
+                        bottomMargin = style.dp(6)
+                    },
+                )
+                val diffContainer = LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    tag = "ai/curve-card/${card.id}/changes"
+                }
+                val collapsible = changes.size >= 6
+                val visibleCount = if (collapsible) 4 else changes.size
+                val extraRows = mutableListOf<View>()
+                val sep = if (english) ": " else "："
+                changes.forEachIndexed { idx, change ->
+                    val row = style.text("${change.label}$sep${change.before} → ${change.after}", TaskProductVisualStyle.auxiliary).apply {
+                        setTextIsSelectable(false)
+                        setSingleLine(false)
+                        maxLines = Int.MAX_VALUE
+                        ellipsize = null
+                        if (idx >= visibleCount) visibility = View.GONE
+                    }
+                    if (idx >= visibleCount) extraRows += row
+                    diffContainer.addView(row, LayoutParams(-1, -2).apply {
+                        if (idx > 0) topMargin = style.dp(2)
+                    })
+                }
+                if (collapsible) {
+                    val hiddenCount = changes.size - visibleCount
+                    var expanded = false
+                    val toggle = style.text(
+                        context.getString(R.string.ai_card_changes_expand, hiddenCount),
+                        TaskProductVisualStyle.auxiliary,
+                        "ai/curve-card/${card.id}/changes-toggle",
+                    ).apply {
+                        setTextColor(style.accent)
+                        setTextIsSelectable(false)
+                        isClickable = true
+                        isFocusable = true
+                        setSingleLine(false)
+                        maxLines = Int.MAX_VALUE
+                        ellipsize = null
+                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                        minHeight = style.dp(48)
+                        minimumHeight = style.dp(48)
+                        setOnClickListener {
+                            expanded = !expanded
+                            val nextVis = if (expanded) View.VISIBLE else View.GONE
+                            extraRows.forEach { it.visibility = nextVis }
+                            text = if (expanded) {
+                                context.getString(R.string.ai_card_changes_collapse)
+                            } else {
+                                context.getString(R.string.ai_card_changes_expand, hiddenCount)
+                            }
+                        }
+                    }
+                    diffContainer.addView(toggle, LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
+                }
+                addView(diffContainer, LayoutParams(-1, -2))
+            }
+        }
         val actions = object : LinearLayout(context) {
             private val rows = mutableListOf<List<View>>()
             private val gap = style.dp(8)
