@@ -3,7 +3,7 @@
     <string name="task_comparison_choose_cup">Choose a record</string>
     <string name="task_comparison_missing_selection">Selected record unavailable; choose again</string>
     <string name="task_comparison_pressure">Pressure · bar</string>
-    <string name="task_comparison_water">Machine cumulative water · ml</string>
+    <string name="task_comparison_water">Machine cumulative water · mL</string>
     <string name="task_comparison_water_flow">Water flow · mL/s</string>
     <string name="task_comparison_weight">Raw scale reading · g</string>
     <string name="task_comparison_temperature">Raw machine temperature · °C</string>

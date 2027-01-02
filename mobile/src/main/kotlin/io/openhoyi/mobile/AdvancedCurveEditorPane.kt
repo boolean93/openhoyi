@@ -1184,8 +1184,8 @@ internal class AdvancedCurveEditorPane(
             gravity = Gravity.START or Gravity.CENTER_VERTICAL,
         )
         safetyDrawer.visibility = if (safetyExpanded) View.VISIBLE else View.GONE
-        safetyTimeoutValue.text = "${timeout}s"
-        safetyWaterValue.text = "${water}mL"
+        safetyTimeoutValue.text = "${timeout} s"
+        safetyWaterValue.text = "${water} mL"
         safetyResetBtn.visibility = if (custom) View.VISIBLE else View.GONE
     }
 
@@ -1199,8 +1199,8 @@ internal class AdvancedCurveEditorPane(
             }
             AdvancedCurveProfile.ExitConditionType.TIME -> activity.getString(R.string.advanced_exit_time_cut, st.exitValue)
             AdvancedCurveProfile.ExitConditionType.WATER -> {
-                val ml = if (st.exitValue % 10 == 0) "${st.exitValue / 10}mL"
-                else String.format(Locale.ROOT, "%.1fmL", st.exitValue / 10.0)
+                val ml = if (st.exitValue % 10 == 0) "${st.exitValue / 10} mL"
+                else String.format(Locale.ROOT, "%.1f mL", st.exitValue / 10.0)
                 activity.getString(R.string.advanced_exit_water_cut, ml)
             }
         }

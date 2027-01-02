@@ -3,6 +3,61 @@ package io.openhoyi.mobile
 /** Visible changes from exact native snapshots, never a model-authored summary or an execution permit. */
 internal object AiCurveRecipeChanges {
     data class Change(val label: String, val before: String, val after: String, val stageOrdinal: Int? = null)
+    data class FormattedChange(val text: String, val afterStart: Int, val afterEnd: Int)
+
+    private val GENERIC_BLOOM_NAMES_ZH = setOf(
+        "闷蒸",
+        "停泵闷蒸",
+        "闷蒸停泵",
+        "闷蒸（停泵）",
+        "闷蒸(停泵)",
+    )
+    private val GENERIC_BLOOM_NAMES_EN = setOf(
+        "bloom",
+        "blooming",
+        "bloom pause",
+        "bloom (pump off)",
+        "bloom(pump off)",
+        "pump-off bloom",
+        "pump off bloom",
+    )
+
+    internal fun formatChangeRow(change: Change, english: Boolean): FormattedChange {
+        val sep = if (english) ": " else "："
+        val prefix = "${change.label}$sep${change.before} → "
+        val full = prefix + change.after
+        return FormattedChange(text = full, afterStart = prefix.length, afterEnd = full.length)
+    }
+
+    internal fun formatAdvancedStageSummary(stage: AdvancedCurveProfile.Stage, english: Boolean): String {
+        val base = AiCurveWritePresentation.formatAdvancedStage(stage, english)
+        val rawName = stage.name.trim()
+        if (rawName.isEmpty()) return base
+        if (stage.action == AdvancedCurveProfile.StageAction.BLOOM) {
+            val normalized = rawName.lowercase().replace(Regex("\\s+"), " ")
+            if (normalized in GENERIC_BLOOM_NAMES_ZH || normalized in GENERIC_BLOOM_NAMES_EN) {
+                return base
+            }
+            val splitIndex = base.indexOf(" · ")
+            if (splitIndex >= 0) {
+                val tail = base.substring(splitIndex)
+                if (!english && rawName.contains("闷蒸")) {
+                    val heading = if (rawName.contains("停泵")) rawName else "$rawName（停泵）"
+                    return heading + tail
+                }
+                if (english && normalized.contains("bloom")) {
+                    val heading = if (normalized.contains("pump off") || normalized.contains("pump-off")) {
+                        rawName
+                    } else {
+                        "$rawName (pump off)"
+                    }
+                    return heading + tail
+                }
+            }
+        }
+        return "$rawName · $base"
+    }
+
     fun from(before: CustomCurveDocument, after: CustomCurveDocument, english: Boolean): List<Change> = buildList {
         fun words(en: String, zh: String) = if (english) en else zh
         val missing = words("not set", "未设置")
@@ -26,7 +81,7 @@ internal object AiCurveRecipeChanges {
         addField("Temperature setting", "全程温度设定", "${before.temperatureC} °C", "${after.temperatureC} °C")
         if (before.isAdvancedMode || after.isAdvancedMode) {
             fun profileMode(doc: CustomCurveDocument) = if (doc.isAdvancedMode) {
-                words("Advanced (weight-first)", "高级模式（液重优先）")
+                words("Advanced", "高级模式")
             } else {
                 words("Traditional", "传统模式")
             }
@@ -60,8 +115,7 @@ internal object AiCurveRecipeChanges {
                 val adv = doc.advancedProfile
                 if (adv != null) {
                     val st = adv.stages.getOrNull(index) ?: return words("none", "无")
-                    val prefix = if (st.name.isNotBlank()) "${st.name} · " else ""
-                    return prefix + AiCurveWritePresentation.formatAdvancedStage(st, english)
+                    return formatAdvancedStageSummary(st, english)
                 }
                 val st = doc.stages.getOrNull(index) ?: return words("none", "无")
                 val unit = if (doc.isFlowStage(index)) "mL/s" else "bar"

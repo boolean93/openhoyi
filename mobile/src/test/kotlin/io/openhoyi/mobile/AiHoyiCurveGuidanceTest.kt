@@ -27,8 +27,8 @@ class AiHoyiCurveGuidanceTest {
             assertEquals(firstFlow, decoded.isFlowStage(0)); assertTrue(decoded.isFlowStage(1))
             val presentation = AiCurveWritePresentation.recipe(decoded, true)
             assertTrue(presentation.contains(if (fast) "Hs" else "Ls"))
-            assertTrue(presentation.contains(if (firstFlow) "2.5 ml/s; 10 ml" else "9 bar; 10 ml"))
-            assertTrue(presentation.contains("3 ml/s; 20 ml")); assertTrue(presentation.contains("-0.5 g"))
+            assertTrue(presentation.contains(if (firstFlow) "2.5 mL/s; 10 mL" else "9 bar; 10 mL"))
+            assertTrue(presentation.contains("3 mL/s; 20 mL")); assertTrue(presentation.contains("-0.5 g"))
         }
         assertTrue(AiHoyiCurveGuidance.SCREENSHOT.contains("慢速/Ls=pressureLogic false, 快速/Hs=true"))
         assertTrue(AiHoyiCurveGuidance.SCREENSHOT.contains("firstSegmentFlowMode is false for first-stage bar, true for first-stage mL/s"))

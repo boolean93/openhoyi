@@ -90,7 +90,7 @@ class LegacyShotChartView(context: Context) : View(context) {
         canvas.drawText(context.getString(R.string.chart_legacy_pressure, number(maxPressure)), left + dp(32f), firstBaseline, label)
         canvas.drawText(context.getString(R.string.chart_legacy_water, number(maxFlow)), left + dp(32f), secondBaseline, label)
         canvas.drawText("bar", left, top - dp(8f), label)
-        canvas.drawText("ml/s", right - label.measureText("ml/s"), top - dp(8f), label)
+        canvas.drawText("mL/s", right - label.measureText("mL/s"), top - dp(8f), label)
         val grid = Paint(axis).apply { alpha = 55 }
         val divisions = ((bottom - top) / (lineHeight + dp(8f))).toInt().coerceIn(1, 6)
         for (index in 0..divisions) {
@@ -195,7 +195,7 @@ private class LegacyChartRenderer(private val context: Context, private val styl
         legend(flowLegend, if (stacked(width)) left else right - label.measureText(flowLegend) - dp(32f),
             if (stacked(width)) baseline + line + dp(4f) else baseline, flow)
         text("bar", left, box.top - dp(8f), "pressure-unit", pressure.color)
-        text("ml/s", right - label.measureText("ml/s"), box.top - dp(8f), "flow-unit", flow.color)
+        text("mL/s", right - label.measureText("mL/s"), box.top - dp(8f), "flow-unit", flow.color)
         val divisions = (box.height() / (line + dp(8f))).toInt().coerceIn(1, 6)
         for (index in 0..divisions) {
             val fraction = index.toFloat() / divisions

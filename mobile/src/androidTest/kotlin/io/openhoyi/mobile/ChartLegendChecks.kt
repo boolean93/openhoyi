@@ -39,7 +39,7 @@ internal class ChartLegendChecks(private val test: Instrumentation) {
                         layout()
                         val expected = listOf(
                             Triple("PRESSURE", R.string.task_chart_pressure, "bar"),
-                            Triple("WATER", R.string.task_chart_water, "ml"),
+                            Triple("WATER", R.string.task_chart_water, "mL"),
                             Triple("WEIGHT", R.string.task_chart_weight, "g"),
                             Triple("TEMPERATURE", R.string.task_chart_temperature, "°C"))
                         // Dynamic axes: the expected legend endpoints are the projected range,
@@ -72,7 +72,7 @@ internal class ChartLegendChecks(private val test: Instrumentation) {
                             check(control.contentDescription.toString().contains("$name;$expectedRange")) {
                                 "$fixture accessible physical range missing"
                             }
-                            check(!label.contains("ml/s") && !label.contains("g/s")) { "$fixture flow replaced quantity" }
+                            check(!label.contains("ml/s") && !label.contains("mL/s") && !label.contains("g/s")) { "$fixture flow replaced quantity" }
                             check(control.width >= 48 * density && control.height >= 48 * density)
                             LanguageUiLayoutChecks.textFits(control, fixture)
                             val rect = Rect(control.left, control.top, control.right, control.bottom)
@@ -135,7 +135,7 @@ internal class ChartLegendChecks(private val test: Instrumentation) {
                                     val focusedCanvas = TrendChartTextChecks.TextBoundsCanvas(focusedBitmap,
                                         TextView(context).apply { textSize = 11f }.textSize, "$fixture focused ${metric.first}")
                                     plot.draw(focusedCanvas)
-                                    val axisUnits = focusedCanvas.texts.filter { it in listOf("bar", "ml", "g", "°C") }
+                                    val axisUnits = focusedCanvas.texts.filter { it in listOf("bar", "mL", "g", "°C") }
                                     val range = endpoints.getValue(metric.first)
                                     check(axisUnits == listOf(metric.third) &&
                                         range.first in focusedCanvas.texts && range.second in focusedCanvas.texts) {

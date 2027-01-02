@@ -43,13 +43,13 @@ internal object TrendChartTextChecks {
                 check((missingWeight && !control.isEnabled && control.contentDescription.contains(activity.getString(R.string.task_chart_missing_scale)) ||
                     !missingWeight && control.contentDescription.toString().contains("–")) && label.contains(when (control.tag) {
                     "chart-metric:PRESSURE" -> "bar"
-                    "chart-metric:WATER" -> "ml"
+                    "chart-metric:WATER" -> "mL"
                     "chart-metric:WEIGHT" -> "g"
                     else -> "°C"
                 })) { "$fixture metric has no independent unit/range: $label" }
                 LanguageUiLayoutChecks.textFits(control, "$fixture metric legend")
             }
-            check(controls.none { (it as TextView).text.contains("g/s") || it.text.contains("ml/s") })
+            check(controls.none { (it as TextView).text.contains("g/s") || it.text.contains("ml/s") || it.text.contains("mL/s") })
             if (data.second.isNotEmpty()) {
                 val explanation = children.single { it.tag == "chart-reference-caption" } as TextView
                 check(explanation.visibility == View.VISIBLE && explanation.text.isNotBlank()) { "$fixture historical reference is not explained" }
@@ -67,7 +67,7 @@ internal object TrendChartTextChecks {
                     val description = control.contentDescription.toString()
                     val unit = when (control.tag) {
                         "chart-metric:PRESSURE" -> "bar"
-                        "chart-metric:WATER" -> "ml"
+                        "chart-metric:WATER" -> "mL"
                         "chart-metric:WEIGHT" -> "g"
                         else -> "°C"
                     }
@@ -76,7 +76,7 @@ internal object TrendChartTextChecks {
                         "$fixture missing physical axis behind compact legend: $description"
                     }
                 }
-                check("bar" in canvas.texts && "g/s" !in canvas.texts && "ml/s" !in canvas.texts) { "Physical units missing or replaced with flow" }
+                check("bar" in canvas.texts && "g/s" !in canvas.texts && "ml/s" !in canvas.texts && "mL/s" !in canvas.texts) { "Physical units missing or replaced with flow" }
             } finally { bitmap.recycle() }
         }
     }

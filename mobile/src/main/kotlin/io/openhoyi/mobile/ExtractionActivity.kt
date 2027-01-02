@@ -910,7 +910,7 @@ class ExtractionActivity : ThemedActivity() {
         val scaleQuantity = scale != null || snapshot.scaleState == DeviceState.READY
         quantityLabel.show(getString(if (scaleQuantity) R.string.task_extraction_scale else R.string.task_extraction_water))
         val water = (frame as? ExtractionTelemetry)?.takeUnless { it.brewWait }?.totalWaterTenthsMl
-        val waterText = "${water?.let { String.format(Locale.ROOT, "%.1f", it / 10.0) } ?: "—"} ml"
+        val waterText = "${water?.let { String.format(Locale.ROOT, "%.1f", it / 10.0) } ?: "—"} mL"
         weightValue.show(if (scaleQuantity) "${scale?.let(::number) ?: "—"} g" else waterText)
         waterValue.show(getString(R.string.task_extraction_water) + " " + waterText)
         (waterValue.parent.parent as View).visibility = if (scaleQuantity) View.VISIBLE else View.GONE
@@ -1097,9 +1097,9 @@ class ExtractionActivity : ThemedActivity() {
             val number = match?.value ?: "—"
             val suffix = when (this) {
                 elapsedValue -> if (match == null || value == "—") null else "s"
-                weightValue -> if (value.endsWith(" g")) "g" else if (value.endsWith(" ml")) "ml" else null
+                weightValue -> if (value.endsWith(" g")) "g" else if (value.endsWith(" mL")) "mL" else null
                 pressureValue -> "bar"
-                waterValue -> "ml"
+                waterValue -> "mL"
                 temperatureValue -> "°C"
                 else -> null
             }

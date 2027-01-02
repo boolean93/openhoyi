@@ -55,7 +55,7 @@ class FourMetricChartProjectionTest {
             ChartMetric.TEMPERATURE), data.series.map { it.metric })
         assertEquals(listOf(9f, 12.3f, 4.56f, 93.5f),
             data.series.map { it.current.single().single().value })
-        assertEquals(listOf("bar", "ml", "g", "°C"), data.series.map { it.metric.unit })
+        assertEquals(listOf("bar", "mL", "g", "°C"), data.series.map { it.metric.unit })
         assertTrue(data.series.all { it.reference.isEmpty() })
     }
 

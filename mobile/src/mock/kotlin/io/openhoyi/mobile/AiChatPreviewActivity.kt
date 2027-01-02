@@ -40,8 +40,7 @@ open class AiChatPreviewActivity : Activity() {
         }
         if (language == AppLanguage.CHINESE) theme.applyStyle(R.style.MobileChineseTypography, true)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        window.statusBarColor = if (dark) 0xFF11191A.toInt() else 0xFFF9FAF9.toInt()
-        window.navigationBarColor = if (dark) 0xFF1B2526.toInt() else 0xFFFFFFFF.toInt()
+        EdgeToEdgeWindow.apply(this, dark)
         if (isolatedOfflinePreview) {
             if (!(application as MobileApplication).offlinePreviewProcessReady) {
                 offlineRejected = true

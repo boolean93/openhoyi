@@ -99,7 +99,7 @@ class ShotPrintReceiptTest {
         assertEquals("36.2 g", model.yieldGrams)
         assertEquals("1:2.0", model.ratioText)
         assertEquals("27 s", model.durationSeconds)
-        assertEquals("68.4 ml", model.waterMl)
+        assertEquals("68.4 mL", model.waterMl)
         assertEquals("92.8 °C", model.temperatureSummary)
         assertEquals("埃塞俄比亚 花魁 SOE", model.beanName)
         assertEquals("山风咖啡馆", model.shopSignature)

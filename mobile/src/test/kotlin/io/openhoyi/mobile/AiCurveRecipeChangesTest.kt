@@ -53,4 +53,50 @@ class AiCurveRecipeChangesTest {
         assertEquals(1, changes.size); assertEquals("Name", changes.single().label)
         assertEquals(bytes, before.encode()); assertEquals(before.stages, renamed.stages)
     }
+
+    @Test fun bloomStageNameDeduplicatesGenericAndCustomBloomLabels() {
+        fun bloom(name: String, seconds: Int = 12) = AdvancedCurveProfile.Stage(
+            name = name,
+            action = AdvancedCurveProfile.StageAction.BLOOM,
+            targetTenths = 0,
+            exitType = AdvancedCurveProfile.ExitConditionType.TIME,
+            exitValue = seconds,
+        )
+        assertEquals("闷蒸（停泵） · 12 s", AiCurveRecipeChanges.formatAdvancedStageSummary(bloom("闷蒸"), english = false))
+        assertEquals("闷蒸（停泵） · 12 s", AiCurveRecipeChanges.formatAdvancedStageSummary(bloom("停泵闷蒸"), english = false))
+        assertEquals("Bloom (pump off) · 12 s", AiCurveRecipeChanges.formatAdvancedStageSummary(bloom("Bloom"), english = true))
+        assertEquals("Bloom (pump off) · 12 s", AiCurveRecipeChanges.formatAdvancedStageSummary(bloom("Blooming"), english = true))
+        assertEquals("浅烘闷蒸（停泵） · 15 s", AiCurveRecipeChanges.formatAdvancedStageSummary(bloom("浅烘闷蒸", 15), english = false))
+        assertEquals("Long Bloom (pump off) · 15 s", AiCurveRecipeChanges.formatAdvancedStageSummary(bloom("Long Bloom", 15), english = true))
+        assertEquals("静置 · 闷蒸（停泵） · 10 s", AiCurveRecipeChanges.formatAdvancedStageSummary(bloom("静置", 10), english = false))
+    }
+
+    @Test fun formattedChangeRowSeparatesMutedPrefixFromPrimaryAfterValue() {
+        val zh = AiCurveRecipeChanges.formatChangeRow(
+            AiCurveRecipeChanges.Change("曲线模式", "传统模式", "高级模式"),
+            english = false,
+        )
+        assertEquals("曲线模式：传统模式 → 高级模式", zh.text)
+        assertEquals("曲线模式：传统模式 → ", zh.text.substring(0, zh.afterStart))
+        assertEquals("高级模式", zh.text.substring(zh.afterStart, zh.afterEnd))
+
+        val en = AiCurveRecipeChanges.formatChangeRow(
+            AiCurveRecipeChanges.Change("Curve mode", "Traditional", "Advanced"),
+            english = true,
+        )
+        assertEquals("Curve mode: Traditional → Advanced", en.text)
+        assertEquals("Curve mode: Traditional → ", en.text.substring(0, en.afterStart))
+        assertEquals("Advanced", en.text.substring(en.afterStart, en.afterEnd))
+    }
+
+    @Test fun advancedBarExitLabelsUseUniformSpaceBeforeUnit() {
+        val water = AdvancedCurveProfile.Stage("润粉", AdvancedCurveProfile.StageAction.FLOW, 30, AdvancedCurveProfile.ExitConditionType.WATER, 200)
+        val time = AdvancedCurveProfile.Stage("闷蒸", AdvancedCurveProfile.StageAction.BLOOM, 0, AdvancedCurveProfile.ExitConditionType.TIME, 18)
+        val weightMid = AdvancedCurveProfile.Stage("主萃", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 90, AdvancedCurveProfile.ExitConditionType.WEIGHT, 2850)
+        val weightLast = AdvancedCurveProfile.Stage("收尾", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 60, AdvancedCurveProfile.ExitConditionType.WEIGHT, 3600)
+        assertEquals("20 mL", CurveRecipePlanView.formatAdvancedBarExitLabel(water, isLast = false, stopShort = "停"))
+        assertEquals("18 s", CurveRecipePlanView.formatAdvancedBarExitLabel(time, isLast = false, stopShort = "停"))
+        assertEquals("28.5 g", CurveRecipePlanView.formatAdvancedBarExitLabel(weightMid, isLast = false, stopShort = "停"))
+        assertEquals("36 g 停", CurveRecipePlanView.formatAdvancedBarExitLabel(weightLast, isLast = true, stopShort = "停"))
+    }
 }

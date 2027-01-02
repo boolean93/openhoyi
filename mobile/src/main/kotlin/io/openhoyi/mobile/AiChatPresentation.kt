@@ -40,6 +40,35 @@ import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 
+/** Routes system bars, display cutouts, and IME insets so the chat backdrop and bars extend edge-to-edge. */
+internal data class AiChatInsetLayout(
+    val header: SystemBarInsets,
+    val transcript: SystemBarInsets,
+    val composerDock: SystemBarInsets,
+    val safeWindow: SystemBarInsets,
+    val imeVisible: Boolean,
+)
+
+internal object AiChatInsetPolicy {
+    fun resolve(
+        bars: SystemBarInsets,
+        imeBottom: Int,
+        imeVisible: Boolean,
+    ): AiChatInsetLayout {
+        val safeLeft = bars.left.coerceAtLeast(0)
+        val safeTop = bars.top.coerceAtLeast(0)
+        val safeRight = bars.right.coerceAtLeast(0)
+        val safeBottom = maxOf(bars.bottom.coerceAtLeast(0), imeBottom.coerceAtLeast(0))
+        return AiChatInsetLayout(
+            header = SystemBarInsets(left = safeLeft, top = safeTop, right = safeRight, bottom = 0),
+            transcript = SystemBarInsets(left = safeLeft, top = 0, right = safeRight, bottom = 0),
+            composerDock = SystemBarInsets(left = safeLeft, top = 0, right = safeRight, bottom = safeBottom),
+            safeWindow = SystemBarInsets(left = safeLeft, top = safeTop, right = safeRight, bottom = safeBottom),
+            imeVisible = imeVisible,
+        )
+    }
+}
+
 /** Shared, display-only chat shell. The host owns all storage, service and request behavior. */
 internal class AiChatPresentation(
     private val context: Context,
@@ -90,6 +119,10 @@ internal class AiChatPresentation(
     private var promptTemplateHost: FrameLayout? = null
     private var promptTemplateButtons: List<Button> = emptyList()
     private var imeVisible = false
+    private var appliedSafeInsets = SystemBarInsets.ZERO
+    private var headerWallpaperActive = false
+    private lateinit var headerOverlay: LinearLayout
+    private lateinit var composerDock: LinearLayout
     private var imagePreviews: AiImagePreviews? = null
     val status: TextView
     val scroll: ScrollView
@@ -114,22 +147,15 @@ internal class AiChatPresentation(
         (context as? android.app.Activity)?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         root = style.column("ai/chat/root").apply {
             setBackgroundColor(style.page)
-            setOnApplyWindowInsetsListener { view, insets ->
+            setOnApplyWindowInsetsListener { _, insets ->
+                val bars = EdgeToEdgeWindow.extractSystemBarInsets(insets)
+                val imeBottom = EdgeToEdgeWindow.extractImeBottom(insets)
                 val imeOpen = if (Build.VERSION.SDK_INT >= 30) {
-                    val area = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                    view.setPadding(area.left, area.top, area.right, area.bottom)
                     insets.isVisible(WindowInsets.Type.ime())
                 } else {
-                    @Suppress("DEPRECATION")
-                    view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                        insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-                    @Suppress("DEPRECATION")
-                    insets.systemWindowInsetBottom > style.dp(100)
+                    bars.bottom > style.dp(100)
                 }
-                if (imeVisible != imeOpen) {
-                    imeVisible = imeOpen
-                    updatePromptTemplatesVisibility()
-                }
+                applyInsetLayout(AiChatInsetPolicy.resolve(bars, imeBottom, imeOpen))
                 insets
             }
         }
@@ -204,16 +230,68 @@ internal class AiChatPresentation(
             // scrollable leading space, without a hard divider below the overlay.
             setPadding(0, 0, 0, fade + style.dp(1))
             // The lower action-bar body is translucent, not just its trailing gap.
+            // Behind the status bar, photo mode uses a soft translucent scrim so wallpaper
+            // flows seamlessly to the top edge while keeping status bar icons legible.
             background = object : Drawable() {
                 private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-                override fun onBoundsChange(bounds: android.graphics.Rect) {
+                private var lastTop = Int.MIN_VALUE
+                private var lastBottom = Int.MIN_VALUE
+                private var lastPaddingTop = Int.MIN_VALUE
+                private var lastPhoto = false
+
+                private fun ensureShader(bounds: Rect) {
+                    val padTop = this@apply.paddingTop
+                    if (lastTop == bounds.top && lastBottom == bounds.bottom &&
+                        lastPaddingTop == padTop && lastPhoto == headerWallpaperActive &&
+                        paint.shader != null
+                    ) return
+                    lastTop = bounds.top
+                    lastBottom = bounds.bottom
+                    lastPaddingTop = padTop
+                    lastPhoto = headerWallpaperActive
                     val rgb = style.page and 0x00FFFFFF
-                    paint.shader = android.graphics.LinearGradient(0f, bounds.top.toFloat(),
-                        0f, bounds.bottom.toFloat(), intArrayOf(style.page, rgb or (242 shl 24),
-                            rgb or (128 shl 24), rgb), floatArrayOf(0f, .45f, .72f, 1f),
-                        android.graphics.Shader.TileMode.CLAMP)
+                    val height = bounds.height().toFloat().coerceAtLeast(1f)
+                    val toolbarStart = (padTop / height).coerceIn(0f, 0.9f)
+                    val fadeSpan = (1f - toolbarStart).coerceAtLeast(0.01f)
+                    val colors = if (headerWallpaperActive) {
+                        intArrayOf(
+                            rgb or (180 shl 24),
+                            rgb or (180 shl 24),
+                            rgb or (168 shl 24),
+                            rgb or (112 shl 24),
+                            rgb,
+                        )
+                    } else {
+                        intArrayOf(
+                            style.page,
+                            style.page,
+                            rgb or (242 shl 24),
+                            rgb or (128 shl 24),
+                            rgb,
+                        )
+                    }
+                    val stops = floatArrayOf(
+                        0f,
+                        toolbarStart,
+                        toolbarStart + 0.45f * fadeSpan,
+                        toolbarStart + 0.72f * fadeSpan,
+                        1f,
+                    )
+                    paint.shader = android.graphics.LinearGradient(
+                        0f, bounds.top.toFloat(), 0f, bounds.bottom.toFloat(),
+                        colors, stops, android.graphics.Shader.TileMode.CLAMP,
+                    )
                 }
-                override fun draw(canvas: Canvas) { canvas.drawRect(bounds, paint) }
+
+                override fun onBoundsChange(bounds: Rect) {
+                    ensureShader(bounds)
+                }
+
+                override fun draw(canvas: Canvas) {
+                    ensureShader(bounds)
+                    canvas.drawRect(bounds, paint)
+                }
+
                 override fun setAlpha(alpha: Int) { paint.alpha = alpha; invalidateSelf() }
                 override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter; invalidateSelf() }
                 @Deprecated("Drawable opacity") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
@@ -222,6 +300,7 @@ internal class AiChatPresentation(
             isClickable = true
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+        headerOverlay = header
         header.addView(toolbar, LinearLayout.LayoutParams(-1, -2))
         transcript = style.column("ai/chat/transcript").apply {
             setPadding(style.dp(16), 0, style.dp(16), style.dp(16))
@@ -233,7 +312,12 @@ internal class AiChatPresentation(
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }.apply { addView(transcript, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL)) }
-        scroll = ScrollView(context).apply { isFillViewport = true; addView(transcriptFrame) }
+        scroll = ScrollView(context).apply {
+            isFillViewport = true
+            clipToPadding = false
+            clipChildren = false
+            addView(transcriptFrame)
+        }
         val conversation = object : FrameLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 // This spacer belongs to scroll content, not the viewport. It scrolls away
@@ -251,7 +335,6 @@ internal class AiChatPresentation(
         root.addView(conversation, LinearLayout.LayoutParams(-1, 0, 1f))
         // Transcript alone scrolls. The composer never follows the growing message history.
         val composer = style.row("ai/chat/composer").apply {
-            protectBackdropContent()
             gravity = Gravity.CENTER_VERTICAL
             setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
         }
@@ -350,6 +433,9 @@ internal class AiChatPresentation(
             tag = "ai/chat/composer-divider"
             setBackgroundColor(style.border)
         }, LinearLayout.LayoutParams(-1, style.dp(1)))
+        composerDock = style.column("ai/chat/composer-dock").apply {
+            protectBackdropContent()
+        }
         val composerFrame = object : FrameLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val width = View.MeasureSpec.getSize(widthMeasureSpec)
@@ -367,14 +453,14 @@ internal class AiChatPresentation(
             isHorizontalScrollBarEnabled = false
             addView(draftImages, FrameLayout.LayoutParams(-2, -2))
         }
-        root.addView(draftImageScroll, LinearLayout.LayoutParams(-1, -2))
-        root.addView(draftFiles, LinearLayout.LayoutParams(-1, -2))
+        composerDock.addView(draftImageScroll, LinearLayout.LayoutParams(-1, -2))
+        composerDock.addView(draftFiles, LinearLayout.LayoutParams(-1, -2))
         onSwapDraft?.let { swap ->
             swapDraftButton = style.button(Button(context)).apply {
                 text = context.getString(R.string.ai_swap_draft)
                 visibility = View.GONE
                 setOnClickListener { swap() }
-                root.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(16) })
+                composerDock.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(16) })
             }
         }
         onSelectTemplate?.let { selectTemplate ->
@@ -434,13 +520,34 @@ internal class AiChatPresentation(
                 tag = "ai/chat/prompt-templates-host"
                 addView(stripScroll, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL))
             }
-            root.addView(promptTemplateHost, LinearLayout.LayoutParams(-1, -2))
+            composerDock.addView(promptTemplateHost, LinearLayout.LayoutParams(-1, -2))
         }
-        root.addView(composerFrame, LinearLayout.LayoutParams(-1, -2))
+        composerDock.addView(composerFrame, LinearLayout.LayoutParams(-1, -2))
+        root.addView(composerDock, LinearLayout.LayoutParams(-1, -2))
+        pageBackgrounds?.let { store ->
+            root.observeActiveWallpaper(store) { photo ->
+                if (headerWallpaperActive != photo) {
+                    headerWallpaperActive = photo
+                    headerOverlay.background?.invalidateSelf()
+                }
+            }
+        }
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewAttachedToWindow(view: View) { view.requestApplyInsets() }
             override fun onViewDetachedFromWindow(view: View) { dismissOptions() }
         })
+    }
+
+    private fun applyInsetLayout(layout: AiChatInsetLayout) {
+        appliedSafeInsets = layout.safeWindow
+        EdgeToEdgeWindow.applyPaddingPreservingBase(headerOverlay, layout.header)
+        headerOverlay.background?.invalidateSelf()
+        EdgeToEdgeWindow.applyPaddingPreservingBase(scroll, layout.transcript)
+        EdgeToEdgeWindow.applyPaddingPreservingBase(composerDock, layout.composerDock)
+        if (imeVisible != layout.imeVisible) {
+            imeVisible = layout.imeVisible
+            updatePromptTemplatesVisibility()
+        }
     }
     fun dismissOptions() {
         val popup = options
@@ -512,7 +619,10 @@ internal class AiChatPresentation(
         choice(R.string.ai_attachment_camera) { onChooseAttachment?.invoke(AiAttachmentChoice.CAMERA) ?: onAttachment?.invoke() }
         choice(R.string.ai_attachment_image) { onChooseAttachment?.invoke(AiAttachmentChoice.IMAGE) ?: onAttachment?.invoke() }
         choice(R.string.ai_attachment_document) { onChooseAttachment?.invoke(AiAttachmentChoice.DOCUMENT) ?: onAttachment?.invoke() }
-        val width = minOf(style.dp(208), (root.width - style.dp(24)).coerceAtLeast(style.dp(48)))
+        val width = minOf(
+            style.dp(208),
+            (root.width - appliedSafeInsets.left - appliedSafeInsets.right - style.dp(24)).coerceAtLeast(style.dp(48)),
+        )
         list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         PopupWindow(list, width, -2, true).apply {
@@ -627,8 +737,12 @@ internal class AiChatPresentation(
         val location = IntArray(2).also { root.getLocationOnScreen(it) }
         val window = Rect().also { root.getWindowVisibleDisplayFrame(it) }
         val gap = style.dp(4)
-        if (!window.intersect(location[0] + root.paddingLeft + gap, location[1] + root.paddingTop + gap,
-                location[0] + root.width - root.paddingRight - gap, location[1] + root.height - root.paddingBottom - gap) ||
+        if (!window.intersect(
+                location[0] + appliedSafeInsets.left + gap,
+                location[1] + appliedSafeInsets.top + gap,
+                location[0] + root.width - appliedSafeInsets.right - gap,
+                location[1] + root.height - appliedSafeInsets.bottom - gap,
+            ) ||
             window.width() < style.dp(56) || window.height() < style.dp(56)) return false
 
         val list = style.column("ai/chat/message-copy-menu").apply {
@@ -766,6 +880,10 @@ internal class AiChatPresentation(
     }
 
     fun setThinkingWallpaperActive(photo: Boolean) {
+        if (headerWallpaperActive != photo) {
+            headerWallpaperActive = photo
+            headerOverlay.background?.invalidateSelf()
+        }
         // Use stronger ink over photos instead of adding a panel behind thinking text.
         val ink = if (photo) style.ink else style.muted
         thinkingToggle.setTextColor(ink)

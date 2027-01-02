@@ -19,7 +19,7 @@ internal enum class ChartMetric(
     val anchorZero: Boolean,
 ) {
     PRESSURE("bar", 4f, 0f, 2f, 0f, 10f, true),
-    WATER("ml", 10f, 0f, 10f, 0f, 40f, true),
+    WATER("mL", 10f, 0f, 10f, 0f, 40f, true),
     // Weight retains independent grams, never inferred from machine water volume.
     WEIGHT("g", 10f, 0f, 10f, 0f, 40f, true),
     YIELD("g", 10f, 0f, 10f, 0f, 40f, true),

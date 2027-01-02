@@ -166,7 +166,7 @@ internal object ShotPrintReceiptBuilder {
         val durationSeconds = entry.timingValue?.let { "$it s" }
         val durationIsCoverage = entry.observedMachineElapsedSeconds == null && entry.observedSampleCoverageMs != null
         val waterMl = points.lastOrNull()?.waterTenthsMl?.takeIf { points.isNotEmpty() }
-            ?.let { "%.1f ml".format(Locale.ROOT, it / 10.0) }
+            ?.let { "%.1f mL".format(Locale.ROOT, it / 10.0) }
 
         val validPoints = points.filter { it.elapsedMs >= 0L }
         val brewingTemps = validPoints
