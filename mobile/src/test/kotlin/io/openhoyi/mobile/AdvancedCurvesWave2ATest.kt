@@ -648,4 +648,85 @@ class AdvancedCurvesWave2ATest {
         assertTrue(js.contains("点击下方直接拉起 OpenHOYI 导入预览"))
         assertFalse(js.contains("点击下方按钮直接拉起 OpenHOYI 导入预览"))
     }
+
+    @Test
+    fun aiDiagramAndProposalDecodeSupportWave2ASensorAndDualConditions() {
+        val proposalCurve = org.json.JSONObject(
+            """
+            {
+              "schema": 4,
+              "kind": "openhoyi.local-curve",
+              "name": "Decent Pressure Flow OR",
+              "temperatureC": 92,
+              "advancedProfile": {
+                "compensationHundredthsGram": 0,
+                "stages": [
+                  {
+                    "name": "Fill",
+                    "action": "flow",
+                    "targetTenths": 40,
+                    "exitType": "pressure_over",
+                    "exitValue": 20,
+                    "secondaryExitType": "water",
+                    "secondaryExitValue": 250,
+                    "safetyTimeoutSeconds": 18,
+                    "safetyWaterMl": 60
+                  },
+                  {
+                    "name": "Finish",
+                    "action": "pressure_constant",
+                    "targetTenths": 60,
+                    "exitType": "flow_under",
+                    "exitValue": 15,
+                    "secondaryExitType": "weight",
+                    "secondaryExitValue": 3800,
+                    "safetyTimeoutSeconds": 45,
+                    "safetyWaterMl": 100
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        val decoded = AiCurveWriteCoordinator.decodeProposalDocument(proposalCurve, CustomCurveDocument.newId())
+        val profile = requireNotNull(decoded.advancedProfile)
+        assertEquals(2, profile.stages.size)
+        assertEquals(AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER, profile.stages[0].exitType)
+        assertEquals(AdvancedCurveProfile.ExitConditionType.WATER, profile.stages[0].secondaryExitCondition?.type)
+
+        val diagram = AiAdvancedCurveDiagram.from(profile)
+        assertEquals("≥ 2 bar / 25 mL", diagram.exitLabel(diagram.stages[0], english = false))
+        assertEquals("≤ 1.5 mL/s / 达 38 g", diagram.exitLabel(diagram.stages[1], english = false))
+        assertEquals("≤ 1.5 mL/s / at 38 g", diagram.exitLabel(diagram.stages[1], english = true))
+
+        val formattedZh = AiCurveWritePresentation.formatAdvancedStage(profile.stages[0], english = false)
+        assertTrue(formattedZh.contains("压力 ≥ 2 bar"))
+        assertTrue(formattedZh.contains("25 mL"))
+        assertFalse(formattedZh.contains("ml"))
+    }
+
+    @Test
+    fun appOnlyExplainDialogIncludesSensorDebounceCopyInBothLocales() {
+        val zhXml = listOf(
+            File("mobile/src/main/res/values/advanced_weight_curves.xml"),
+            File("src/main/res/values/advanced_weight_curves.xml"),
+        ).first { it.isFile }.readText()
+        val enXml = listOf(
+            File("mobile/src/main/res/values-en/advanced_weight_curves.xml"),
+            File("src/main/res/values-en/advanced_weight_curves.xml"),
+        ).first { it.isFile }.readText()
+
+        assertTrue(zhXml.contains("0.5s") && zhXml.contains("0.4s"))
+        assertTrue(enXml.contains("0.5s") && enXml.contains("0.4s"))
+        for (key in listOf(
+            "advanced_header_temp_pill",
+            "advanced_canvas_summary_pill",
+            "advanced_stepper_live_pressure_label",
+            "advanced_stepper_live_flow_label",
+            "advanced_secondary_polarity_toggle_desc",
+        )) {
+            assertTrue("Missing ZH key $key", zhXml.contains("name=\"$key\""))
+            assertTrue("Missing EN key $key", enXml.contains("name=\"$key\""))
+        }
+    }
 }

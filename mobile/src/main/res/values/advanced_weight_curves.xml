@@ -8,7 +8,7 @@
     <string name="advanced_app_only_badge">仅 App</string>
     <string name="advanced_app_only_desc">高级模式曲线仅支持通过 App 开萃，不支持写入物理拨杆</string>
     <string name="advanced_app_only_explain_title">仅支持 App 开萃</string>
-    <string name="advanced_app_only_explain_body">高级模式通过 App 实时监听蓝牙秤液重并热切控制段（最高 20 段、压流自由混搭），超出咖啡机原厂 4 段离线拨杆协议范围。\n\n如需写入物理拨杆离线使用，可在编辑器顶部切换回「传统」模式。</string>
+    <string name="advanced_app_only_explain_body">高级模式通过 App 实时监听蓝牙秤液重、水压与流速并热切控制段（最高 20 段、压流自由混搭），超出咖啡机原厂 4 段离线拨杆协议范围。\n\n压力/流速阈值切段会自动避开切段后前 0.5s 瞬态毛刺，连续命中约 0.4s 后触发热切，避免刚切换时水压尖峰误跳段。\n\n如需写入物理拨杆离线使用，可在编辑器顶部切换回「传统」模式。</string>
     <string name="advanced_lever_blocked_title">高级模式仅支持 App 开萃</string>
     <string name="advanced_lever_blocked_message">高级模式包含超 4 段、压流混搭或按液重切段能力，无法写入咖啡机物理拨杆。\n\n请直接在 App 萃取页启动，或在曲线编辑器中切换回「传统」模式后再写入拨杆。</string>
     <string name="advanced_execution_summary_scale">需蓝牙秤 · 仅 App</string>
@@ -163,6 +163,11 @@
     <string name="advanced_exit_tab_water">水量</string>
     <string name="advanced_exit_tab_pressure">压力</string>
     <string name="advanced_exit_tab_flow">流速</string>
+    <string name="advanced_header_temp_pill">水温 %1$d °C</string>
+    <string name="advanced_canvas_summary_pill">%1$s · %2$s · %3$d/%4$d 段</string>
+    <string name="advanced_stepper_live_pressure_label">压力</string>
+    <string name="advanced_stepper_live_flow_label">流速</string>
+    <string name="advanced_secondary_polarity_toggle_desc">切换次条件触发方向（达到或低于）</string>
     <string name="advanced_polarity_direction_label">触发方向</string>
     <string name="advanced_polarity_over">≥ 达到</string>
     <string name="advanced_polarity_under">≤ 低于</string>

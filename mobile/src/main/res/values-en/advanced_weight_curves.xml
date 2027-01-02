@@ -8,7 +8,7 @@
     <string name="advanced_app_only_badge">App Only</string>
     <string name="advanced_app_only_desc">Advanced curves run via App live hot-switching and cannot be stored to the physical lever</string>
     <string name="advanced_app_only_explain_title">App-Only Extraction</string>
-    <string name="advanced_app_only_explain_body">Advanced mode monitors Bluetooth scale yield in real time to hot-switch up to 20 mixed pressure/flow stages, beyond the machine\'s 4-stage offline lever protocol.\n\nSwitch back to Classic mode in the editor header if you need to write a profile to the physical lever.</string>
+    <string name="advanced_app_only_explain_body">Advanced mode monitors Bluetooth scale yield, pressure, and flow in real time to hot-switch up to 20 mixed pressure/flow stages, beyond the machine\'s 4-stage offline lever protocol.\n\nPressure/flow triggers automatically ignore the initial 0.5s stage-entry transient and hot-switch after ~0.4s continuous hold to prevent false jumps.\n\nSwitch back to Classic mode in the editor header if you need to write a profile to the physical lever.</string>
     <string name="advanced_lever_blocked_title">Advanced Mode Is App Only</string>
     <string name="advanced_lever_blocked_message">Advanced profiles use more than 4 stages, mixed pressure/flow control, or weight-based stage cuts, so they cannot be written to the physical lever.\n\nStart directly from the Extraction tab, or switch back to Classic mode in the editor first.</string>
     <string name="advanced_execution_summary_scale">Scale required · App only</string>
@@ -163,6 +163,11 @@
     <string name="advanced_exit_tab_water">Water</string>
     <string name="advanced_exit_tab_pressure">Press</string>
     <string name="advanced_exit_tab_flow">Flow</string>
+    <string name="advanced_header_temp_pill">Temp %1$d °C</string>
+    <string name="advanced_canvas_summary_pill">%1$s · %2$s · %3$d/%4$d</string>
+    <string name="advanced_stepper_live_pressure_label">Press</string>
+    <string name="advanced_stepper_live_flow_label">Flow</string>
+    <string name="advanced_secondary_polarity_toggle_desc">Toggle secondary trigger direction (over or under)</string>
     <string name="advanced_polarity_direction_label">Direction</string>
     <string name="advanced_polarity_over">≥ Over</string>
     <string name="advanced_polarity_under">≤ Under</string>

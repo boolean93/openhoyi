@@ -33,10 +33,12 @@ internal class StudioTrackSegmentsView<T>(
     private val tagPrefix: String? = null,
     visualTrackHeightDp: Int = 38,
     touchHeightDp: Int = 48,
+    cornerRadiusDp: Int? = null,
+    thumbRadiusDp: Int? = null,
 ) : FrameLayout(context) {
     private val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    private val trackRadius = if (style.studio) 999 else 10
-    private val thumbRadius = if (style.studio) 999 else 8
+    private val trackRadius = cornerRadiusDp ?: if (style.studio) 999 else 10
+    private val thumbRadius = thumbRadiusDp ?: if (style.studio) 999 else 8
     private val touchHeightPx = style.dp(touchHeightDp.coerceAtLeast(visualTrackHeightDp))
     private val vInset = style.dp(((touchHeightDp - visualTrackHeightDp).coerceAtLeast(0)) / 2)
     private val thumbPad = style.dp(if (visualTrackHeightDp <= 32) 2 else 3)
@@ -45,6 +47,7 @@ internal class StudioTrackSegmentsView<T>(
     private val itemTextSp = when {
         items.size >= 5 -> 11.5f
         visualTrackHeightDp <= 32 -> 11.5f
+        cornerRadiusDp != null -> 12f
         items.size >= 4 -> 12f
         else -> 12.5f
     }
@@ -216,12 +219,14 @@ internal class StudioIntegratedStepperView(
     private val onMinus: () -> Unit,
     private val onPlus: () -> Unit,
     private val onCenterTap: () -> Unit,
+    troughHeightDp: Int? = null,
 ) : LinearLayout(context) {
     private val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    private val keyHeight = style.dp(if (compact) 40 else 46)
-    private val keyWidth = style.dp(if (compact) 44 else 48)
+    private val resolvedTroughDp = troughHeightDp ?: if (compact) 48 else 54
     private val outerPad = style.dp(4)
-    private val keyRadius = style.dp(if (compact) 9 else 10).toFloat()
+    private val keyHeight = style.dp((resolvedTroughDp - 8).coerceAtLeast(36))
+    private val keyWidth = style.dp(if (resolvedTroughDp <= 46) 40 else if (compact) 44 else 48)
+    private val keyRadius = style.dp(if (compact || resolvedTroughDp <= 46) 9 else 10).toFloat()
 
     private val troughFill = when {
         style.studio && dark -> 0xFF101012.toInt()
@@ -262,11 +267,11 @@ internal class StudioIntegratedStepperView(
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
-        minimumHeight = style.dp(if (compact) 48 else 54)
+        minimumHeight = style.dp(resolvedTroughDp)
         setPadding(outerPad, outerPad, outerPad, outerPad)
         background = GradientDrawable().apply {
             setColor(troughFill)
-            cornerRadius = style.dp(if (compact) 12 else 14).toFloat()
+            cornerRadius = style.dp(if (compact || resolvedTroughDp <= 46) 12 else 14).toFloat()
             setStroke(style.dp(1).coerceAtLeast(1), style.border)
         }
         keepOwnBackdropTreatment()
@@ -339,6 +344,159 @@ internal class StudioIntegratedStepperView(
         centerLabelView.visibility = if (label.isEmpty()) View.GONE else View.VISIBLE
         centerValueView.text = value
         centerSlot.contentDescription = if (label.isEmpty()) value else "$label $value"
+        minusBtn.isEnabled = enabled
+        plusBtn.isEnabled = enabled
+        centerSlot.isEnabled = enabled
+        centerSlot.isClickable = enabled
+        alpha = if (enabled) 1f else 0.45f
+    }
+}
+
+/**
+ * Braun/Studio-style 56dp unified hardware stepper trough with the 5x7 LED dot-matrix readout
+ * embedded directly at optical center between the `−` and `+` keys, eliminating vertical
+ * duplication while preserving direct numeric input on center tap.
+ */
+internal class StudioDotMatrixStepperView(
+    context: Context,
+    private val style: TaskProductVisualStyle,
+    wideLandscape: Boolean,
+    centerTag: String,
+    dotsTag: String,
+    minusDesc: String,
+    plusDesc: String,
+    private val onMinus: () -> Unit,
+    private val onPlus: () -> Unit,
+    private val onCenterTap: () -> Unit,
+) : LinearLayout(context) {
+    private val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    private val outerPad = style.dp(4)
+    private val keySize = style.dp(48)
+    private val keyRadius = style.dp(10).toFloat()
+
+    private val troughFill = when {
+        style.studio && dark -> 0xFF101012.toInt()
+        style.studio -> 0xFFEBEBE7.toInt()
+        else -> style.page
+    }
+    private val keyFill = when {
+        style.studio && dark -> 0xFF232327.toInt()
+        style.studio -> Color.WHITE
+        else -> style.surface
+    }
+    private val keyBorder = when {
+        style.studio && dark -> 0x1FFFFFFF
+        else -> style.border
+    }
+
+    val minusBtn: ImageButton
+    val plusBtn: ImageButton
+    val centerSlot: LinearLayout
+    val dotMatrix: StudioDotMatrixView
+    val unitText: TextView
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        isBaselineAligned = false
+        minimumHeight = style.dp(56)
+        setPadding(outerPad, outerPad, outerPad, outerPad)
+        background = GradientDrawable().apply {
+            setColor(troughFill)
+            cornerRadius = style.dp(14).toFloat()
+            setStroke(style.dp(1).coerceAtLeast(1), style.border)
+        }
+        keepOwnBackdropTreatment()
+
+        fun makeKey(kind: StudioOpticalIconDrawable.Kind, desc: String, click: () -> Unit): ImageButton {
+            val fill = GradientDrawable().apply {
+                setColor(keyFill)
+                cornerRadius = keyRadius
+                setStroke(style.dp(1).coerceAtLeast(1), keyBorder)
+            }
+            val drawable = StudioOpticalIconDrawable(
+                kind = kind,
+                color = style.ink,
+                sizePx = style.dp(18),
+                strokeWidthPx = style.dp(2).toFloat().coerceAtLeast(1.8f * resources.displayMetrics.density),
+            )
+            return ImageButton(context).apply {
+                setImageDrawable(drawable)
+                scaleType = ImageView.ScaleType.CENTER
+                contentDescription = desc
+                background = RippleDrawable(ColorStateList.valueOf(wallpaperTint(style.ink, 36)), fill, fill)
+                minimumWidth = keySize
+                minimumHeight = keySize
+                setPadding(0, 0, 0, 0)
+                setOnClickListener { click() }
+            }
+        }
+
+        minusBtn = makeKey(StudioOpticalIconDrawable.Kind.MINUS, minusDesc, onMinus)
+        plusBtn = makeKey(StudioOpticalIconDrawable.Kind.PLUS, plusDesc, onPlus)
+
+        dotMatrix = StudioDotMatrixView(
+            context = context,
+            dotPitchSp = if (wideLandscape) 3.7f else 3.4f,
+            dotColor = style.ink,
+            alignStart = false,
+        ).apply {
+            tag = dotsTag
+            value = "9.0"
+        }
+        unitText = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = TaskTypography.face(context, 500)
+            setTextColor(style.muted)
+            includeFontPadding = false
+            setSingleLine(true)
+            setPadding(0, 0, 0, style.dp(1))
+        }
+
+        val readoutPair = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.BOTTOM
+            isBaselineAligned = false
+            addView(dotMatrix, LayoutParams(-2, -2))
+            addView(unitText, LayoutParams(-2, -2).apply { marginStart = style.dp(6) })
+        }
+
+        centerSlot = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER
+            isBaselineAligned = false
+            tag = centerTag
+            isClickable = true
+            isFocusable = true
+            minimumHeight = keySize
+            setPadding(style.dp(6), 0, style.dp(6), 0)
+            val rippleMask = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = keyRadius
+            }
+            background = RippleDrawable(ColorStateList.valueOf(wallpaperTint(style.ink, 24)), null, rippleMask)
+            addView(readoutPair, LayoutParams(-2, -2))
+            setOnClickListener { onCenterTap() }
+        }
+
+        addView(minusBtn, LayoutParams(keySize, keySize))
+        addView(centerSlot, LayoutParams(0, keySize, 1f).apply { marginStart = style.dp(4); marginEnd = style.dp(4) })
+        addView(plusBtn, LayoutParams(keySize, keySize))
+    }
+
+    fun bind(
+        numericValue: String,
+        unit: String,
+        contentDescriptionText: String,
+        dotColor: Int = style.ink,
+        unitColor: Int = style.muted,
+        enabled: Boolean = true,
+    ) {
+        dotMatrix.setDotColor(dotColor)
+        dotMatrix.value = numericValue
+        unitText.text = unit
+        unitText.setTextColor(unitColor)
+        centerSlot.contentDescription = contentDescriptionText
         minusBtn.isEnabled = enabled
         plusBtn.isEnabled = enabled
         centerSlot.isEnabled = enabled

@@ -1291,6 +1291,29 @@ class CurveEditorActivity : ThemedActivity() {
         units()
         sections.restore(savedInstanceState, fields)
 
+        var headerTempBtn: Button? = null
+        fun syncHeaderTempButton() {
+            headerTempBtn?.let { btn ->
+                btn.text = getString(R.string.advanced_header_temp_pill, advancedTempC)
+                val tempChevron = StudioOpticalIconDrawable(
+                    kind = StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
+                    color = style.visual.muted,
+                    sizePx = style.dp(12),
+                    strokeWidthPx = 1.5f * density,
+                )
+                OpticalTextCentering.centerPillButtonWithIcons(
+                    view = btn,
+                    padStartPx = style.dp(12),
+                    padTopPx = style.dp(5),
+                    padEndPx = style.dp(10),
+                    padBottomPx = style.dp(5),
+                    endIcon = tempChevron,
+                    iconGapPx = style.dp(5),
+                    gravity = Gravity.CENTER,
+                )
+            }
+        }
+
         // Traditional <-> Advanced Mode Switch + Dual-Viewport Advanced Curve Pane
         val presetNames = AdvancedCurveCatalog.templates().map { getString(it.nameRes) }.toSet()
         lateinit var editorModeSwitch: CurveEditorSegments
@@ -1303,6 +1326,7 @@ class CurveEditorActivity : ThemedActivity() {
                 advancedProfile = next
                 advancedTempC = nextTempC
                 advancedStageIndex = advancedPane.selectedStageIndex
+                syncHeaderTempButton()
                 error.text = ""
             },
             onTemplateSelected = { preset ->
@@ -1310,6 +1334,7 @@ class CurveEditorActivity : ThemedActivity() {
                 advancedTempC = preset.temperatureC
                 advancedStageIndex = 0
                 advancedPane.bind(advancedProfile, advancedTempC, 0)
+                syncHeaderTempButton()
                 val curName = name.text.toString().trim()
                 if (curName.isEmpty() || curName == getString(R.string.profiles_default_name) || curName in presetNames) {
                     name.setText(getString(preset.nameRes))
@@ -1324,6 +1349,26 @@ class CurveEditorActivity : ThemedActivity() {
         )
 
         if (sections.wideLandscape) {
+            headerTempBtn = Button(this).apply {
+                tag = "product/form/curve-editor/advanced-temp"
+                isAllCaps = false
+                stateListAnimator = null
+                elevation = 0f
+                setSingleLine(true)
+                fontFeatureSettings = "tnum"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = TaskTypography.face(this@CurveEditorActivity, 500)
+                setTextColor(style.visual.ink)
+                minHeight = style.dp(36); minimumHeight = style.dp(36)
+                minWidth = 0; minimumWidth = 0
+                background = style.visual.shape(style.visual.surface, true, 999)
+                keepOwnBackdropTreatment()
+                setOnClickListener { advancedPane.openGlobalTemperatureDialog() }
+            }.also { btn ->
+                sections.headerTemplateHost.addView(btn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(8) })
+            }
+            syncHeaderTempButton()
+
             val templateChevron = StudioOpticalIconDrawable(
                 kind = StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
                 color = style.visual.muted,
@@ -1410,6 +1455,7 @@ class CurveEditorActivity : ThemedActivity() {
             }
             if (advancedMode) {
                 advancedPane.bind(advancedProfile, advancedTempC, advancedStageIndex)
+                syncHeaderTempButton()
             }
         }
 
