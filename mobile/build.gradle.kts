@@ -266,6 +266,7 @@ dependencies {
     implementation("io.github.oshai:kotlin-logging:8.0.01")
     implementation("org.slf4j:slf4j-nop:2.0.17")
     implementation("androidx.fragment:fragment:1.8.6")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation(project(":bean-core"))
     implementation(project(":beanshelf-sync-sdk"))
     implementation(project(":open-mcp-core"))

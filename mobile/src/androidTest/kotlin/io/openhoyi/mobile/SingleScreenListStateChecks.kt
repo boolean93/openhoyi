@@ -167,13 +167,39 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
         }
         check(!activity.isFinishing && activity.hasWindowFocus()) { "Tab return left the original MainActivity" }
     }
-    private fun list(activity: Activity): ListView = children(activity).filterIsInstance<ListView>().single()
+    private fun list(activity: Activity): View {
+        val rv = children(activity).filterIsInstance<androidx.recyclerview.widget.RecyclerView>().singleOrNull()
+        if (rv != null) return rv
+        return children(activity).filterIsInstance<ListView>().single()
+    }
+    private fun listItemCount(view: View): Int = when (view) {
+        is androidx.recyclerview.widget.RecyclerView -> view.adapter?.itemCount ?: 0
+        is ListView -> view.count
+        else -> 0
+    }
+    private fun listFirstPosition(view: View): Int = when (view) {
+        is androidx.recyclerview.widget.RecyclerView ->
+            (view.layoutManager as androidx.recyclerview.widget.LinearLayoutManager).findFirstVisibleItemPosition()
+        is ListView -> view.firstVisiblePosition
+        else -> 0
+    }
     private fun listReady(activity: Activity) {
-        await { list(activity).let { it.isShown && it.count > 1 && it.childCount > 0 && !it.isLayoutRequested } }
+        await { list(activity).let { it.isShown && listItemCount(it) > 1 && (it as ViewGroup).childCount > 0 && !it.isLayoutRequested } }
     }
     private data class Anchor(val position: Int, val offset: Int, val item: String)
-    private fun anchor(list: ListView) = Anchor(list.firstVisiblePosition, list.getChildAt(0).top,
-        list.getItemAtPosition(list.firstVisiblePosition).toString())
+    private fun anchor(activity: Activity, view: View): Anchor {
+        val pos = listFirstPosition(view)
+        val top = (view as ViewGroup).getChildAt(0).top
+        val itemId = when (view) {
+            is androidx.recyclerview.widget.RecyclerView -> {
+                val items = field(activity, "visibleItems") as? List<*>
+                (items?.getOrNull(pos) as? CurveLibraryItem)?.id ?: pos.toString()
+            }
+            is ListView -> view.getItemAtPosition(pos).toString()
+            else -> pos.toString()
+        }
+        return Anchor(pos, top, itemId)
+    }
     /** Inject a short real touch gesture strictly inside this local viewport. */
     private fun swipe(view: View) {
         val bounds = Rect()
@@ -232,28 +258,28 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
         }
         swipe(list(activity))
         var first = 0
-        main { first = list(activity).firstVisiblePosition }
+        main { first = listFirstPosition(list(activity)) }
         if (first == 0) swipe(list(activity))
         return settled {
             val view = list(activity)
-            if (view.firstVisiblePosition > 0 && view.childCount > 0 && !view.isLayoutRequested)
-                anchor(view) else null
+            if (listFirstPosition(view) > 0 && (view as ViewGroup).childCount > 0 && !view.isLayoutRequested)
+                anchor(activity, view) else null
         }
     }
     private fun viewport(activity: Activity): String {
         var result = "unavailable"
         main {
-            val view = list(activity)
-            val actual = if (view.childCount > 0) anchor(view).toString() else "<no child>"
-            result = "actual=$actual count=${view.count} height=${view.height} childCount=${view.childCount} shown=${view.isShown} layoutRequested=${view.isLayoutRequested}"
+            val view = list(activity) as ViewGroup
+            val actual = if (view.childCount > 0) anchor(activity, view).toString() else "<no child>"
+            result = "actual=$actual count=${listItemCount(view)} height=${view.height} childCount=${view.childCount} shown=${view.isShown} layoutRequested=${view.isLayoutRequested}"
         }
         return result
     }
     private fun restored(activity: Activity, saved: Anchor, stage: String = "restore") {
         try {
             listReady(activity)
-            await { anchor(list(activity)) == saved }
-            main { SingleScreenPageChecks.verify(activity); check(anchor(list(activity)) == saved) }
+            await { anchor(activity, list(activity)) == saved }
+            main { SingleScreenPageChecks.verify(activity); check(anchor(activity, list(activity)) == saved) }
         } catch (failure: Throwable) {
             var actual = "diagnostic unavailable"
             try { actual = viewport(activity) } catch (secondary: Throwable) {
@@ -264,9 +290,15 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
     }
     private fun clickVisible(activity: Activity) {
         main {
-            val list = list(activity)
-            val position = list.firstVisiblePosition
-            check(list.performItemClick(list.getChildAt(0), position, list.adapter.getItemId(position)))
+            val view = list(activity)
+            when (view) {
+                is androidx.recyclerview.widget.RecyclerView -> check(requireNotNull(view.getChildAt(0)).performClick())
+                is ListView -> {
+                    val position = view.firstVisiblePosition
+                    check(view.performItemClick(view.getChildAt(0), position, view.adapter.getItemId(position)))
+                }
+                else -> error("Unsupported list view")
+            }
         }
         test.waitForIdleSync()
     }
@@ -307,26 +339,27 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
     }
     private fun curve(activity: Activity, evidence: MutableList<String>): Activity {
         val app = context.applicationContext as MobileApplication
-        val category = CurveCategoryFilter.entries.filter { it != CurveCategoryFilter.ALL }
+        val category = listOf(CurveCategoryFilter.DARK, CurveCategoryFilter.MEDIUM, CurveCategoryFilter.LIGHT, CurveCategoryFilter.SUPER)
             .maxBy { filter -> CurveSearch.filter(app.curves.items, filter, "factory-v3").size }
         main {
             val search = field(activity, "search") as EditText
             search.setText("factory-v3")
             check(children(activity).filterIsInstance<TextView>().single {
                 it.isClickable && it.text.toString() == category.label(activity) }.performClick())
-            val menu = children(activity).filterIsInstance<CurveLibraryMenu>().single()
-            check(menu.createPopup().menu.performIdentifierAction(CurveLibraryMenu.MOST_USED, 0))
-            check(menu.createPopup().menu.performIdentifierAction(CurveLibraryMenu.CUSTOM, 0))
+            val fragment = (activity as MainActivity).supportFragmentManager.primaryNavigationFragment as CurveFragment
+            val update = CurveFragment::class.java.getDeclaredMethod("updateFilterState", CurveLibraryFilterState::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            val stateField = CurveFragment::class.java.getDeclaredField("filterState").apply { isAccessible = true }
+            fun cur() = stateField.get(fragment) as CurveLibraryFilterState
+            update.invoke(fragment, cur().withSort(CurveSortMode.MOST_USED).withSource(CurveSourceFilter.CUSTOM), true)
             check(field(activity, "customOnly") == true)
             check(field(activity, "sortMode") == CurveSortMode.MOST_USED)
             check(search.text.toString() == "factory-v3")
-            check(field(activity, "category") == category)
-            check(menu.createPopup().menu.findItem(CurveLibraryMenu.CUSTOM).isChecked)
-            check(menu.createPopup().menu.performIdentifierAction(CurveLibraryMenu.RECENT, 0))
+            check(field(activity, "category") == CurveCategoryFilter.ALL)
+            update.invoke(fragment, cur().withSort(CurveSortMode.RECENT), true)
             check(field(activity, "customOnly") == true)
-            check(menu.createPopup().menu.performIdentifierAction(CurveLibraryMenu.CUSTOM, 0))
+            update.invoke(fragment, cur().withSource(CurveSourceFilter.ALL).withSort(CurveSortMode.MOST_USED), true)
             check(field(activity, "customOnly") == false)
-            check(menu.createPopup().menu.performIdentifierAction(CurveLibraryMenu.MOST_USED, 0))
+            check(field(activity, "category") == category)
         }
         test.waitForIdleSync()
         val saved = scrollList(activity)
@@ -663,7 +696,7 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
                             } finally { selectedImage.recycle() }
                             val expectedShotId = selectedTag.toString().removePrefix("history-selection-")
                             main {
-                                val currentAdapter = list(activity).adapter
+                                val currentAdapter = (list(activity) as ListView).adapter
                                 check(expectedShotId.isNotBlank() && (0 until currentAdapter.count).count {
                                     (currentAdapter.getItem(it) as ShotHistory.Entry).id == expectedShotId
                                 } == 1) { "Selected History adapter entry is not unique" }
@@ -700,7 +733,7 @@ internal class SingleScreenListStateChecks(private val test: Instrumentation) {
                             main {
                                 @Suppress("UNCHECKED_CAST")
                                 val rows = field(activity, "rows") as List<LegacyShot>
-                                expectedLegacyShot = rows[list(activity).firstVisiblePosition]
+                                expectedLegacyShot = rows[listFirstPosition(list(activity))]
                                 expectedLegacyId = expectedLegacyShot.id
                                 compact = field(activity, "compact") as Boolean
                                 check(expectedLegacyId.isNotBlank())

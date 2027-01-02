@@ -366,12 +366,29 @@ class MobileApplication : Application() {
             })
         }
     }
+    internal val curveGroupsResult by lazy {
+        runCatching {
+            val file = File(filesDir, CurveGroupStore.FILE_NAME).toPath()
+            CurveGroupStore.openOrRecover(file) { quarantined, err ->
+                runCatching {
+                    logs.record(
+                        "curve.groups_recovered",
+                        mapOf(
+                            "type" to err.javaClass.simpleName,
+                            "quarantined" to (quarantined?.fileName?.toString() ?: "none"),
+                        ),
+                    )
+                }
+            }
+        }
+    }
     internal val libraryRevision: Long?
         get() {
             val custom = customCurvesResult.getOrNull()?.revision
             val sequences = curveSequencesResult.getOrNull()?.revision
-            if (custom == null && sequences == null) return null
-            return (custom ?: 0L) * 1_000_003L + (sequences ?: 0L)
+            val groups = curveGroupsResult.getOrNull()?.revision
+            if (custom == null && sequences == null && groups == null) return null
+            return ((custom ?: 0L) * 1_000_003L + (sequences ?: 0L)) * 1_000_033L + (groups ?: 0L)
         }
     internal val curveUsageResult by lazy {
         runCatching {

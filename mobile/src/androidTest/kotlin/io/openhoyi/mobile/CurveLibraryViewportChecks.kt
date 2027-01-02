@@ -28,7 +28,7 @@ internal class CurveLibraryViewportChecks(private val test: Instrumentation) {
         val show = CurveFragment::class.java.getDeclaredMethod("show", CurveLibraryItem::class.java).apply { isAccessible = true }
         val search = field("search") as android.widget.EditText
         val collection = field("collection") as TaskCollectionLayout
-        val list = field("curveList") as android.widget.ListView
+        val list = field("curveList") as androidx.recyclerview.widget.RecyclerView
         val sort = activity.window.decorView.findViewWithTag<View>("product/curve-library/sort")
         val filter = activity.window.decorView.findViewWithTag<View>("product/curve-library/filter")
         check(activity.window.decorView.findViewWithTag<View>("product/curve-library/count") == null)
@@ -59,9 +59,9 @@ internal class CurveLibraryViewportChecks(private val test: Instrumentation) {
             main {
                 val fullResult = (0 until list.childCount).mapNotNull(list::getChildAt)
                     .any { it.top >= 0 && it.bottom <= list.height && it.isShown }
-                check(sort.visibility == View.GONE && filter.visibility == View.GONE &&
+                check(sort.visibility == View.VISIBLE && filter.visibility == View.VISIBLE &&
                     list.height >= HoyiUi.dp(activity, 64) && fullResult) {
-                    "IME search did not leave a complete curve result visible" }
+                    "IME search must keep active filter bar and a complete curve result visible" }
             }
             for (query in listOf(selected.name.take(3), selected.name.take(5))) {
                 main {
@@ -69,7 +69,7 @@ internal class CurveLibraryViewportChecks(private val test: Instrumentation) {
                     check(search.hasFocus() && search.selectionStart == query.length - 1 &&
                         collection.browserBody.isShown && collection.detailBody.isShown &&
                         (field("selected") as CurveLibraryItem).id == selected.id &&
-                        list.count == CurveSearch.filter(app.curves.items, CurveCategoryFilter.ALL, query).size) {
+                        (list.adapter?.itemCount ?: 0) == CurveSearch.filter(app.curves.items, CurveLibraryFilterState(), query, app.curveGroupsResult.getOrNull()) { it.label(activity) }.size) {
                         "IME search changed curve two-pane state, focus, caret, selection, or live result"
                     }
                 }
@@ -99,7 +99,7 @@ internal class CurveLibraryViewportChecks(private val test: Instrumentation) {
         val show = CurveFragment::class.java.getDeclaredMethod("show", CurveLibraryItem::class.java).apply { isAccessible = true }
         val refreshPage = CurveFragment::class.java.getDeclaredMethod("onResume").apply { isAccessible = true }
         lateinit var collection: TaskCollectionLayout
-        lateinit var list: android.widget.ListView
+        lateinit var list: androidx.recyclerview.widget.RecyclerView
         lateinit var detail: ScrollView
         lateinit var fallback: ScrollView
         lateinit var original: CurveLibraryItem
@@ -108,7 +108,7 @@ internal class CurveLibraryViewportChecks(private val test: Instrumentation) {
         var originalFallbackY = 0
         main {
             collection = field("collection") as TaskCollectionLayout
-            list = field("curveList") as android.widget.ListView
+            list = field("curveList") as androidx.recyclerview.widget.RecyclerView
             detail = field("detailScroll") as ScrollView
             fallback = field("previewFallbackScroll") as ScrollView
             original = field("selected") as CurveLibraryItem
@@ -120,7 +120,10 @@ internal class CurveLibraryViewportChecks(private val test: Instrumentation) {
             .maxByOrNull { CurveDetailsText(activity).render(it, app.curves.canStart(it)).length }
             ?: error("No pressure curve for return-intent regression")
         val mixed = app.curves.items.first { it.factoryCurve != null && CurveStageParameters.preview(it).mixed }
-        fun viewport() = list.firstVisiblePosition to (list.getChildAt(0)?.top ?: 0)
+        fun viewport(): Pair<Int, Int> {
+            val lm = list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+            return lm.findFirstVisibleItemPosition() to (list.getChildAt(0)?.top ?: 0)
+        }
         fun selectedId() = (field("selected") as CurveLibraryItem?)?.id
         fun refresh() { main { refreshPage.invoke(fragment) }; test.waitForIdleSync() }
         var detailRange = 0

@@ -40,6 +40,11 @@ internal object TabRenderFingerprint {
         val uiMode: Int,
         val defaultBeanId: String? = null,
         val defaultBeanDoseMg: Long? = null,
+        val activeGroupId: String? = null,
+        val sourceFilter: CurveSourceFilter = CurveSourceFilter.ALL,
+        val typeFilter: CurveTypeFilter = CurveTypeFilter.ALL,
+        val roastFilters: Set<CurveRoastFilter> = emptySet(),
+        val presetsFingerprint: String = "",
     )
 
     data class HistoryTab(

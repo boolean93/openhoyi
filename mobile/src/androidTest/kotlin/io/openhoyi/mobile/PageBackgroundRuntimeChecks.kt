@@ -693,7 +693,7 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
 
     private fun captureCurvePage(host: MainActivity, root: View, name: String) {
         val style = TaskProductVisualStyle(host)
-        val list = root.findViewWithTag<ListView>("product/curve-library/results")
+        val list = root.findViewWithTag<androidx.recyclerview.widget.RecyclerView>("product/curve-library/results")
         val filters = root.findViewWithTag<View>("product/curve-library/filter")
         captureApplied(host, root, name, backing = style.surface,
             requiredWallpaper = {
@@ -701,7 +701,9 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
                 val toolBounds = checkNotNull(localRect(root, filters))
                 val listBounds = checkNotNull(localRect(root, list))
                 val expectedClip = Rect(listBounds)
-                if (list.childCount > 0 && list.lastVisiblePosition == list.count - 1) {
+                val lm = list.layoutManager as? androidx.recyclerview.widget.LinearLayoutManager
+                val count = list.adapter?.itemCount ?: 0
+                if (list.childCount > 0 && lm != null && lm.findLastVisibleItemPosition() == count - 1) {
                     expectedClip.bottom = minOf(listBounds.bottom, checkNotNull(localRect(root, list.getChildAt(list.childCount - 1))).bottom)
                 }
                 val sortBounds = checkNotNull(localRect(root, root.findViewWithTag("product/curve-library/sort")))
@@ -709,7 +711,7 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
                 val tools = checkNotNull(paper.roundedAreas.singleOrNull { it.clip.contains(sortBounds) && it.clip.contains(toolBounds) })
                 val results = checkNotNull(paper.roundedAreas.singleOrNull { it.clip == expectedClip })
                 check(tools != results && tools.bounds.bottom < results.bounds.top && list.clipToOutline)
-                check(tools.fill == wallpaperTint(style.surface) && results.fill == style.surface)
+                check(tools.fill == wallpaperTint(style.surface) && results.fill == wallpaperTint(style.surface))
                 shieldCorners(root, list) + shieldCorners(root, filters)
             },
         ) { list }
@@ -718,11 +720,10 @@ internal class PageBackgroundRuntimeChecks(private val test: Instrumentation) {
     private fun captureDarkCurveDetails(host: MainActivity, root: View) {
         val outputName = "dark-curve-detail.png"
         main {
-            val list = nodes(root).filterIsInstance<ListView>().first { it.isShown }
-            val index = list.firstVisiblePosition
+            val list = nodes(root).filterIsInstance<androidx.recyclerview.widget.RecyclerView>().first { it.isShown }
             val item = checkNotNull(list.getChildAt(0))
             // View-only navigation: do not assign a recipe or enter preparation.
-            check(list.performItemClick(item, index, list.adapter.getItemId(index)))
+            check(item.performClick())
         }
         val style = TaskProductVisualStyle(host)
         val detailPane = root.findViewWithTag<ViewGroup>("product/curve-library/detail")

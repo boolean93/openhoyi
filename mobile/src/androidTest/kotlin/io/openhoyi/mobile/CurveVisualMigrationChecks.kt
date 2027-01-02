@@ -637,14 +637,19 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
                 .put("deltaPx",delta).put("numberBaselineScreenPx",a[1]+number.baseline)
                 .put("unitBaselineScreenPx",b[1]+unit.baseline).put("status",status)
         })
-    private fun list(activity: Activity)=field(activity,"curveList") as ListView
+    private fun list(activity: Activity) = field(activity, "curveList") as androidx.recyclerview.widget.RecyclerView
     private fun listState(activity: Activity): JSONObject {
-        val view=list(activity)
-        check(view.childCount>0 && view.count>0)
-        return JSONObject().put("position",view.firstVisiblePosition).put("offsetPx",view.getChildAt(0).top)
-            .put("firstItemId",view.getItemAtPosition(view.firstVisiblePosition).toString()).put("count",view.count)
-            .put("query",(field(activity,"search") as EditText).text.toString()).put("category",field(activity,"category").toString())
-            .put("sort",field(activity,"sortMode").toString()).put("selectedId",(field(activity,"selected") as? CurveLibraryItem)?.id ?: JSONObject.NULL)
+        val view = list(activity)
+        val count = view.adapter?.itemCount ?: 0
+        check(view.childCount > 0 && count > 0)
+        val lm = view.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+        val firstPos = lm.findFirstVisibleItemPosition()
+        val items = field(activity, "visibleItems") as List<*>
+        val firstId = (items.getOrNull(firstPos) as? CurveLibraryItem)?.id ?: firstPos.toString()
+        return JSONObject().put("position", firstPos).put("offsetPx", view.getChildAt(0).top)
+            .put("firstItemId", firstId).put("count", count)
+            .put("query", (field(activity, "search") as EditText).text.toString()).put("category", field(activity, "category").toString())
+            .put("sort", field(activity, "sortMode").toString()).put("selectedId", (field(activity, "selected") as? CurveLibraryItem)?.id ?: JSONObject.NULL)
     }
     private fun stableList(activity: Activity, directory: File, phase: String): JSONObject {
         val samples=JSONArray(); val deadline=SystemClock.elapsedRealtime()+5000
@@ -840,16 +845,18 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
             }
             (field(activity,"search") as EditText).setText(item.id)
         }
-        await("real Library result for ${item.id}") { list(activity).count==1 && list(activity).childCount==1 }
+        await("real Library result for ${item.id}") { (list(activity).adapter?.itemCount ?: 0) == 1 && list(activity).childCount == 1 }
         main {
-            val view=list(activity); val row=view.getChildAt(0)
-            check(row.isShown && row.isAttachedToWindow && view.adapter.getItem(0)==item.id)
-            check(view.performItemClick(row,0,view.adapter.getItemId(0)))
-            check((field(activity,"selected") as CurveLibraryItem)==item)
+            val view = list(activity)
+            val row = view.getChildAt(0)
+            val items = field(activity, "visibleItems") as List<*>
+            check(row.isShown && row.isAttachedToWindow && (items.firstOrNull() as? CurveLibraryItem)?.id == item.id)
+            check(row.performClick())
+            check((field(activity, "selected") as CurveLibraryItem) == item)
         }
-        return JSONObject().put("searchQuery",item.id).put("adapterItemId",list(activity).adapter.getItem(0))
-            .put("actualVisibleChildIndex",0).put("selectedId",item.id)
-            .put("list",listState(activity))
+        return JSONObject().put("searchQuery", item.id).put("adapterItemId", item.id)
+            .put("actualVisibleChildIndex", 0).put("selectedId", item.id)
+            .put("list", listState(activity))
     }
     private fun libraryFixture(item: CurveLibraryItem, scope: Scope,
         displayContext: Context = AppLanguageContext.wrap(context,app.languagePreferences.current)): JSONObject {
@@ -1412,7 +1419,8 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
                 librarySelect(page,scope,originalItem)
                 main {
                     (field(page,"search") as EditText).setText(before.getString("query"))
-                    list(page).setSelectionFromTop(before.getInt("position"),before.getInt("offsetPx"))
+                    (list(page).layoutManager as androidx.recyclerview.widget.LinearLayoutManager)
+                        .scrollToPositionWithOffset(before.getInt("position"), before.getInt("offsetPx"))
                     (field(page,"detailScroll") as ScrollView).scrollTo(0,beforeScroll)
                     (field(page,"previewFallbackScroll") as ScrollView).scrollTo(0,beforeFallback)
                 }
@@ -2055,12 +2063,15 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
         val frozen=invariant(scope)
         val preferences=context.getSharedPreferences("curves",Context.MODE_PRIVATE)
         val selectedPreference=preferences.getString("selected",null)
-        val category=CurveCategoryFilter.entries.filter { it!=CurveCategoryFilter.ALL }
+        val category=listOf(CurveCategoryFilter.DARK, CurveCategoryFilter.MEDIUM, CurveCategoryFilter.LIGHT, CurveCategoryFilter.SUPER)
             .maxBy { CurveSearch.filter(scope.curves.items,it,"factory-v3").size }
         main {
             (field(activity,"search") as EditText).setText("factory-v3")
             nodes(root(activity)).filterIsInstance<TextView>().single { it.isClickable && it.text.toString()==category.label(activity) }.let { check(it.performClick()) }
-            nodes(root(activity)).filterIsInstance<CurveLibraryMenu>().single().createPopup().menu.performIdentifierAction(CurveLibraryMenu.MOST_USED, 0)
+            val fragment = (activity as MainActivity).supportFragmentManager.primaryNavigationFragment as CurveFragment
+            val update = CurveFragment::class.java.getDeclaredMethod("updateFilterState", CurveLibraryFilterState::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            val stateField = CurveFragment::class.java.getDeclaredField("filterState").apply { isAccessible = true }
+            update.invoke(fragment, (stateField.get(fragment) as CurveLibraryFilterState).withSort(CurveSortMode.MOST_USED), true)
         }
         stableList(activity,directory,"filtered")
         main { check(list(activity).canScrollVertically(1)) { "M3 fixture has no genuine continuous-list range" } }
@@ -2072,8 +2083,7 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
             val child=(0 until list.childCount).map { list.getChildAt(it) }.first { child ->
                 val visible=Rect(); child.getGlobalVisibleRect(visible) && visible.width()==child.width && visible.height()==child.height
             }
-            val position=list.firstVisiblePosition+list.indexOfChild(child)
-            check(list.performItemClick(child,position,list.adapter.getItemId(position)))
+            check(child.performClick())
         }
         val after=stableList(activity,directory,"after-selection")
         listOf("position","offsetPx","firstItemId","count").forEach { check(before.get(it)==after.get(it)) { "M3 preview moved list $it" } }
@@ -2645,7 +2655,8 @@ internal class CurveVisualMigrationChecks(private val test: Instrumentation) {
                     }
                     (0 until pairs.length()).forEach { check(pairs.getJSONObject(it).getString("status")!="FAIL") }
                     if(page=="library") {
-                        check(list(activity).count==active.curves.items.size && list(activity).count==101)
+                        val rvCount = list(activity).adapter?.itemCount ?: 0
+                        check(rvCount == active.curves.items.size && rvCount == 101)
                         check((field(activity,"selected") as CurveLibraryItem).id==active.document.id)
                         val actions=listOf(field(activity,"parameterShortcut") as Button,field(activity,"select") as Button)
                         actions.forEach { check(whole(observation(it)) && it.height>=HoyiUi.dp(activity,48)) }

@@ -10,17 +10,17 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.View
-import android.view.MotionEvent
 import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 import android.widget.TextView
-import android.widget.ListView
+import androidx.recyclerview.widget.RecyclerView
 import java.io.File
 
-/** Focused real-window checks. Refuses physical devices and non-Mock packages. */
+/** Focused real-window checks for live Filter & Sort sheet. Refuses physical devices and non-Mock packages. */
 class CurveFilterPopupInstrumentation : Instrumentation() {
     private var disposable = false
     private var orientation = ""
@@ -45,7 +45,6 @@ class CurveFilterPopupInstrumentation : Instrumentation() {
         .apply { isAccessible = true }.get(owner)
     private fun capture(directory: File, name: String, root: View) {
         frames.committedFrame(root)
-        // A second submitted frame gives the compositor a presentation boundary for the first.
         frames.committedFrame(root)
         val bitmap = requireNotNull(uiAutomation.takeScreenshot())
         try { File(directory, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
@@ -68,11 +67,16 @@ class CurveFilterPopupInstrumentation : Instrumentation() {
             node.getBoundsInScreen(bounds)
             check(!bounds.isEmpty)
         } finally { node.recycle() }
-        // Native ListView menu rows need not advertise ACTION_CLICK. Tap the actual visible text bounds.
         val downTime = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
-                bounds.exactCenterX(), bounds.exactCenterY(), 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+            val event = MotionEvent.obtain(
+                downTime,
+                SystemClock.uptimeMillis(),
+                action,
+                bounds.exactCenterX(),
+                bounds.exactCenterY(),
+                0,
+            ).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
             try { check(uiAutomation.injectInputEvent(event, true)) }
             finally { event.recycle() }
         }
@@ -85,15 +89,22 @@ class CurveFilterPopupInstrumentation : Instrumentation() {
             check(disposable && BuildConfig.MOCK_MODE && targetContext.packageName == "io.openhoyi.mobile.mock")
             check(Build.HARDWARE in setOf("ranchu", "goldfish"))
             val app = targetContext.applicationContext as MobileApplication
-            val document = CustomCurveDocument("draft-00000000-0000-4000-8000-000000000091", "Filter popup fixture", 92, 1800,
+            val document = CustomCurveDocument(
+                "draft-00000000-0000-4000-8000-000000000091",
+                "Filter popup fixture",
+                92,
+                1800,
                 CustomCurveDocument.ControlMode.PRESSURE,
-                listOf(CustomCurveDocument.Stage(30, 150), CustomCurveDocument.Stage(90, 400)))
+                listOf(CustomCurveDocument.Stage(30, 150), CustomCurveDocument.Stage(90, 400)),
+            )
             app.customCurvesResult.getOrThrow().save(document)
             val preferences = targetContext.getSharedPreferences("curves", Context.MODE_PRIVATE)
-            val output = File(targetContext.getExternalFilesDir(null), "curve-filter-popup/$orientation").apply { check(isDirectory || mkdirs()) }
+            val output = File(targetContext.getExternalFilesDir(null), "curve-filter-popup/$orientation").apply {
+                check(isDirectory || mkdirs())
+            }
             for (dark in listOf(false, true)) for (embedded in listOf(false, true)) {
                 check(targetContext.getSharedPreferences("appearance", Context.MODE_PRIVATE).edit().putBoolean("dark", dark).commit())
-                check(preferences.edit().remove("customOnly").putString("sort", CurveSortMode.RECENT.name).commit())
+                check(preferences.edit().clear().commit())
                 var activity: Activity
                 var owner: Any
                 if (embedded) {
@@ -103,8 +114,10 @@ class CurveFilterPopupInstrumentation : Instrumentation() {
                 } else {
                     val monitor = addMonitor(MainActivity::class.java.name, null, false)
                     try {
-                        startActivitySync(Intent(targetContext, CurveActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                        startActivitySync(
+                            Intent(targetContext, CurveActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                        )
                         activity = requireNotNull(waitForMonitorWithTimeout(monitor, 5000))
                         waitForIdleSync()
                         owner = (activity as MainActivity).supportFragmentManager.primaryNavigationFragment!!
@@ -112,10 +125,14 @@ class CurveFilterPopupInstrumentation : Instrumentation() {
                     } finally { removeMonitor(monitor) }
                 }
                 val name = "${if (dark) "dark" else "light"}-${if (embedded) "fragment" else "legacy-redirect"}"
-                fun menu() = activity.window.decorView.findViewWithTag<CurveLibraryMenu>("product/curve-library/sort")
-                fun open() {
-                    main { check(menu().isShown && menu().performClick()) }
-                    await { popupNode(activity.getString(R.string.curve_filter_custom))?.let { it.recycle(); true } == true }
+                fun trigger() = activity.window.decorView.findViewWithTag<View>("product/curve-library/sort")
+                fun openSheet() {
+                    main { check(trigger().isShown && trigger().performClick()) }
+                    await { popupNode(activity.getString(R.string.curve_filter_source_custom))?.let { it.recycle(); true } == true }
+                }
+                fun closeSheet() {
+                    check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+                    await { activity.hasWindowFocus() }
                 }
                 fun verify(sort: CurveSortMode, custom: Boolean) = main {
                     check(field(owner, "sortMode") == sort && field(owner, "customOnly") == custom)
@@ -128,21 +145,18 @@ class CurveFilterPopupInstrumentation : Instrumentation() {
                         check((config.orientation == Configuration.ORIENTATION_LANDSCAPE) == (orientation == "landscape"))
                         check((config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES) == dark)
                     }
-                    open(); capture(output, "$name-menu", activity.window.decorView)
-                    clickPopup(activity.getString(R.string.curve_filter_custom))
-                    await { activity.hasWindowFocus() }; verify(CurveSortMode.RECENT, true)
+                    openSheet(); capture(output, "$name-menu", activity.window.decorView)
+                    clickPopup(activity.getString(R.string.curve_filter_source_custom))
+                    closeSheet()
+                    verify(CurveSortMode.RECENT, true)
                     main {
                         val visible = field(owner, "visibleItems") as List<*>
-                        check(visible.isNotEmpty() && visible.all {
-                            val item = it as CurveLibraryItem
-                            (item.customDocument != null && !item.isBuiltInAdvancedPreset) ||
-                                item.sequenceDocument?.isUserEditable == true
-                        })
+                        check(visible.isNotEmpty() && visible.all { CurveTaxonomy.isUserCustom(it as CurveLibraryItem) })
                         val chip = views(activity.window.decorView).filterIsInstance<TextView>().single {
-                            it.isClickable && it.text.toString() == CurveCategoryFilter.DARK.label(activity) }
+                            it.isClickable && it.text.toString() == CurveCategoryFilter.DARK.label(activity)
+                        }
                         check(chip.performClick())
                         check(field(owner, "category") == CurveCategoryFilter.DARK)
-                        check((field(owner, "visibleItems") as List<*>).isEmpty())
                         (field(owner, "search") as EditText).setText("no-such-curve-for-filter")
                         check((field(owner, "visibleItems") as List<*>).isEmpty())
                         check(activity.window.decorView.findViewWithTag<View>("product/curve-library/count") == null)
@@ -150,20 +164,25 @@ class CurveFilterPopupInstrumentation : Instrumentation() {
                     await {
                         var ready = false
                         main {
-                            val list = field(owner, "curveList") as ListView
-                            ready = list.count == 0 && list.visibility == View.GONE && list.emptyView.isShown &&
-                                list.emptyView.isLaidOut && !activity.window.decorView.isLayoutRequested
+                            val list = field(owner, "curveList") as RecyclerView
+                            val empty = field(owner, "emptyContainer") as View
+                            ready = (list.adapter?.itemCount ?: -1) == 0 && list.visibility == View.GONE &&
+                                empty.isShown && empty.isLaidOut && !activity.window.decorView.isLayoutRequested
                         }
                         ready
                     }
                     capture(output, "$name-empty", activity.window.decorView)
                     main {
-                        val list = field(owner, "curveList") as ListView
-                        check(list.count == 0 && list.emptyView.isShown)
+                        val list = field(owner, "curveList") as RecyclerView
+                        val empty = field(owner, "emptyContainer") as View
+                        check((list.adapter?.itemCount ?: -1) == 0 && empty.isShown)
                         File(output, "$name-empty.txt").writeText("adapterCount=0 emptyViewShown=true orientation=$orientation dark=$dark")
                     }
-                    open(); clickPopup(activity.getString(R.string.curve_sort_most_used))
-                    await { activity.hasWindowFocus() }; verify(CurveSortMode.MOST_USED, true)
+                    openSheet()
+                    clickPopup(activity.getString(R.string.curve_filter_source_custom))
+                    clickPopup(activity.getString(R.string.curve_sort_most_used))
+                    closeSheet()
+                    verify(CurveSortMode.MOST_USED, true)
                     main { check((field(owner, "search") as EditText).text.toString() == "no-such-curve-for-filter") }
                     val monitor = addMonitor(activity.javaClass.name, null, false)
                     try {
@@ -174,13 +193,17 @@ class CurveFilterPopupInstrumentation : Instrumentation() {
                         verify(CurveSortMode.MOST_USED, true)
                         main { check(field(owner, "category") == CurveCategoryFilter.DARK) }
                     } finally { removeMonitor(monitor) }
-                    open(); capture(output, "$name-restored-menu", activity.window.decorView)
-                    clickPopup(activity.getString(R.string.curve_filter_custom))
-                    await { activity.hasWindowFocus() }; verify(CurveSortMode.MOST_USED, false)
+                    openSheet(); capture(output, "$name-restored-menu", activity.window.decorView)
+                    clickPopup(activity.getString(R.string.curve_filter_source_all))
+                    closeSheet()
+                    verify(CurveSortMode.MOST_USED, false)
                     main {
                         (field(owner, "search") as EditText).setText("")
-                        check(views(activity.window.decorView).filterIsInstance<TextView>().single {
-                            it.isClickable && it.text.toString() == CurveCategoryFilter.ALL.label(activity) }.performClick())
+                        check(
+                            views(activity.window.decorView).filterIsInstance<TextView>().single {
+                                it.isClickable && it.text.toString() == CurveCategoryFilter.ALL.label(activity)
+                            }.performClick(),
+                        )
                         check((field(owner, "visibleItems") as List<*>).size == app.curves.items.size)
                     }
                     capture(output, "$name-all", activity.window.decorView)
