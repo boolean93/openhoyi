@@ -597,6 +597,10 @@ internal object CurveShareCardRenderer {
                         AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(st.exitValue, 2)}g"
                         AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
                         AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(st.exitValue, 1)}ml"
+                        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER -> "≥${CurveDraftNumber.format(st.exitValue, 1)}bar"
+                        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER -> "≤${CurveDraftNumber.format(st.exitValue, 1)}bar"
+                        AdvancedCurveProfile.ExitConditionType.FLOW_OVER -> "≥${CurveDraftNumber.format(st.exitValue, 1)}ml/s"
+                        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> "≤${CurveDraftNumber.format(st.exitValue, 1)}ml/s"
                     }
                 } ?: "${CurveDraftNumber.format(doc.stages.getOrNull(idx)?.waterTenthsMl ?: 0, 1)}ml"
                 val stageCaption = context.getString(R.string.curve_share_card_stage_label, idx + 1) + " · $waterMl"
@@ -655,10 +659,20 @@ internal object CurveShareCardRenderer {
                     AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
                     AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> "${CurveDraftNumber.format(st.targetTenths, 1)} bar"
                 }
-                val exitStr = when (st.exitType) {
-                    AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(st.exitValue, 2)} g"
-                    AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue} s"
-                    AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(st.exitValue, 1)} ml"
+                fun formatCond(type: AdvancedCurveProfile.ExitConditionType, value: Int): String = when (type) {
+                    AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(value, 2)} g"
+                    AdvancedCurveProfile.ExitConditionType.TIME -> "$value s"
+                    AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(value, 1)} ml"
+                    AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER -> "≥ ${CurveDraftNumber.format(value, 1)} bar"
+                    AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER -> "≤ ${CurveDraftNumber.format(value, 1)} bar"
+                    AdvancedCurveProfile.ExitConditionType.FLOW_OVER -> "≥ ${CurveDraftNumber.format(value, 1)} ml/s"
+                    AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> "≤ ${CurveDraftNumber.format(value, 1)} ml/s"
+                }
+                val exitStr = buildString {
+                    append(formatCond(st.exitType, st.exitValue))
+                    st.secondaryExitCondition?.let { sec ->
+                        append(" / ").append(formatCond(sec.type, sec.value))
+                    }
                 }
                 canvas.drawText("$targetStr  ·  $exitStr", card.right - padX, OpticalTextCentering.canvasBaseline(rightPaint, cy), rightPaint)
                 if (idx < adv.stages.lastIndex) {

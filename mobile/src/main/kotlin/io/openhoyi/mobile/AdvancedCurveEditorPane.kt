@@ -59,6 +59,18 @@ internal class AdvancedCurveEditorPane(
         else -> style.onAccent
     }
 
+    enum class ExitAxis { WEIGHT, TIME, WATER, PRESSURE, FLOW }
+
+    private fun exitAxisOf(type: AdvancedCurveProfile.ExitConditionType): ExitAxis = when (type) {
+        AdvancedCurveProfile.ExitConditionType.WEIGHT -> ExitAxis.WEIGHT
+        AdvancedCurveProfile.ExitConditionType.TIME -> ExitAxis.TIME
+        AdvancedCurveProfile.ExitConditionType.WATER -> ExitAxis.WATER
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER -> ExitAxis.PRESSURE
+        AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> ExitAxis.FLOW
+    }
+
     var profile: AdvancedCurveProfile = AdvancedCurveCatalog.templates().first().profile
         private set
     var temperatureC: Int = 93
@@ -66,6 +78,10 @@ internal class AdvancedCurveEditorPane(
     var selectedStageIndex: Int = 0
         private set
     private var safetyExpanded = false
+    private var decentReport: DecentTranslationReport? = null
+    private var decentReportExpanded = false
+    private var onDecentReportDismiss: (() -> Unit)? = null
+    private var wallpaperPhotoActive = false
 
     private val canvasView = AdvancedCurveCanvasView(activity, style).apply {
         tag = "product/form/curve-editor/advanced-canvas"
@@ -77,6 +93,15 @@ internal class AdvancedCurveEditorPane(
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
     }
+
+    // Decent translation health-check amber banner (shown above Bento strip ONLY when degraded/approximated)
+    private val decentBannerCard: LinearLayout
+    private val decentBannerHeader: LinearLayout
+    private val decentBannerDot: View
+    private val decentBannerTitle: TextView
+    private val decentBannerChevron: ImageView
+    private val decentBannerClose: ImageButton
+    private val decentBannerDetails: LinearLayout
 
     private val bentoStrip: StudioBentoSummaryStrip
     private val stageStripScroll: HorizontalScrollView
@@ -95,9 +120,16 @@ internal class AdvancedCurveEditorPane(
     private val targetStepper: StudioIntegratedStepperView
     private val bloomInfoBox: TextView
     private val exitConditionHeading: TextView
-    private val exitTrack: StudioTrackSegmentsView<AdvancedCurveProfile.ExitConditionType>
+    private val exitTrack: StudioTrackSegmentsView<ExitAxis>
+    private val polarityTrack: StudioTrackSegmentsView<Boolean>
     private val exitStepper: StudioIntegratedStepperView
     private val exitHintText: TextView
+    private val addSecondaryBtn: Button
+    private val orDividerRow: LinearLayout
+    private val secondaryCard: LinearLayout
+    private val secondaryTypeChip: Button
+    private val secondaryRemoveBtn: ImageButton
+    private val secondaryStepper: StudioIntegratedStepperView
     private val safetyToggleBtn: Button
     private val safetyDrawer: LinearLayout
     private val safetyTimeoutValue: TextView
@@ -138,6 +170,78 @@ internal class AdvancedCurveEditorPane(
             toolBar.addView(appOnlyPill, LayoutParams(-2, -2))
             toolScroll.addView(toolBar)
             addView(toolScroll, LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+
+        // 1.5 Decent Translation Health-Check Strip (40dp warm amber, hidden silently when lossless)
+        decentBannerDot = View(activity)
+        decentBannerTitle = TextView(activity).apply {
+            tag = "product/form/curve-editor/decent-banner-title"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = TaskTypography.face(activity, 500)
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            OpticalTextCentering.centerChildLabel(this, Gravity.START or Gravity.CENTER_VERTICAL)
+        }
+        decentBannerChevron = ImageView(activity).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        decentBannerClose = ImageButton(activity).apply {
+            tag = "product/form/curve-editor/decent-banner-close"
+            contentDescription = activity.getString(R.string.decent_banner_dismiss_desc)
+            scaleType = ImageView.ScaleType.CENTER
+            background = null
+            setPadding(0, 0, 0, 0)
+            minimumWidth = dp(36)
+            minimumHeight = dp(36)
+            setOnClickListener {
+                decentReport = null
+                decentReportExpanded = false
+                renderDecentBanner()
+                onDecentReportDismiss?.invoke()
+            }
+        }
+        decentBannerHeader = LinearLayout(activity).apply {
+            tag = "product/form/curve-editor/decent-banner-header"
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            minimumHeight = dp(40)
+            setPadding(dp(12), dp(4), dp(4), dp(4))
+            isClickable = true
+            isFocusable = true
+            addView(decentBannerDot, LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(8) })
+            addView(decentBannerTitle, LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+            addView(decentBannerChevron, LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(2) })
+            addView(decentBannerClose, LayoutParams(dp(36), dp(36)))
+            setOnClickListener {
+                decentReportExpanded = !decentReportExpanded
+                renderDecentBanner()
+            }
+        }
+        decentBannerDetails = LinearLayout(activity).apply {
+            tag = "product/form/curve-editor/decent-banner-details"
+            orientation = VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), 0, dp(12), dp(10))
+        }
+        decentBannerCard = LinearLayout(activity).apply {
+            tag = "product/form/curve-editor/decent-banner"
+            orientation = VERTICAL
+            visibility = View.GONE
+            keepOwnBackdropTreatment()
+            addView(decentBannerHeader, LayoutParams(-1, -2))
+            addView(decentBannerDetails, LayoutParams(-1, -2))
+        }
+        addView(decentBannerCard, LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        (activity.applicationContext as? MobileApplication)?.pageBackgrounds?.let { bg ->
+            observeActiveWallpaper(bg) { photo ->
+                if (wallpaperPhotoActive != photo) {
+                    wallpaperPhotoActive = photo
+                    renderDecentBanner()
+                }
+            }
         }
 
         // 2. Unified 4-Column Bento Summary Strip (2x2 on phone), monochrome warm-gray (zero green)
@@ -429,7 +533,7 @@ internal class AdvancedCurveEditorPane(
             LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { bottomMargin = dp(10) },
         )
 
-        // Exit condition dynamic heading + Full-pill sliding-track Exit Selector
+        // Exit condition dynamic heading + 5-way Full-pill sliding-track Exit Selector (液重|时长|水量|压力|流速)
         exitConditionHeading = TextView(activity).apply {
             text = activity.getString(R.string.advanced_exit_condition_label)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
@@ -443,15 +547,34 @@ internal class AdvancedCurveEditorPane(
             context = activity,
             style = style,
             items = listOf(
-                AdvancedCurveProfile.ExitConditionType.WEIGHT to activity.getString(R.string.advanced_exit_weight),
-                AdvancedCurveProfile.ExitConditionType.TIME to activity.getString(R.string.advanced_exit_time),
-                AdvancedCurveProfile.ExitConditionType.WATER to activity.getString(R.string.advanced_exit_water),
+                ExitAxis.WEIGHT to activity.getString(R.string.advanced_exit_tab_weight),
+                ExitAxis.TIME to activity.getString(R.string.advanced_exit_tab_time),
+                ExitAxis.WATER to activity.getString(R.string.advanced_exit_tab_water),
+                ExitAxis.PRESSURE to activity.getString(R.string.advanced_exit_tab_pressure),
+                ExitAxis.FLOW to activity.getString(R.string.advanced_exit_tab_flow),
             ),
             tagPrefix = "product/form/curve-editor/exit",
         ).apply {
-            onSelected = { changeExitType(it) }
+            onSelected = { changeExitAxis(it) }
         }
-        rightCard.addView(exitTrack, LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        rightCard.addView(exitTrack, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+
+        // 32dp monochrome warm-gray 2-state polarity track (≥ 达到 | ≤ 低于) — visible only for Pressure/Flow
+        polarityTrack = StudioTrackSegmentsView(
+            context = activity,
+            style = style,
+            items = listOf(
+                true to activity.getString(R.string.advanced_polarity_over),
+                false to activity.getString(R.string.advanced_polarity_under),
+            ),
+            tagPrefix = "product/form/curve-editor/polarity",
+            visualTrackHeightDp = 32,
+            touchHeightDp = 40,
+        ).apply {
+            visibility = View.GONE
+            onSelected = { isOver -> changeSensorPolarity(isOver) }
+        }
+        rightCard.addView(polarityTrack, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
 
         // Compact Integrated Stepper for Exit Value
         exitStepper = StudioIntegratedStepperView(
@@ -472,7 +595,131 @@ internal class AdvancedCurveEditorPane(
         }
         rightCard.addView(exitHintText, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
 
-        // Collapsible silent safety guard row
+        // Minimal "+ Add OR condition" entry (visible when secondary condition is absent and stage != BLOOM)
+        addSecondaryBtn = Button(activity).apply {
+            tag = "product/form/curve-editor/advanced-add-secondary"
+            text = activity.getString(R.string.advanced_add_or_condition)
+            isAllCaps = false
+            stateListAnimator = null
+            elevation = 0f
+            setSingleLine(true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = TaskTypography.face(activity, 500)
+            setTextColor(style.muted)
+            background = null
+            minHeight = dp(36)
+            minimumHeight = dp(36)
+            minWidth = 0
+            minimumWidth = 0
+            val plusIcon = StudioOpticalIconDrawable(
+                kind = StudioOpticalIconDrawable.Kind.PLUS,
+                color = style.muted,
+                sizePx = dp(11),
+                strokeWidthPx = 1.5f * density,
+            )
+            OpticalTextCentering.centerPillButtonWithIcons(
+                view = this,
+                padStartPx = dp(2),
+                padTopPx = dp(4),
+                padEndPx = dp(8),
+                padBottomPx = dp(4),
+                startIcon = plusIcon,
+                iconGapPx = dp(4),
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL,
+            )
+            setOnClickListener { openAddOrChangeSecondaryDialog() }
+        }
+        rightCard.addView(addSecondaryBtn, LayoutParams(-2, -2))
+
+        // Restrained "先到先切 · 或" light divider + secondary condition card (strictly max 2 primary conditions)
+        orDividerRow = LinearLayout(activity).apply {
+            tag = "product/form/curve-editor/advanced-or-divider"
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            val leftLine = View(activity).apply { setBackgroundColor(style.border) }
+            val rightLine = View(activity).apply { setBackgroundColor(style.border) }
+            val orLabel = TextView(activity).apply {
+                text = activity.getString(R.string.advanced_or_condition_divider)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = TaskTypography.face(activity, 500)
+                setTextColor(style.muted)
+                setSingleLine(true)
+                OpticalTextCentering.centerChildLabel(this, Gravity.CENTER)
+            }
+            addView(leftLine, LayoutParams(0, dp(1).coerceAtLeast(1), 1f))
+            addView(orLabel, LayoutParams(-2, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
+            addView(rightLine, LayoutParams(0, dp(1).coerceAtLeast(1), 1f))
+        }
+        rightCard.addView(orDividerRow, LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(6) })
+
+        secondaryTypeChip = Button(activity).apply {
+            tag = "product/form/curve-editor/advanced-secondary-type"
+            isAllCaps = false
+            stateListAnimator = null
+            elevation = 0f
+            setSingleLine(true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = TaskTypography.face(activity, 500)
+            setTextColor(style.ink)
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            minWidth = 0
+            minimumWidth = 0
+            background = style.shape(style.surface, outline = true, radius = 999)
+            keepOwnBackdropTreatment()
+            setOnClickListener { openAddOrChangeSecondaryDialog() }
+        }
+        secondaryRemoveBtn = ImageButton(activity).apply {
+            tag = "product/form/curve-editor/advanced-secondary-remove"
+            contentDescription = activity.getString(R.string.advanced_remove_or_condition_desc)
+            setImageDrawable(
+                StudioOpticalIconDrawable(
+                    kind = StudioOpticalIconDrawable.Kind.CLOSE_X,
+                    color = style.muted,
+                    sizePx = dp(14),
+                    strokeWidthPx = 1.5f * density,
+                ),
+            )
+            scaleType = ImageView.ScaleType.CENTER
+            background = null
+            setPadding(0, 0, 0, 0)
+            minimumWidth = dp(36)
+            minimumHeight = dp(36)
+            setOnClickListener { removeSecondaryCondition() }
+        }
+        secondaryStepper = StudioIntegratedStepperView(
+            context = activity,
+            style = style,
+            compact = true,
+            centerTag = "product/form/curve-editor/advanced-secondary-value",
+            minusDesc = activity.getString(R.string.curve_editor_step_minus),
+            plusDesc = activity.getString(R.string.curve_editor_step_plus),
+            onMinus = { stepSecondaryValue(-1) },
+            onPlus = { stepSecondaryValue(1) },
+            onCenterTap = { openSecondaryValueInputDialog() },
+        )
+        secondaryCard = LinearLayout(activity).apply {
+            tag = "product/form/curve-editor/advanced-secondary-card"
+            orientation = VERTICAL
+            visibility = View.GONE
+            setPadding(dp(10), dp(8), dp(10), dp(10))
+            background = style.shape(style.page, outline = true, radius = 12)
+            keepOwnBackdropTreatment()
+            val topRow = LinearLayout(activity).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isBaselineAligned = false
+                addView(secondaryTypeChip, LayoutParams(-2, -2))
+                addView(View(activity), LayoutParams(0, 0, 1f))
+                addView(secondaryRemoveBtn, LayoutParams(dp(36), dp(36)))
+            }
+            addView(topRow, LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            addView(secondaryStepper, LayoutParams(-1, -2))
+        }
+        rightCard.addView(secondaryCard, LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
+        // Compact 40dp safety guard row (shown for WEIGHT / PRESSURE_* / FLOW_*, hidden for TIME / WATER)
         safetyToggleBtn = Button(activity).apply {
             tag = "product/form/curve-editor/advanced-safety-toggle"
             isAllCaps = false
@@ -481,18 +728,19 @@ internal class AdvancedCurveEditorPane(
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = TaskTypography.face(activity, 400)
+            typeface = TaskTypography.face(activity, 500)
             setTextColor(style.muted)
-            background = null
-            minHeight = dp(48)
-            minimumHeight = dp(48)
-            OpticalTextCentering.centerPillButton(this, dp(2), dp(8), dp(2), dp(8), Gravity.START or Gravity.CENTER_VERTICAL)
+            background = style.shape(style.page, outline = true, radius = 10)
+            minHeight = dp(40)
+            minimumHeight = dp(40)
+            keepOwnBackdropTreatment()
+            OpticalTextCentering.centerPillButton(this, dp(10), dp(6), dp(10), dp(6), Gravity.START or Gravity.CENTER_VERTICAL)
             setOnClickListener {
                 safetyExpanded = !safetyExpanded
                 renderSafetyRow()
             }
         }
-        rightCard.addView(safetyToggleBtn, LayoutParams(-1, -2))
+        rightCard.addView(safetyToggleBtn, LayoutParams(-1, -2).apply { topMargin = dp(4) })
 
         safetyDrawer = LinearLayout(activity).apply {
             orientation = VERTICAL
@@ -577,6 +825,92 @@ internal class AdvancedCurveEditorPane(
         renderAll(scrollStrip = false)
     }
 
+    fun bindDecentReport(report: DecentTranslationReport?, onDismiss: () -> Unit = {}) {
+        decentReport = report?.takeUnless { it.isLossless }
+        onDecentReportDismiss = onDismiss
+        decentReportExpanded = false
+        renderDecentBanner()
+    }
+
+    private fun renderDecentBanner() {
+        val report = decentReport
+        if (report == null || report.isLossless) {
+            decentBannerCard.visibility = View.GONE
+            return
+        }
+        val palette = ExtractionIslandColors.resolve(
+            tone = ExtractionIslandQueue.Tone.WARN,
+            studio = style.studio,
+            dark = dark,
+            photoWallpaper = wallpaperPhotoActive,
+        )
+        decentBannerCard.visibility = View.VISIBLE
+        decentBannerCard.background = GradientDrawable().apply {
+            setColor(palette.fill)
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(1).coerceAtLeast(1), palette.border)
+        }
+        decentBannerDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(palette.dot)
+        }
+        decentBannerTitle.setTextColor(palette.ink)
+        decentBannerTitle.text = activity.getString(R.string.decent_banner_summary, report.issues.size)
+        decentBannerChevron.setImageDrawable(
+            StudioOpticalIconDrawable(
+                kind = if (decentReportExpanded) StudioOpticalIconDrawable.Kind.CHEVRON_UP else StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
+                color = palette.ink,
+                sizePx = dp(13),
+                strokeWidthPx = 1.6f * density,
+            ),
+        )
+        decentBannerClose.setImageDrawable(
+            StudioOpticalIconDrawable(
+                kind = StudioOpticalIconDrawable.Kind.CLOSE_X,
+                color = palette.ink,
+                sizePx = dp(13),
+                strokeWidthPx = 1.5f * density,
+            ),
+        )
+        decentBannerDetails.removeAllViews()
+        if (decentReportExpanded) {
+            decentBannerDetails.visibility = View.VISIBLE
+            decentBannerDetails.addView(
+                View(activity).apply { setBackgroundColor(palette.border) },
+                LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { bottomMargin = dp(8) },
+            )
+            report.issues.forEachIndexed { i, issue ->
+                val lineTv = TextView(activity).apply {
+                    text = "• ${issue.formatHumanLine(activity)}"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = TaskTypography.face(activity, 400)
+                    setTextColor(palette.ink)
+                    setLineSpacing(dp(2).toFloat(), 1f)
+                }
+                decentBannerDetails.addView(
+                    lineTv,
+                    LayoutParams(-1, -2).apply { if (i > 0) topMargin = dp(4) },
+                )
+            }
+            val metaNote = listOfNotNull(
+                report.author.takeIf { it.isNotBlank() }?.let { activity.getString(R.string.decent_banner_author, it) },
+                report.notes.takeIf { it.isNotBlank() }?.take(140),
+            ).joinToString(" · ")
+            if (metaNote.isNotBlank()) {
+                val noteTv = TextView(activity).apply {
+                    text = metaNote
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    typeface = TaskTypography.face(activity, 400)
+                    setTextColor(style.muted)
+                    setLineSpacing(dp(2).toFloat(), 1f)
+                }
+                decentBannerDetails.addView(noteTv, LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            }
+        } else {
+            decentBannerDetails.visibility = View.GONE
+        }
+    }
+
     fun selectStage(index: Int, scrollStrip: Boolean = true) {
         val bounded = index.coerceIn(0, (profile.stages.size - 1).coerceAtLeast(0))
         selectedStageIndex = bounded
@@ -624,7 +958,59 @@ internal class AdvancedCurveEditorPane(
             val nextExitValue = if (action == AdvancedCurveProfile.StageAction.BLOOM && cur.exitType != AdvancedCurveProfile.ExitConditionType.TIME) {
                 12
             } else cur.exitValue
-            cur.copy(action = action, targetTenths = nextTarget, exitType = nextExitType, exitValue = nextExitValue)
+            val nextSecondary = if (action == AdvancedCurveProfile.StageAction.BLOOM) null else cur.secondaryExitCondition
+            cur.copy(
+                action = action,
+                targetTenths = nextTarget,
+                exitType = nextExitType,
+                exitValue = nextExitValue,
+                secondaryExitCondition = nextSecondary,
+            )
+        }
+    }
+
+    private fun defaultExitValueFor(type: AdvancedCurveProfile.ExitConditionType, stageIdx: Int, cur: AdvancedCurveProfile.Stage): Int =
+        when (type) {
+            AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                val minW = minAllowedWeightFor(stageIdx)
+                val isLast = stageIdx == profile.stages.lastIndex
+                if (isLast) maxOf(minW, 3600) else maxOf(minW, if (stageIdx == 0) 150 else minW + 600)
+            }
+            AdvancedCurveProfile.ExitConditionType.TIME -> if (cur.action == AdvancedCurveProfile.StageAction.BLOOM) 12 else 10
+            AdvancedCurveProfile.ExitConditionType.WATER -> 250
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER -> 40
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER -> 20
+            AdvancedCurveProfile.ExitConditionType.FLOW_OVER -> 20
+            AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> 15
+        }
+
+    private fun changeExitAxis(axis: ExitAxis) {
+        val st = profile.stages.getOrNull(selectedStageIndex) ?: return
+        if (st.action == AdvancedCurveProfile.StageAction.BLOOM && axis != ExitAxis.TIME) return
+        if (exitAxisOf(st.exitType) == axis) return
+        val nextType = when (axis) {
+            ExitAxis.WEIGHT -> AdvancedCurveProfile.ExitConditionType.WEIGHT
+            ExitAxis.TIME -> AdvancedCurveProfile.ExitConditionType.TIME
+            ExitAxis.WATER -> AdvancedCurveProfile.ExitConditionType.WATER
+            ExitAxis.PRESSURE -> AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER
+            ExitAxis.FLOW -> AdvancedCurveProfile.ExitConditionType.FLOW_OVER
+        }
+        changeExitType(nextType)
+    }
+
+    private fun changeSensorPolarity(over: Boolean) {
+        val st = profile.stages.getOrNull(selectedStageIndex) ?: return
+        val nextType = when {
+            st.exitType.isPressureTrigger ->
+                if (over) AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER else AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER
+            st.exitType.isFlowTrigger ->
+                if (over) AdvancedCurveProfile.ExitConditionType.FLOW_OVER else AdvancedCurveProfile.ExitConditionType.FLOW_UNDER
+            else -> return
+        }
+        if (st.exitType == nextType) return
+        updateStage(selectedStageIndex) { cur ->
+            val clearDup = cur.secondaryExitCondition?.takeUnless { it.type == nextType }
+            cur.copy(exitType = nextType, secondaryExitCondition = clearDup)
         }
     }
 
@@ -633,17 +1019,31 @@ internal class AdvancedCurveEditorPane(
         if (st.action == AdvancedCurveProfile.StageAction.BLOOM && type != AdvancedCurveProfile.ExitConditionType.TIME) return
         if (st.exitType == type) return
         updateStage(selectedStageIndex) { cur ->
-            val defaultVal = when (type) {
-                AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-                    val minW = minAllowedWeightFor(selectedStageIndex)
-                    val isLast = selectedStageIndex == profile.stages.lastIndex
-                    if (isLast) maxOf(minW, 3600) else maxOf(minW, if (selectedStageIndex == 0) 150 else minW + 600)
-                }
-                AdvancedCurveProfile.ExitConditionType.TIME -> if (cur.action == AdvancedCurveProfile.StageAction.BLOOM) 12 else 10
-                AdvancedCurveProfile.ExitConditionType.WATER -> 250
-            }
-            cur.copy(exitType = type, exitValue = defaultVal)
+            val defaultVal = defaultExitValueFor(type, selectedStageIndex, cur)
+            val cleanedSecondary = cur.secondaryExitCondition?.takeUnless { it.type == type }
+            cur.copy(exitType = type, exitValue = defaultVal, secondaryExitCondition = cleanedSecondary)
         }
+    }
+
+    private fun stepConditionValue(
+        type: AdvancedCurveProfile.ExitConditionType,
+        currentValue: Int,
+        direction: Int,
+    ): Int = when (type) {
+        AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+            val step = if (currentValue < 500) 50 else 100
+            (currentValue + direction * step).coerceIn(minAllowedWeightFor(selectedStageIndex), AdvancedCurveProfile.MAX_WEIGHT_EXIT_HG)
+        }
+        AdvancedCurveProfile.ExitConditionType.TIME ->
+            (currentValue + direction * 1).coerceIn(AdvancedCurveProfile.MIN_TIME_EXIT_SEC, AdvancedCurveProfile.MAX_TIME_EXIT_SEC)
+        AdvancedCurveProfile.ExitConditionType.WATER ->
+            (currentValue + direction * 50).coerceIn(AdvancedCurveProfile.MIN_WATER_EXIT_TENTHS, AdvancedCurveProfile.MAX_WATER_EXIT_TENTHS)
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+            (currentValue + direction * 5).coerceIn(AdvancedCurveProfile.MIN_PRESSURE_EXIT_TENTHS, AdvancedCurveProfile.MAX_PRESSURE_EXIT_TENTHS)
+        AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+            (currentValue + direction * 2).coerceIn(AdvancedCurveProfile.MIN_FLOW_EXIT_TENTHS, AdvancedCurveProfile.MAX_FLOW_EXIT_TENTHS)
     }
 
     private fun stepStageTarget(direction: Int) {
@@ -657,19 +1057,33 @@ internal class AdvancedCurveEditorPane(
 
     private fun stepExitValue(direction: Int) {
         val st = profile.stages.getOrNull(selectedStageIndex) ?: return
-        val next = when (st.exitType) {
-            AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-                val step = if (st.exitValue < 500) 50 else 100
-                (st.exitValue + direction * step).coerceIn(minAllowedWeightFor(selectedStageIndex), AdvancedCurveProfile.MAX_WEIGHT_EXIT_HG)
-            }
-            AdvancedCurveProfile.ExitConditionType.TIME -> {
-                (st.exitValue + direction * 1).coerceIn(AdvancedCurveProfile.MIN_TIME_EXIT_SEC, AdvancedCurveProfile.MAX_TIME_EXIT_SEC)
-            }
-            AdvancedCurveProfile.ExitConditionType.WATER -> {
-                (st.exitValue + direction * 50).coerceIn(AdvancedCurveProfile.MIN_WATER_EXIT_TENTHS, AdvancedCurveProfile.MAX_WATER_EXIT_TENTHS)
+        val next = stepConditionValue(st.exitType, st.exitValue, direction)
+        updateStage(selectedStageIndex) { it.copy(exitValue = next) }
+    }
+
+    private fun stepSecondaryValue(direction: Int) {
+        val st = profile.stages.getOrNull(selectedStageIndex) ?: return
+        val sec = st.secondaryExitCondition ?: return
+        val next = stepConditionValue(sec.type, sec.value, direction)
+        updateStage(selectedStageIndex) { it.copy(secondaryExitCondition = sec.copy(value = next)) }
+    }
+
+    private fun removeSecondaryCondition() {
+        updateStage(selectedStageIndex) { it.copy(secondaryExitCondition = null) }
+    }
+
+    private fun openAddOrChangeSecondaryDialog() {
+        val st = profile.stages.getOrNull(selectedStageIndex) ?: return
+        if (st.action == AdvancedCurveProfile.StageAction.BLOOM) return
+        val candidates = AdvancedCurveProfile.ExitConditionType.entries.filter { it != st.exitType }
+        val labels = candidates.map { formatConditionTypeTitle(it) }
+        AppDialog.choices(activity, activity.getString(R.string.advanced_choose_or_condition_title), labels) { idx ->
+            val picked = candidates.getOrNull(idx) ?: return@choices
+            val defaultVal = defaultExitValueFor(picked, selectedStageIndex, st)
+            updateStage(selectedStageIndex) {
+                it.copy(secondaryExitCondition = AdvancedCurveProfile.ExitCondition(picked, defaultVal))
             }
         }
-        updateStage(selectedStageIndex) { it.copy(exitValue = next) }
     }
 
     private fun stepSafetyTimeout(deltaSec: Int) {
@@ -816,16 +1230,38 @@ internal class AdvancedCurveEditorPane(
 
     private fun openExitValueInputDialog() {
         val st = profile.stages.getOrNull(selectedStageIndex) ?: return
-        val scale = when (st.exitType) {
+        openConditionInputDialog(st.exitType, st.exitValue) { clamped ->
+            updateStage(selectedStageIndex) { it.copy(exitValue = clamped) }
+        }
+    }
+
+    private fun openSecondaryValueInputDialog() {
+        val st = profile.stages.getOrNull(selectedStageIndex) ?: return
+        val sec = st.secondaryExitCondition ?: return
+        openConditionInputDialog(sec.type, sec.value) { clamped ->
+            updateStage(selectedStageIndex) { it.copy(secondaryExitCondition = sec.copy(value = clamped)) }
+        }
+    }
+
+    private fun openConditionInputDialog(
+        type: AdvancedCurveProfile.ExitConditionType,
+        currentValue: Int,
+        onCommit: (Int) -> Unit,
+    ) {
+        val scale = when (type) {
             AdvancedCurveProfile.ExitConditionType.WEIGHT -> 2
             AdvancedCurveProfile.ExitConditionType.TIME -> 0
-            AdvancedCurveProfile.ExitConditionType.WATER -> 1
+            AdvancedCurveProfile.ExitConditionType.WATER,
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER,
+            AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+            AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> 1
         }
         val input = EditText(activity).apply {
             inputType = if (scale == 0) InputType.TYPE_CLASS_NUMBER
             else InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setSingleLine(true)
-            setText(if (scale == 0) st.exitValue.toString() else CurveDraftNumber.format(st.exitValue, scale))
+            setText(if (scale == 0) currentValue.toString() else CurveDraftNumber.format(currentValue, scale))
             setSelectAllOnFocus(true)
         }
         val wrap = LinearLayout(activity).apply {
@@ -834,25 +1270,25 @@ internal class AdvancedCurveEditorPane(
         }
         AppDialog.show(
             AlertDialog.Builder(activity)
-                .setTitle(
-                    when (st.exitType) {
-                        AdvancedCurveProfile.ExitConditionType.WEIGHT -> R.string.advanced_exit_weight
-                        AdvancedCurveProfile.ExitConditionType.TIME -> R.string.advanced_exit_time
-                        AdvancedCurveProfile.ExitConditionType.WATER -> R.string.advanced_exit_water
-                    },
-                )
+                .setTitle(formatConditionTypeTitle(type))
                 .setView(wrap)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
                     val parsed = runCatching { CurveDraftNumber.parse(input.text.toString(), scale) }.getOrNull() ?: return@setPositiveButton
-                    val clamped = when (st.exitType) {
+                    val clamped = when (type) {
                         AdvancedCurveProfile.ExitConditionType.WEIGHT ->
                             ((parsed + 5) / 10 * 10).coerceIn(minAllowedWeightFor(selectedStageIndex), AdvancedCurveProfile.MAX_WEIGHT_EXIT_HG)
                         AdvancedCurveProfile.ExitConditionType.TIME ->
                             parsed.coerceIn(AdvancedCurveProfile.MIN_TIME_EXIT_SEC, AdvancedCurveProfile.MAX_TIME_EXIT_SEC)
                         AdvancedCurveProfile.ExitConditionType.WATER ->
                             ((parsed + 5) / 10 * 10).coerceIn(AdvancedCurveProfile.MIN_WATER_EXIT_TENTHS, AdvancedCurveProfile.MAX_WATER_EXIT_TENTHS)
+                        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+                        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+                            parsed.coerceIn(AdvancedCurveProfile.MIN_PRESSURE_EXIT_TENTHS, AdvancedCurveProfile.MAX_PRESSURE_EXIT_TENTHS)
+                        AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+                        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                            parsed.coerceIn(AdvancedCurveProfile.MIN_FLOW_EXIT_TENTHS, AdvancedCurveProfile.MAX_FLOW_EXIT_TENTHS)
                     }
-                    updateStage(selectedStageIndex) { it.copy(exitValue = clamped) }
+                    onCommit(clamped)
                 }
                 .setNegativeButton(R.string.machine_settings_cancel, null)
                 .create(),
@@ -902,20 +1338,29 @@ internal class AdvancedCurveEditorPane(
 
         // Update 4-column Bento summary strip (strictly monochrome/warm-gray, dynamic final target label)
         val lastStage = profile.stages.lastOrNull()
-        val (targetTitleRes, targetValueText) = when (lastStage?.exitType) {
-            AdvancedCurveProfile.ExitConditionType.WEIGHT ->
-                R.string.advanced_bento_target_label to formatGrams(lastStage.exitValue)
-            AdvancedCurveProfile.ExitConditionType.TIME ->
+        val lastWeight = lastStage?.weightExitValue
+        val (targetTitleRes, targetValueText) = when {
+            lastWeight != null ->
+                R.string.advanced_bento_target_label to formatGrams(lastWeight)
+            lastStage?.exitType == AdvancedCurveProfile.ExitConditionType.TIME ->
                 R.string.advanced_bento_final_time_label to "${lastStage.exitValue} s"
-            AdvancedCurveProfile.ExitConditionType.WATER -> {
+            lastStage?.exitType == AdvancedCurveProfile.ExitConditionType.WATER -> {
                 val ml = if (lastStage.exitValue % 10 == 0) "${lastStage.exitValue / 10} mL"
                 else String.format(Locale.ROOT, "%.1f mL", lastStage.exitValue / 10.0)
                 R.string.advanced_bento_final_water_label to ml
             }
-            null -> R.string.advanced_bento_target_label to "—"
+            lastStage?.exitType?.isPressureTrigger == true ->
+                R.string.advanced_bento_final_trigger_label to formatConditionValue(lastStage.exitType, lastStage.exitValue)
+            lastStage?.exitType?.isFlowTrigger == true ->
+                R.string.advanced_bento_final_trigger_label to formatConditionValue(lastStage.exitType, lastStage.exitValue)
+            else -> R.string.advanced_bento_target_label to "—"
         }
         val cutModeText = activity.getString(
-            if (profile.requiresScale) R.string.advanced_cut_mode_weight else R.string.advanced_cut_mode_time_water,
+            when {
+                profile.requiresScale -> R.string.advanced_cut_mode_weight
+                profile.hasSensorTriggers -> R.string.advanced_cut_mode_sensor
+                else -> R.string.advanced_cut_mode_time_water
+            },
         )
         bentoStrip.bind(
             tempTitle = activity.getString(R.string.advanced_bento_temp_label),
@@ -1108,25 +1553,32 @@ internal class AdvancedCurveEditorPane(
             )
         }
 
-        // Exit condition heading & track
+        // Exit condition heading & 5-way track
         exitConditionHeading.text = activity.getString(
             if (isLast) R.string.advanced_exit_condition_final_label else R.string.advanced_exit_condition_label,
         )
         val isBloom = st.action == AdvancedCurveProfile.StageAction.BLOOM
-        exitTrack.setOptionEnabled(AdvancedCurveProfile.ExitConditionType.WEIGHT, !isBloom)
-        exitTrack.setOptionEnabled(AdvancedCurveProfile.ExitConditionType.WATER, !isBloom)
-        exitTrack.setOptionEnabled(AdvancedCurveProfile.ExitConditionType.TIME, true)
-        exitTrack.select(st.exitType, animate = false)
+        exitTrack.setOptionEnabled(ExitAxis.WEIGHT, !isBloom)
+        exitTrack.setOptionEnabled(ExitAxis.WATER, !isBloom)
+        exitTrack.setOptionEnabled(ExitAxis.PRESSURE, !isBloom)
+        exitTrack.setOptionEnabled(ExitAxis.FLOW, !isBloom)
+        exitTrack.setOptionEnabled(ExitAxis.TIME, true)
+        exitTrack.select(exitAxisOf(st.exitType), animate = false)
 
-        // Exit stepper & contextual guidance
+        // 32dp Polarity track: shown only for Pressure or Flow trigger
+        val showPolarity = st.exitType.isSensorTrigger
+        polarityTrack.visibility = if (showPolarity) View.VISIBLE else View.GONE
+        if (showPolarity) {
+            polarityTrack.select(st.exitType.isOverPolarity, animate = false)
+        }
+
+        // Primary exit stepper & contextual guidance
+        val primaryLabel = formatStepperLabel(st.exitType, isLast = isLast, isBloom = isBloom)
+        val primaryValStr = formatConditionValue(st.exitType, st.exitValue)
+        exitStepper.bind(label = primaryLabel, value = primaryValStr)
+
         when (st.exitType) {
             AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-                exitStepper.bind(
-                    label = activity.getString(
-                        if (isLast) R.string.advanced_stepper_final_weight_label else R.string.advanced_stepper_weight_label,
-                    ),
-                    value = formatGrams(st.exitValue),
-                )
                 val minW = minAllowedWeightFor(idx)
                 exitHintText.text = when {
                     isLast -> activity.getString(R.string.advanced_hint_final_weight_stop)
@@ -1135,24 +1587,54 @@ internal class AdvancedCurveEditorPane(
                 }
                 exitHintText.visibility = View.VISIBLE
             }
-            AdvancedCurveProfile.ExitConditionType.TIME -> {
-                exitStepper.bind(
-                    label = activity.getString(
-                        if (isBloom) R.string.advanced_exit_bloom_time_label else R.string.advanced_stepper_time_label,
-                    ),
-                    value = "${st.exitValue} s",
-                )
-                exitHintText.visibility = View.GONE
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER,
+            AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+            AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> {
+                exitHintText.text = activity.getString(R.string.advanced_hint_sensor_debounce)
+                exitHintText.visibility = View.VISIBLE
             }
+            AdvancedCurveProfile.ExitConditionType.TIME,
             AdvancedCurveProfile.ExitConditionType.WATER -> {
-                val mlStr = if (st.exitValue % 10 == 0) "${st.exitValue / 10} mL"
-                else String.format(Locale.ROOT, "%.1f mL", st.exitValue / 10.0)
-                exitStepper.bind(
-                    label = activity.getString(R.string.advanced_stepper_water_label),
-                    value = mlStr,
-                )
                 exitHintText.visibility = View.GONE
             }
+        }
+
+        // Secondary OR exit condition (restrained: card shown only when present; max 2 primary conditions)
+        val secondary = st.secondaryExitCondition
+        if (isBloom) {
+            addSecondaryBtn.visibility = View.GONE
+            orDividerRow.visibility = View.GONE
+            secondaryCard.visibility = View.GONE
+        } else if (secondary == null) {
+            addSecondaryBtn.visibility = View.VISIBLE
+            orDividerRow.visibility = View.GONE
+            secondaryCard.visibility = View.GONE
+        } else {
+            addSecondaryBtn.visibility = View.GONE
+            orDividerRow.visibility = View.VISIBLE
+            secondaryCard.visibility = View.VISIBLE
+            secondaryTypeChip.text = formatConditionTypeTitle(secondary.type)
+            val chevronDown = StudioOpticalIconDrawable(
+                kind = StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
+                color = style.muted,
+                sizePx = dp(11),
+                strokeWidthPx = 1.5f * density,
+            )
+            OpticalTextCentering.centerPillButtonWithIcons(
+                view = secondaryTypeChip,
+                padStartPx = dp(10),
+                padTopPx = dp(4),
+                padEndPx = dp(8),
+                padBottomPx = dp(4),
+                endIcon = chevronDown,
+                iconGapPx = dp(4),
+                gravity = Gravity.CENTER,
+            )
+            secondaryStepper.bind(
+                label = formatStepperLabel(secondary.type, isLast = isLast, isBloom = false),
+                value = formatConditionValue(secondary.type, secondary.value),
+            )
         }
 
         renderSafetyRow()
@@ -1161,11 +1643,18 @@ internal class AdvancedCurveEditorPane(
     private fun renderSafetyRow() {
         val idx = selectedStageIndex.coerceIn(0, profile.stages.lastIndex)
         val st = profile.stages[idx]
+        // Two-line rhythm: show compact 40dp safety guard for WEIGHT / PRESSURE / FLOW; hide for TIME / WATER.
+        val showSafety = st.exitType.needsSafetyGuard
+        if (!showSafety) {
+            safetyToggleBtn.visibility = View.GONE
+            safetyDrawer.visibility = View.GONE
+            return
+        }
+        safetyToggleBtn.visibility = View.VISIBLE
         val timeout = profile.effectiveSafetyTimeoutSeconds(idx)
         val water = profile.effectiveSafetyWaterMl(idx)
         val custom = st.safetyTimeoutSeconds != null || st.safetyWaterMl != null
-        val tag = activity.getString(if (custom) R.string.advanced_safety_custom_tag else R.string.advanced_safety_auto_tag)
-        val baseLabel = activity.getString(R.string.advanced_safety_toggle_line, timeout, water, tag, "").trimEnd()
+        val baseLabel = activity.getString(R.string.advanced_safety_compact_line, timeout, water)
         val chevron = StudioOpticalIconDrawable(
             kind = if (safetyExpanded) StudioOpticalIconDrawable.Kind.CHEVRON_UP else StudioOpticalIconDrawable.Kind.CHEVRON_DOWN,
             color = style.muted,
@@ -1177,10 +1666,10 @@ internal class AdvancedCurveEditorPane(
             label = baseLabel,
             icon = chevron,
             gapPx = dp(4),
-            padStartPx = dp(2),
-            padTopPx = dp(8),
-            padEndPx = dp(2),
-            padBottomPx = dp(8),
+            padStartPx = dp(10),
+            padTopPx = dp(6),
+            padEndPx = dp(10),
+            padBottomPx = dp(6),
             gravity = Gravity.START or Gravity.CENTER_VERTICAL,
         )
         safetyDrawer.visibility = if (safetyExpanded) View.VISIBLE else View.GONE
@@ -1189,9 +1678,52 @@ internal class AdvancedCurveEditorPane(
         safetyResetBtn.visibility = if (custom) View.VISIBLE else View.GONE
     }
 
+    private fun formatConditionTypeTitle(type: AdvancedCurveProfile.ExitConditionType): String = when (type) {
+        AdvancedCurveProfile.ExitConditionType.WEIGHT -> activity.getString(R.string.advanced_exit_weight)
+        AdvancedCurveProfile.ExitConditionType.TIME -> activity.getString(R.string.advanced_exit_time)
+        AdvancedCurveProfile.ExitConditionType.WATER -> activity.getString(R.string.advanced_exit_water)
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER -> activity.getString(R.string.advanced_exit_pressure_over_title)
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER -> activity.getString(R.string.advanced_exit_pressure_under_title)
+        AdvancedCurveProfile.ExitConditionType.FLOW_OVER -> activity.getString(R.string.advanced_exit_flow_over_title)
+        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> activity.getString(R.string.advanced_exit_flow_under_title)
+    }
+
+    private fun formatStepperLabel(
+        type: AdvancedCurveProfile.ExitConditionType,
+        isLast: Boolean,
+        isBloom: Boolean,
+    ): String = when (type) {
+        AdvancedCurveProfile.ExitConditionType.WEIGHT -> activity.getString(
+            if (isLast) R.string.advanced_stepper_final_weight_label else R.string.advanced_stepper_weight_label,
+        )
+        AdvancedCurveProfile.ExitConditionType.TIME -> activity.getString(
+            if (isBloom) R.string.advanced_exit_bloom_time_label else R.string.advanced_stepper_time_label,
+        )
+        AdvancedCurveProfile.ExitConditionType.WATER -> activity.getString(R.string.advanced_stepper_water_label)
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER -> activity.getString(R.string.advanced_stepper_pressure_over_label)
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER -> activity.getString(R.string.advanced_stepper_pressure_under_label)
+        AdvancedCurveProfile.ExitConditionType.FLOW_OVER -> activity.getString(R.string.advanced_stepper_flow_over_label)
+        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> activity.getString(R.string.advanced_stepper_flow_under_label)
+    }
+
+    private fun formatConditionValue(type: AdvancedCurveProfile.ExitConditionType, value: Int): String = when (type) {
+        AdvancedCurveProfile.ExitConditionType.WEIGHT -> formatGrams(value)
+        AdvancedCurveProfile.ExitConditionType.TIME -> "$value s"
+        AdvancedCurveProfile.ExitConditionType.WATER ->
+            if (value % 10 == 0) "${value / 10} mL" else String.format(Locale.ROOT, "%.1f mL", value / 10.0)
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+            String.format(Locale.ROOT, "≥ %.1f bar", value / 10.0)
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+            String.format(Locale.ROOT, "≤ %.1f bar", value / 10.0)
+        AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+            String.format(Locale.ROOT, "≥ %.1f mL/s", value / 10.0)
+        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+            String.format(Locale.ROOT, "≤ %.1f mL/s", value / 10.0)
+    }
+
     private fun formatExitBadge(st: AdvancedCurveProfile.Stage, index: Int): String {
         val isLast = index == profile.stages.lastIndex
-        return when (st.exitType) {
+        val primary = when (st.exitType) {
             AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
                 val g = formatGrams(st.exitValue)
                 if (isLast) activity.getString(R.string.advanced_exit_weight_stop, g)
@@ -1203,7 +1735,16 @@ internal class AdvancedCurveEditorPane(
                 else String.format(Locale.ROOT, "%.1fmL", st.exitValue / 10.0)
                 activity.getString(R.string.advanced_exit_water_cut, ml)
             }
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+                String.format(Locale.ROOT, "≥%.1f bar", st.exitValue / 10.0)
+            AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+                String.format(Locale.ROOT, "≤%.1f bar", st.exitValue / 10.0)
+            AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+                String.format(Locale.ROOT, "≥%.1f mL/s", st.exitValue / 10.0)
+            AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                String.format(Locale.ROOT, "≤%.1f mL/s", st.exitValue / 10.0)
         }
+        return if (st.secondaryExitCondition != null) "$primary · ${activity.getString(R.string.advanced_or_short)}" else primary
     }
 
     private fun formatGrams(hundredths: Int): String =

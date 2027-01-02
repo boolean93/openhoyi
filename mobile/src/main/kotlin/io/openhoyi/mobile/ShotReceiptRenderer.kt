@@ -78,6 +78,60 @@ internal object ShotReceiptRenderer {
         }
     }
 
+    internal data class PlannedStageMarkerTag(
+        val stageIndex: Int,
+        val tag: String,
+        val lineX: Float,
+        val boxLeft: Float,
+        val boxRight: Float,
+        val textX: Float,
+    )
+
+    /**
+     * Pure horizontal collision-avoidance planner for thermal receipt stage cut tags (`#1`, `#2`, ...),
+     * matching [ShotShareCardRenderer]'s minimum horizontal spacing strategy so consecutive close
+     * stage switches never overlap on 58mm or 80mm paper.
+     */
+    internal fun planStageMarkerTags(
+        stageMarkersMs: List<Long>,
+        plotLeft: Float,
+        plotRight: Float,
+        maxTimeSec: Float,
+        compact: Boolean,
+        measureTagWidth: (String) -> Float,
+    ): List<PlannedStageMarkerTag> {
+        val safeMax = maxTimeSec.coerceAtLeast(1f)
+        val plotW = (plotRight - plotLeft).coerceAtLeast(1f)
+        val padH = if (compact) 3f else 4f
+        val minGap = if (compact) 8f else 10f
+        val edgeInset = if (compact) 3f else 4f
+        val lineOffset = if (compact) 3f else 4f
+        val placed = mutableListOf<PlannedStageMarkerTag>()
+        var lastBoxRight = Float.NEGATIVE_INFINITY
+        stageMarkersMs.forEachIndexed { idx, ms ->
+            val sec = ms / 1000f
+            if (sec in 0f..safeMax) {
+                val mx = plotLeft + (sec / safeMax).coerceIn(0f, 1f) * plotW
+                val tag = "#${idx + 1}"
+                val tagW = measureTagWidth(tag)
+                val boxLeft = (mx + lineOffset).coerceAtLeast(plotLeft + edgeInset)
+                val boxRight = boxLeft + tagW + padH * 2f
+                if (boxLeft >= lastBoxRight + minGap && boxRight <= plotRight - edgeInset) {
+                    placed += PlannedStageMarkerTag(
+                        stageIndex = idx,
+                        tag = tag,
+                        lineX = mx,
+                        boxLeft = boxLeft,
+                        boxRight = boxRight,
+                        textX = boxLeft + padH,
+                    )
+                    lastBoxRight = boxRight
+                }
+            }
+        }
+        return placed
+    }
+
     fun renderBitmap(
         context: Context,
         model: ShotPrintModel,
@@ -294,27 +348,30 @@ internal object ShotReceiptRenderer {
                 }
                 val tagFm = tagPaint.fontMetrics
                 val maxTime = model.timeAxisMaxSeconds.toFloat().coerceAtLeast(1f)
-                var lastTagRight = Float.NEGATIVE_INFINITY
-                model.stageMarkersMs.forEachIndexed { idx, ms ->
+                model.stageMarkersMs.forEach { ms ->
                     val sec = ms / 1000f
                     if (sec in 0f..maxTime) {
                         val mx = plotRect.left + (sec / maxTime).coerceIn(0f, 1f) * plotRect.width()
                         canvas.drawLine(mx, plotRect.top, mx, plotRect.bottom, markerPaint)
-                        val tag = "#${idx + 1}"
-                        val tagW = tagPaint.measureText(tag)
-                        val tx = (mx + 3f).coerceAtLeast(plotRect.left + 2f)
-                        if (tx >= lastTagRight + 4f && tx + tagW <= plotRect.right - 2f) {
-                            val tagRect = RectF(
-                                tx - 1.5f,
-                                plotRect.top + 2f,
-                                tx + tagW + 1.5f,
-                                plotRect.top + 2f + (tagFm.descent - tagFm.ascent),
-                            )
-                            canvas.drawRect(tagRect, paperPaint)
-                            canvas.drawText(tag, tx, plotRect.top + 2f - tagFm.ascent, tagPaint)
-                            lastTagRight = tx + tagW
-                        }
                     }
+                }
+                val plannedTags = planStageMarkerTags(
+                    stageMarkersMs = model.stageMarkersMs,
+                    plotLeft = plotRect.left,
+                    plotRight = plotRect.right,
+                    maxTimeSec = maxTime,
+                    compact = compact,
+                    measureTagWidth = tagPaint::measureText,
+                )
+                plannedTags.forEach { item ->
+                    val tagRect = RectF(
+                        item.boxLeft,
+                        plotRect.top + 2f,
+                        item.boxRight,
+                        plotRect.top + 2f + (tagFm.descent - tagFm.ascent) + 2f,
+                    )
+                    canvas.drawRect(tagRect, paperPaint)
+                    canvas.drawText(item.tag, item.textX, plotRect.top + 3f - tagFm.ascent, tagPaint)
                 }
             }
             drawSegments(canvas, model.pressureSegments, ChartMetric.PRESSURE, plotRect, model.timeAxisMaxSeconds.toFloat(), 0f, model.leftAxisMax.toFloat(), pressurePaint, model.nonBrewingBreakSec)

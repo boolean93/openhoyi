@@ -458,16 +458,30 @@ internal object LiveCurveStageProjection {
             AdvancedCurveProfile.StageAction.BLOOM -> labels.bloom
         }
 
-        fun stageExitLabel(idx: Int, st: AdvancedCurveProfile.Stage): String {
+        fun formatConditionShort(idx: Int, type: AdvancedCurveProfile.ExitConditionType, value: Int): String {
             val isLast = idx == stages.lastIndex
-            return when (st.exitType) {
+            return when (type) {
                 AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-                    val v = if (isLast && effectiveFinalTarget > 0) effectiveFinalTarget else st.exitValue
+                    val v = if (isLast && effectiveFinalTarget > 0) effectiveFinalTarget else value
                     formatGrams(v)
                 }
-                AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
-                AdvancedCurveProfile.ExitConditionType.WATER -> formatWaterTenths(st.exitValue)
+                AdvancedCurveProfile.ExitConditionType.TIME -> "${value}s"
+                AdvancedCurveProfile.ExitConditionType.WATER -> formatWaterTenths(value)
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+                    String.format(Locale.ROOT, "≥%.1f bar", value / 10.0)
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+                    String.format(Locale.ROOT, "≤%.1f bar", value / 10.0)
+                AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+                    String.format(Locale.ROOT, "≥%.1f mL/s", value / 10.0)
+                AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                    String.format(Locale.ROOT, "≤%.1f mL/s", value / 10.0)
             }
+        }
+
+        fun stageExitLabel(idx: Int, st: AdvancedCurveProfile.Stage): String {
+            val primary = formatConditionShort(idx, st.exitType, st.exitValue)
+            val sec = st.secondaryExitCondition ?: return primary
+            return "$primary / ${formatConditionShort(idx, sec.type, sec.value)}"
         }
 
         val blueprint = stages.mapIndexed { idx, st ->
@@ -478,6 +492,11 @@ internal object LiveCurveStageProjection {
                 }
                 AdvancedCurveProfile.ExitConditionType.TIME -> (st.exitValue * 20f).coerceIn(80f, 320f)
                 AdvancedCurveProfile.ExitConditionType.WATER -> st.exitValue.toFloat().coerceIn(80f, 400f)
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER,
+                AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+                AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                    (advanced.effectiveSafetyTimeoutSeconds(idx) * 16f).coerceIn(80f, 320f)
             }
             LiveChartStageOverlay.BlueprintStage(
                 id = "#${idx + 1}",
@@ -549,18 +568,24 @@ internal object LiveCurveStageProjection {
             val isActiveSeg = isRunning && i == alignedStarts.lastIndex
             val curW = hotSwitchStatus?.currentBeverageWeightHg
             val subText = if (isActiveSeg) {
-                when (st.exitType) {
-                    AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                val noScaleFallback = hotSwitchStatus?.startedWithoutScaleFallback == true
+                when {
+                    st.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT && !noScaleFallback -> {
                         val curStr = curW?.let { String.format(Locale.ROOT, "%.1f", it / 100.0) } ?: "0.0"
                         "$curStr / ${stageExitLabel(stageIdx, st)}"
                     }
-                    AdvancedCurveProfile.ExitConditionType.TIME -> {
+                    st.exitType == AdvancedCurveProfile.ExitConditionType.TIME -> {
                         val sec = ((hotSwitchStatus?.stageElapsedMs ?: (endMs - startMs)) / 1000L).toInt()
                         "${sec}/${st.exitValue}s"
                     }
-                    AdvancedCurveProfile.ExitConditionType.WATER -> {
+                    st.exitType == AdvancedCurveProfile.ExitConditionType.WATER -> {
                         val w = hotSwitchStatus?.stageWaterTenthsMl ?: 0
                         "${formatWaterNumber(w)}/${formatWaterTenths(st.exitValue)}"
+                    }
+                    else -> {
+                        val sec = ((hotSwitchStatus?.stageElapsedMs ?: (endMs - startMs)) / 1000L).toInt()
+                        val limSec = advanced.effectiveSafetyTimeoutSeconds(stageIdx)
+                        if (noScaleFallback) "${sec}/${limSec}s" else "${stageExitLabel(stageIdx, st)} · ${sec}s"
                     }
                 }
             } else {
@@ -627,10 +652,11 @@ internal object LiveCurveStageProjection {
                 if (liveSubText.isNotBlank()) " · $liveSubText" else ""
         } else null
 
-        val nextYieldTargetGrams = if (isRunning && curStage.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT) {
+        val curWeightTarget = curStage.weightExitValue
+        val nextYieldTargetGrams = if (isRunning && hotSwitchStatus?.startedWithoutScaleFallback != true && curWeightTarget != null) {
             val targetHg = if (currentIdx == stages.lastIndex && effectiveFinalTarget > 0) {
                 effectiveFinalTarget
-            } else curStage.exitValue
+            } else curWeightTarget
             targetHg / 100f
         } else null
 

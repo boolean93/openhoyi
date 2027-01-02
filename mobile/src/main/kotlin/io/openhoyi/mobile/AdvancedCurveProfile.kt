@@ -46,13 +46,34 @@ data class AdvancedCurveProfile(
     enum class ExitConditionType(val wireKey: String, val code: Int) {
         WEIGHT("weight", 0),
         TIME("time", 1),
-        WATER("water", 2);
+        WATER("water", 2),
+        PRESSURE_OVER("pressure_over", 3),
+        PRESSURE_UNDER("pressure_under", 4),
+        FLOW_OVER("flow_over", 5),
+        FLOW_UNDER("flow_under", 6);
+
+        val isPressureTrigger: Boolean get() = this == PRESSURE_OVER || this == PRESSURE_UNDER
+        val isFlowTrigger: Boolean get() = this == FLOW_OVER || this == FLOW_UNDER
+        val isSensorTrigger: Boolean get() = isPressureTrigger || isFlowTrigger
+        val isOverPolarity: Boolean get() = this == PRESSURE_OVER || this == FLOW_OVER
+        val isUnderPolarity: Boolean get() = this == PRESSURE_UNDER || this == FLOW_UNDER
+        val isV4Only: Boolean get() = isSensorTrigger
+        val needsSafetyGuard: Boolean get() = this == WEIGHT || isSensorTrigger
 
         companion object {
             fun fromWire(key: String): ExitConditionType =
                 entries.firstOrNull { it.wireKey == key } ?: throw IllegalArgumentException("Unknown exit condition: $key")
             fun fromCode(code: Int): ExitConditionType =
                 entries.firstOrNull { it.code == code } ?: throw IllegalArgumentException("Unknown exit condition code: $code")
+        }
+    }
+
+    data class ExitCondition(
+        val type: ExitConditionType,
+        val value: Int,
+    ) {
+        fun validate() {
+            validateExitCondition(type, value)
         }
     }
 
@@ -63,18 +84,49 @@ data class AdvancedCurveProfile(
         val targetTenths: Int,
         val exitType: ExitConditionType,
         /**
-         * WEIGHT: cumulative beverage weight in hundredths of gram (50..20000).
+         * WEIGHT: cumulative beverage weight in hundredths of gram (50..20000, step 10).
          * TIME: stage duration in seconds (1..120).
-         * WATER: stage water volume in tenths of mL (50..3000, multiple of 10).
+         * WATER: stage water volume in tenths of mL (50..3000, step 10).
+         * PRESSURE_OVER / PRESSURE_UNDER: pressure threshold in tenths of bar (5..120).
+         * FLOW_OVER / FLOW_UNDER: flow threshold in tenths of mL/s (5..100).
          */
         val exitValue: Int,
         /** Optional explicit timeout override in seconds (5..180); null = silent auto guard. */
         val safetyTimeoutSeconds: Int? = null,
         /** Optional explicit per-stage safety water override in mL (10..300); null = silent auto guard. */
         val safetyWaterMl: Int? = null,
+        /** Optional second primary exit condition evaluated as OR (first-to-trigger). */
+        val secondaryExitCondition: ExitCondition? = null,
     ) {
+        val primaryExitCondition: ExitCondition
+            get() = ExitCondition(exitType, exitValue)
+
+        val primaryConditions: List<ExitCondition>
+            get() = if (secondaryExitCondition != null) {
+                listOf(primaryExitCondition, secondaryExitCondition)
+            } else {
+                listOf(primaryExitCondition)
+            }
+
+        val weightExitValue: Int?
+            get() = when {
+                exitType == ExitConditionType.WEIGHT -> exitValue
+                secondaryExitCondition?.type == ExitConditionType.WEIGHT -> secondaryExitCondition.value
+                else -> null
+            }
+
         val isFirstDropWeight: Boolean
-            get() = exitType == ExitConditionType.WEIGHT && exitValue <= FIRST_DROP_MAX_HUNDREDTHS_GRAM
+            get() = weightExitValue?.let { it <= FIRST_DROP_MAX_HUNDREDTHS_GRAM } == true
+
+        val hasDeterministicExit: Boolean
+            get() = primaryConditions.any { it.type == ExitConditionType.TIME || it.type == ExitConditionType.WATER }
+
+        /** True when the stage relies on non-deterministic weight/pressure/flow triggers without a primary TIME/WATER cap. */
+        val needsSafetyGuard: Boolean
+            get() = primaryConditions.any { it.type.needsSafetyGuard } && !hasDeterministicExit
+
+        val usesV4Features: Boolean
+            get() = exitType.isV4Only || secondaryExitCondition != null
 
         fun validate() {
             require(name.length <= MAX_STAGE_NAME_LENGTH) { "Stage name exceeds $MAX_STAGE_NAME_LENGTH chars" }
@@ -86,21 +138,13 @@ data class AdvancedCurveProfile(
                 StageAction.BLOOM -> {
                     require(targetTenths == 0) { "Bloom stage target must be 0" }
                     require(exitType == ExitConditionType.TIME) { "Bloom stage must exit by TIME" }
+                    require(secondaryExitCondition == null) { "Bloom stage cannot have secondary exit condition" }
                 }
             }
-            when (exitType) {
-                ExitConditionType.WEIGHT ->
-                    require(exitValue in MIN_WEIGHT_EXIT_HG..MAX_WEIGHT_EXIT_HG && exitValue % 10 == 0) {
-                        "Weight exit $exitValue outside 50..20000 (0.1g step)"
-                    }
-                ExitConditionType.TIME ->
-                    require(exitValue in MIN_TIME_EXIT_SEC..MAX_TIME_EXIT_SEC) {
-                        "Time exit $exitValue outside 1..120s"
-                    }
-                ExitConditionType.WATER ->
-                    require(exitValue in MIN_WATER_EXIT_TENTHS..MAX_WATER_EXIT_TENTHS && exitValue % 10 == 0) {
-                        "Water exit $exitValue outside 50..3000 (1mL step)"
-                    }
+            validateExitCondition(exitType, exitValue)
+            secondaryExitCondition?.let { sec ->
+                sec.validate()
+                require(sec.type != exitType) { "Duplicate exit condition type: ${sec.type}" }
             }
             safetyTimeoutSeconds?.let {
                 require(it in MIN_SAFETY_TIMEOUT_SEC..MAX_SAFETY_TIMEOUT_SEC) {
@@ -116,11 +160,18 @@ data class AdvancedCurveProfile(
     }
 
     val requiresScale: Boolean
-        get() = stages.any { it.exitType == ExitConditionType.WEIGHT }
+        get() = stages.any { it.weightExitValue != null }
+
+    /** True only when the curve uses Wave 2A v4 features (pressure/flow triggers or dual primary conditions). */
+    val requiresV4ShareCodec: Boolean
+        get() = stages.any { it.usesV4Features }
+
+    val hasSensorTriggers: Boolean
+        get() = stages.any { st -> st.primaryConditions.any { it.type.isSensorTrigger } }
 
     /** Single source of truth for cup stop weight: when final stage exits by WEIGHT, it IS the stop target. */
     val finalTargetWeightHundredthsGram: Int
-        get() = stages.lastOrNull()?.takeIf { it.exitType == ExitConditionType.WEIGHT }?.exitValue ?: 0
+        get() = stages.lastOrNull()?.weightExitValue ?: 0
 
     val hasPressure: Boolean get() = stages.any { it.action.isPressure }
     val hasFlow: Boolean get() = stages.any { it.action.isFlow }
@@ -130,8 +181,8 @@ data class AdvancedCurveProfile(
     /** Strictly monotonic previous cumulative weight exit before [index], or 0 if none. */
     fun previousWeightExitBefore(index: Int): Int {
         for (i in (index - 1) downTo 0) {
-            val stage = stages.getOrNull(i) ?: continue
-            if (stage.exitType == ExitConditionType.WEIGHT) return stage.exitValue
+            val w = stages.getOrNull(i)?.weightExitValue ?: continue
+            return w
         }
         return 0
     }
@@ -140,13 +191,24 @@ data class AdvancedCurveProfile(
     fun withMonotonicWeights(): AdvancedCurveProfile {
         var prevWeight = 0
         val normalized = stages.map { st ->
-            if (st.exitType == ExitConditionType.WEIGHT) {
-                val safe = ((st.exitValue + 5) / 10 * 10)
-                    .coerceAtLeast(prevWeight + MIN_WEIGHT_EXIT_HG)
-                    .coerceAtMost(MAX_WEIGHT_EXIT_HG)
-                prevWeight = safe
-                if (safe != st.exitValue) st.copy(exitValue = safe) else st
-            } else st
+            when {
+                st.exitType == ExitConditionType.WEIGHT -> {
+                    val safe = ((st.exitValue + 5) / 10 * 10)
+                        .coerceAtLeast(prevWeight + MIN_WEIGHT_EXIT_HG)
+                        .coerceAtMost(MAX_WEIGHT_EXIT_HG)
+                    prevWeight = safe
+                    if (safe != st.exitValue) st.copy(exitValue = safe) else st
+                }
+                st.secondaryExitCondition?.type == ExitConditionType.WEIGHT -> {
+                    val sec = st.secondaryExitCondition
+                    val safe = ((sec.value + 5) / 10 * 10)
+                        .coerceAtLeast(prevWeight + MIN_WEIGHT_EXIT_HG)
+                        .coerceAtMost(MAX_WEIGHT_EXIT_HG)
+                    prevWeight = safe
+                    if (safe != sec.value) st.copy(secondaryExitCondition = sec.copy(value = safe)) else st
+                }
+                else -> st
+            }
         }
         return if (normalized == stages) this else copy(stages = normalized)
     }
@@ -176,9 +238,17 @@ data class AdvancedCurveProfile(
             return this to index.coerceIn(0, (stages.size - 1).coerceAtLeast(0))
         }
         val source = stages[index]
-        val clone = if (source.exitType == ExitConditionType.WEIGHT) {
-            source.copy(exitValue = (source.exitValue + 500).coerceAtMost(MAX_WEIGHT_EXIT_HG))
-        } else source
+        val clone = when {
+            source.exitType == ExitConditionType.WEIGHT ->
+                source.copy(exitValue = (source.exitValue + 500).coerceAtMost(MAX_WEIGHT_EXIT_HG))
+            source.secondaryExitCondition?.type == ExitConditionType.WEIGHT ->
+                source.copy(
+                    secondaryExitCondition = source.secondaryExitCondition.copy(
+                        value = (source.secondaryExitCondition.value + 500).coerceAtMost(MAX_WEIGHT_EXIT_HG),
+                    ),
+                )
+            else -> source
+        }
         val nextStages = stages.toMutableList().apply { add(index + 1, clone) }
         return copy(stages = nextStages).withMonotonicWeights() to (index + 1)
     }
@@ -186,43 +256,74 @@ data class AdvancedCurveProfile(
     fun effectiveSafetyTimeoutSeconds(index: Int): Int {
         val stage = stages[index]
         stage.safetyTimeoutSeconds?.let { return it }
-        return when (stage.exitType) {
-            ExitConditionType.TIME -> (stage.exitValue + 8).coerceIn(10, MAX_SAFETY_TIMEOUT_SEC)
-            ExitConditionType.WATER -> {
-                val ml = stage.exitValue / 10
-                val estFlow = if (stage.action.isFlow) (stage.targetTenths / 10.0).coerceAtLeast(1.0) else 2.0
-                ((ml / estFlow) * 1.8 + 10.0).roundToInt().coerceIn(15, 90)
-            }
-            ExitConditionType.WEIGHT -> {
-                if (stage.isFirstDropWeight) 18
-                else {
-                    val prev = previousWeightExitBefore(index)
-                    val deltaG = ((stage.exitValue - prev).coerceAtLeast(100)) / 100.0
-                    (deltaG * 1.3 + 12.0).roundToInt().coerceIn(18, 60)
-                }
+        val timeCond = stage.primaryConditions.firstOrNull { it.type == ExitConditionType.TIME }
+        if (timeCond != null) {
+            return (timeCond.value + 8).coerceIn(10, MAX_SAFETY_TIMEOUT_SEC)
+        }
+        val waterCond = stage.primaryConditions.firstOrNull { it.type == ExitConditionType.WATER }
+        if (waterCond != null) {
+            val ml = waterCond.value / 10
+            val estFlow = if (stage.action.isFlow) (stage.targetTenths / 10.0).coerceAtLeast(1.0) else 2.0
+            return ((ml / estFlow) * 1.8 + 10.0).roundToInt().coerceIn(15, 90)
+        }
+        val weightVal = stage.weightExitValue
+        if (weightVal != null) {
+            return if (stage.isFirstDropWeight) 18
+            else {
+                val prev = previousWeightExitBefore(index)
+                val deltaG = ((weightVal - prev).coerceAtLeast(100)) / 100.0
+                (deltaG * 1.3 + 12.0).roundToInt().coerceIn(18, 60)
             }
         }
+        // Pure pressure / flow threshold stage: safe non-zero ceiling so coarse grind never deadlocks.
+        return if (index == stages.lastIndex) 45 else 25
     }
 
     fun effectiveSafetyWaterMl(index: Int): Int {
         val stage = stages[index]
         stage.safetyWaterMl?.let { return it }
-        return when {
-            stage.action.isBloom -> 15
-            stage.exitType == ExitConditionType.WATER ->
-                (stage.exitValue / 10 + 15).coerceIn(20, MAX_SAFETY_WATER_ML)
-            stage.exitType == ExitConditionType.TIME -> {
-                val estFlow = if (stage.action.isFlow) (stage.targetTenths / 10.0) else 2.5
-                (stage.exitValue * estFlow + 15.0).roundToInt().coerceIn(20, 140)
-            }
-            stage.isFirstDropWeight -> 30
-            else -> {
-                val prev = previousWeightExitBefore(index)
-                val deltaG = ((stage.exitValue - prev).coerceAtLeast(100)) / 100.0
-                val wetBonus = if (index == 0 || prev == 0) 28.0 else 15.0
-                (deltaG * 1.8 + wetBonus).roundToInt().coerceIn(30, 150)
+        if (stage.action.isBloom) return 15
+        val waterCond = stage.primaryConditions.firstOrNull { it.type == ExitConditionType.WATER }
+        if (waterCond != null) {
+            return (waterCond.value / 10 + 15).coerceIn(20, MAX_SAFETY_WATER_ML)
+        }
+        val timeCond = stage.primaryConditions.firstOrNull { it.type == ExitConditionType.TIME }
+        if (timeCond != null) {
+            val estFlow = if (stage.action.isFlow) (stage.targetTenths / 10.0) else 2.5
+            return (timeCond.value * estFlow + 15.0).roundToInt().coerceIn(20, 140)
+        }
+        val weightVal = stage.weightExitValue
+        if (weightVal != null) {
+            if (stage.isFirstDropWeight) return 30
+            val prev = previousWeightExitBefore(index)
+            val deltaG = ((weightVal - prev).coerceAtLeast(100)) / 100.0
+            val wetBonus = if (index == 0 || prev == 0) 28.0 else 15.0
+            return (deltaG * 1.8 + wetBonus).roundToInt().coerceIn(30, 150)
+        }
+        val estSec = effectiveSafetyTimeoutSeconds(index)
+        val estFlow = if (stage.action.isFlow) (stage.targetTenths / 10.0) else 2.2
+        return (estSec * estFlow + 15.0).roundToInt().coerceIn(30, 120)
+    }
+
+    /**
+     * Summarizes total fallback duration (seconds) and water (mL) when a weight-dependent
+     * advanced curve runs without a connected Bluetooth scale.
+     */
+    fun scaleFallbackSummary(): Pair<Int, Int> {
+        var totalSec = 0
+        var totalWaterMl = 0
+        stages.forEachIndexed { idx, st ->
+            val timeSec = st.primaryConditions.firstOrNull { it.type == ExitConditionType.TIME }?.value
+                ?: effectiveSafetyTimeoutSeconds(idx)
+            totalSec += timeSec
+            if (!st.action.isBloom) {
+                val waterMl = st.primaryConditions.firstOrNull { it.type == ExitConditionType.WATER }
+                    ?.let { it.value / 10 }
+                    ?: effectiveSafetyWaterMl(idx)
+                totalWaterMl += waterMl
             }
         }
+        return totalSec.coerceAtLeast(1) to totalWaterMl.coerceIn(15, totalSafetyWaterBudgetMl)
     }
 
     val totalSafetyWaterBudgetMl: Int
@@ -237,11 +338,22 @@ data class AdvancedCurveProfile(
         var lastWeight = 0
         stages.forEachIndexed { idx, stage ->
             stage.validate()
-            if (stage.exitType == ExitConditionType.WEIGHT) {
-                require(stage.exitValue > lastWeight) {
-                    "Stage ${idx + 1} weight exit ${stage.exitValue} must exceed previous $lastWeight"
+            val w = stage.weightExitValue
+            if (w != null) {
+                require(w > lastWeight) {
+                    "Stage ${idx + 1} weight exit $w must exceed previous $lastWeight"
                 }
-                lastWeight = stage.exitValue
+                lastWeight = w
+            }
+            if (stage.needsSafetyGuard) {
+                val t = effectiveSafetyTimeoutSeconds(idx)
+                val water = effectiveSafetyWaterMl(idx)
+                require(t in MIN_SAFETY_TIMEOUT_SEC..MAX_SAFETY_TIMEOUT_SEC) {
+                    "Stage ${idx + 1} requires valid safety timeout"
+                }
+                require(water in MIN_SAFETY_WATER_ML..MAX_SAFETY_WATER_ML) {
+                    "Stage ${idx + 1} requires valid safety water ceiling"
+                }
             }
         }
         val finalWeight = finalTargetWeightHundredthsGram
@@ -293,7 +405,8 @@ data class AdvancedCurveProfile(
             buildStageParameters(0, temperatureC, totalSafetyWaterBudgetMl)
         }.getOrNull() ?: return null
         if (!HotSwitchFramePolicy.permits(params)) return null
-        val effectiveTarget = if (targetOverrideHundredthsGram != null && stages.last().exitType == ExitConditionType.WEIGHT) {
+        val lastHasWeight = stages.last().weightExitValue != null
+        val effectiveTarget = if (targetOverrideHundredthsGram != null && lastHasWeight) {
             targetOverrideHundredthsGram.coerceIn(
                 (previousWeightExitBefore(stages.lastIndex) + 50).coerceAtLeast(50),
                 MAX_WEIGHT_EXIT_HG,
@@ -303,6 +416,7 @@ data class AdvancedCurveProfile(
         val endLabel = when {
             effectiveTarget > 0 -> "达到目标液重后停止"
             stages.last().exitType == ExitConditionType.TIME -> "按阶段时长自动结束"
+            stages.last().exitType.isSensorTrigger -> "按压力/流速阈值自动结束"
             else -> "按阶段水量自动结束"
         }
         return CurveProfile(
@@ -318,14 +432,14 @@ data class AdvancedCurveProfile(
 
     /** Generates a 1..4 summary stage list so legacy summary readers never fail on Schema 4 docs. */
     fun legacySummaryStages(): List<CustomCurveDocument.Stage> =
-        stages.take(4).map { st ->
+        stages.take(4).mapIndexed { idx, st ->
             val target = when (st.action) {
                 StageAction.BLOOM -> 10
                 else -> st.targetTenths.coerceIn(10, 120)
             }
             val water = when (st.exitType) {
                 ExitConditionType.WATER -> st.exitValue
-                else -> effectiveSafetyWaterMl(stages.indexOf(st).coerceAtLeast(0)) * 10
+                else -> effectiveSafetyWaterMl(idx) * 10
             }
             CustomCurveDocument.Stage(target, water)
         }
@@ -341,6 +455,10 @@ data class AdvancedCurveProfile(
                 .put("exitValue", st.exitValue)
             st.safetyTimeoutSeconds?.let { obj.put("safetyTimeoutSeconds", it) }
             st.safetyWaterMl?.let { obj.put("safetyWaterMl", it) }
+            st.secondaryExitCondition?.let { sec ->
+                obj.put("secondaryExitType", sec.type.wireKey)
+                obj.put("secondaryExitValue", sec.value)
+            }
             arr.put(obj)
         }
         return JSONObject()
@@ -359,10 +477,39 @@ data class AdvancedCurveProfile(
         const val MAX_TIME_EXIT_SEC = 120
         const val MIN_WATER_EXIT_TENTHS = 50
         const val MAX_WATER_EXIT_TENTHS = 3000
+        const val MIN_PRESSURE_EXIT_TENTHS = 5
+        const val MAX_PRESSURE_EXIT_TENTHS = 120
+        const val MIN_FLOW_EXIT_TENTHS = 5
+        const val MAX_FLOW_EXIT_TENTHS = 100
         const val MIN_SAFETY_TIMEOUT_SEC = 5
         const val MAX_SAFETY_TIMEOUT_SEC = 180
         const val MIN_SAFETY_WATER_ML = 10
         const val MAX_SAFETY_WATER_ML = 300
+
+        fun validateExitCondition(type: ExitConditionType, value: Int) {
+            when (type) {
+                ExitConditionType.WEIGHT ->
+                    require(value in MIN_WEIGHT_EXIT_HG..MAX_WEIGHT_EXIT_HG && value % 10 == 0) {
+                        "Weight exit $value outside 50..20000 (0.1g step)"
+                    }
+                ExitConditionType.TIME ->
+                    require(value in MIN_TIME_EXIT_SEC..MAX_TIME_EXIT_SEC) {
+                        "Time exit $value outside 1..120s"
+                    }
+                ExitConditionType.WATER ->
+                    require(value in MIN_WATER_EXIT_TENTHS..MAX_WATER_EXIT_TENTHS && value % 10 == 0) {
+                        "Water exit $value outside 50..3000 (1mL step)"
+                    }
+                ExitConditionType.PRESSURE_OVER, ExitConditionType.PRESSURE_UNDER ->
+                    require(value in MIN_PRESSURE_EXIT_TENTHS..MAX_PRESSURE_EXIT_TENTHS) {
+                        "Pressure exit $value outside 5..120 (0.1 bar step)"
+                    }
+                ExitConditionType.FLOW_OVER, ExitConditionType.FLOW_UNDER ->
+                    require(value in MIN_FLOW_EXIT_TENTHS..MAX_FLOW_EXIT_TENTHS) {
+                        "Flow exit $value outside 5..100 (0.1 mL/s step)"
+                    }
+            }
+        }
 
         fun isPresetId(id: String): Boolean =
             id.startsWith(PRESET_ID_PREFIX) && id.removePrefix(PRESET_ID_PREFIX).matches(Regex("[a-z0-9-]+"))
@@ -377,22 +524,32 @@ data class AdvancedCurveProfile(
                 val item = arr.getJSONObject(i)
                 val itemKeys = item.keys().asSequence().toSet()
                 val required = setOf("name", "action", "targetTenths", "exitType", "exitValue")
-                val allowed = required + setOf("safetyTimeoutSeconds", "safetyWaterMl")
+                val allowed = required + setOf("safetyTimeoutSeconds", "safetyWaterMl", "secondaryExitType", "secondaryExitValue")
                 require(required.all { it in itemKeys } && itemKeys.all { it in allowed }) {
                     "Unexpected advanced stage keys"
                 }
+                val hasSecType = item.has("secondaryExitType") && !item.isNull("secondaryExitType")
+                val hasSecVal = item.has("secondaryExitValue") && !item.isNull("secondaryExitValue")
+                require(hasSecType == hasSecVal) { "secondaryExitType and secondaryExitValue must appear together" }
+                val secondary = if (hasSecType) {
+                    ExitCondition(
+                        type = ExitConditionType.fromWire(CurveDocumentJson.string(item, "secondaryExitType")),
+                        value = CurveDocumentJson.number(item, "secondaryExitValue"),
+                    )
+                } else null
                 Stage(
                     name = CurveDocumentJson.string(item, "name"),
                     action = StageAction.fromWire(CurveDocumentJson.string(item, "action")),
                     targetTenths = CurveDocumentJson.number(item, "targetTenths"),
                     exitType = ExitConditionType.fromWire(CurveDocumentJson.string(item, "exitType")),
                     exitValue = CurveDocumentJson.number(item, "exitValue"),
-                    safetyTimeoutSeconds = if (item.has("safetyTimeoutSeconds")) {
+                    safetyTimeoutSeconds = if (item.has("safetyTimeoutSeconds") && !item.isNull("safetyTimeoutSeconds")) {
                         CurveDocumentJson.number(item, "safetyTimeoutSeconds")
                     } else null,
-                    safetyWaterMl = if (item.has("safetyWaterMl")) {
+                    safetyWaterMl = if (item.has("safetyWaterMl") && !item.isNull("safetyWaterMl")) {
                         CurveDocumentJson.number(item, "safetyWaterMl")
                     } else null,
+                    secondaryExitCondition = secondary,
                 )
             }
             return AdvancedCurveProfile(stages, comp).also { it.validate() }

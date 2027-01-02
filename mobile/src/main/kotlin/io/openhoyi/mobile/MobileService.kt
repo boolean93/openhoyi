@@ -5103,12 +5103,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if (invalidCurve) return getString(R.string.extraction_invalid_curve_block)
         if (!quietReadback && hub?.settingsSyncBlocksStart == true) return getString(R.string.ble_settings_sync_before_start)
         customCurveFirmwareBlock(profile)?.let { return it }
-        val advancedRequiresScale = profile?.let {
-            controlledCurveLibrary().find(it.id)?.customDocument?.advancedProfile?.requiresScale == true
-        } == true
-        if (advancedRequiresScale && !scaleWeightControlActive) {
-            return getString(R.string.advanced_scale_required_block)
-        }
         tareStartBlock(forTargetWeight = (profile?.targetHundredthsGram ?: 0) > 0)?.let { return it }
         val now = elapsedNow()
         val validated = profile?.let((application as MobileApplication).curves::validated) == true
@@ -5738,9 +5732,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             if (mock.isSleeping) return getString(R.string.service_shot_mock_sleeping)
             val profile = selectedCurve(profileId, slot) ?: return getString(R.string.start_block_curve_missing)
             val mockLibItem = controlledCurveLibrary().find(profile.id)
-            if (mockLibItem?.customDocument?.advancedProfile?.requiresScale == true && !mock.scaleConnected) {
-                return getString(R.string.advanced_scale_required_block)
-            }
             if (profile.scaleMode != expectedScaleMode) return getString(R.string.service_shot_mock_scale_changed)
             if (ShotGate.active(shotState)) return getString(R.string.service_shot_mock_running)
             customCurveFirmwareBlock(profile)?.let { return it }
@@ -5802,8 +5793,8 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             associateStartedShot()
             clearAutoPreheatOnShotStart()
             activeShotTargetHundredthsGram = profile.targetHundredthsGram
-            val mockAdvancedRequiresScale = advancedDoc?.advancedProfile?.requiresScale == true
-            if (scenarioOwner == null && mock.scaleConnected && ((activeShotTargetHundredthsGram ?: 0) > 0 || mockAdvancedRequiresScale)) {
+            val mockAdvancedUsesScale = advancedDoc?.advancedProfile?.requiresScale == true && mock.scaleConnected
+            if (scenarioOwner == null && mock.scaleConnected && ((activeShotTargetHundredthsGram ?: 0) > 0 || mockAdvancedUsesScale)) {
                 mockScaleShotSerial++
                 mockScaleProof = ExtractionScaleReadout.Proof(mockScaleShotSerial, baselineHundredthsGram = 0, confirmedAtMs = now)
             } else {
@@ -5815,7 +5806,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 id = shotId,
                 targetHundredthsGram = activeShotTargetHundredthsGram,
                 appOwner = scaleReadoutOwner(),
-                requireBaseline = mockAdvancedRequiresScale,
+                requireBaseline = mockAdvancedUsesScale,
             )
             val libraryItem = controlledCurveLibrary().find(profile.id)
             activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
@@ -5905,9 +5896,6 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         requireNotNull(profile)
         val realLibItem = controlledCurveLibrary().find(profile.id)
-        if (realLibItem?.customDocument?.advancedProfile?.requiresScale == true && !scaleWeightControlActive) {
-            return getString(R.string.advanced_scale_required_block)
-        }
         customCurveFirmwareBlock(profile)?.let { return it }
         studioStartBlock(profile)?.let { return it }
         if (!current.yieldSettingsReadbackForStart()) return getString(R.string.ble_settings_sync_before_start)
@@ -5934,14 +5922,14 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         val shotOwner=requireNotNull(shotRecovery.captureOwnership())
         val machineOwner=machineWriteRecovery.captureOwnership()
         appRecoveryOwner=AppRecoveryOwner(current,coffeeAddress,shotOwner,machineOwner,current.coffeeGeneration)
-        val realAdvancedRequiresScale = realLibItem?.customDocument?.advancedProfile?.requiresScale == true
+        val realAdvancedUsesScale = realLibItem?.customDocument?.advancedProfile?.requiresScale == true && scaleWeightControlActive
         if (!current.extraction.start(
                 parameters = profile.parameters,
                 targetHundredthsGram = profile.targetHundredthsGram,
                 compensationHundredthsGram = profile.compensationHundredthsGram,
                 suppressAutomaticTare = false,
                 allowThermalLeadStart = false,
-                requirePreflightTareBaseline = realAdvancedRequiresScale,
+                requirePreflightTareBaseline = realAdvancedUsesScale,
             ) {
                 val selected=selectedCurve(profileId,slot)
                 val busy=cupResetBusy || scheduleBusy ||
@@ -6000,7 +5988,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             id = shotId,
             targetHundredthsGram = activeShotTargetHundredthsGram,
             appOwner = scaleReadoutOwner(current),
-            requireBaseline = realAdvancedRequiresScale,
+            requireBaseline = realAdvancedUsesScale,
         )
         activeShotRecipe = ShotRecipeSnapshot.capture(shotId, profile,
             libraryItem?.customDocument, sequence)
@@ -6783,6 +6771,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         if (hs != null && effectiveFrame != frame) {
             snapshot = snapshot.copy(coffee = effectiveFrame)
+        }
+        if (hs != null && mock == null && mockExtractionOwner == null && shotState == ExtractionState.RUNNING) {
+            advanceHotSwitch(atMs)
         }
         if (CurveUseEvidence.matches(effectiveFrame)) runCatching {
             val observedId = history?.observeRunning()

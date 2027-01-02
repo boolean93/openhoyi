@@ -21,10 +21,16 @@ class CurveEditorActivity : ThemedActivity() {
         const val CURVE_ID = "curveId"
         internal const val AI_DRAFT = "io.openhoyi.mobile.ai_curve_draft"
         internal const val SAVED_CURVE_ID = "io.openhoyi.mobile.saved_curve_id"
+        internal const val IMPORTED_DOCUMENT = "io.openhoyi.mobile.imported_curve_document"
+        internal const val DECENT_IMPORT_REPORT = "io.openhoyi.mobile.decent_import_report"
+        internal const val IMPORT_SOURCE = "io.openhoyi.mobile.import_source"
     }
 
     private var aiDraftToken: String? = null
     private var aiDraftKind: AiCurveCard.Kind? = null
+    private var decentImportReport: DecentTranslationReport? = null
+    private var decentImportSource: String? = null
+    private var decentBannerDismissed: Boolean = false
     private var form: TaskCurveEditorForm? = null
     private val fields = linkedMapOf<String, EditText>()
     private val originalInput = mutableMapOf<String, String>()
@@ -65,7 +71,16 @@ class CurveEditorActivity : ThemedActivity() {
         val restoredSource = savedInstanceState?.getString("sourceDocument")?.let {
             runCatching { CustomCurveDocument.decode(it) }.getOrNull()
         }
-        val localSource = !aiRequested && sourceId?.startsWith("draft-") == true
+        val importedDoc = intent.getStringExtra(IMPORTED_DOCUMENT)?.let {
+            runCatching { CustomCurveDocument.decode(it) }.getOrNull()
+        }
+        decentImportReport = (savedInstanceState?.getString("decentImportReport")
+            ?: intent.getStringExtra(DECENT_IMPORT_REPORT))
+            ?.let(DecentTranslationReport::fromJson)
+        decentImportSource = savedInstanceState?.getString("decentImportSource")
+            ?: intent.getStringExtra(IMPORT_SOURCE)
+        decentBannerDismissed = savedInstanceState?.getBoolean("decentBannerDismissed") ?: false
+        val localSource = !aiRequested && importedDoc == null && sourceId?.startsWith("draft-") == true
         if (localSource && sourceId != null) {
             manualEdit = if (savedInstanceState == null) store.manualEditSnapshot(sourceId)
             else if (restoredSource?.id == sourceId && savedInstanceState.containsKey("manualEditRevision")) {
@@ -74,7 +89,7 @@ class CurveEditorActivity : ThemedActivity() {
                 }
             } else null
         }
-        val source = restoredSource ?: aiDraft?.seed ?: when {
+        val source = restoredSource ?: aiDraft?.seed ?: importedDoc ?: when {
             aiRequested -> null
             sourceId == null -> CustomCurveDocument(
                 draftId,
@@ -1267,6 +1282,10 @@ class CurveEditorActivity : ThemedActivity() {
             },
         )
         sections.advancedBodyHost.addView(advancedPane, LinearLayout.LayoutParams(-1, -1))
+        advancedPane.bindDecentReport(
+            report = if (decentBannerDismissed) null else decentImportReport,
+            onDismiss = { decentBannerDismissed = true },
+        )
 
         if (sections.wideLandscape) {
             val templateChevron = StudioOpticalIconDrawable(
@@ -1457,6 +1476,8 @@ class CurveEditorActivity : ThemedActivity() {
                                 AdvancedCurveMapper.DowngradeReason.WEIGHT_STAGE_CUTS,
                                 AdvancedCurveMapper.DowngradeReason.MID_TIME_STAGE_CUTS ->
                                     getString(R.string.advanced_downgrade_reason_weight)
+                                AdvancedCurveMapper.DowngradeReason.SENSOR_OR_DUAL_EXITS ->
+                                    getString(R.string.advanced_downgrade_reason_sensor_or_dual)
                                 AdvancedCurveMapper.DowngradeReason.UNSUPPORTED_BLOOM_POSITION ->
                                     getString(R.string.advanced_downgrade_reason_bloom)
                                 AdvancedCurveMapper.DowngradeReason.SAFETY_GUARD_OVERRIDES ->
@@ -1735,6 +1756,13 @@ class CurveEditorActivity : ThemedActivity() {
     }
 
     private fun finishSaved(id: String, useAfterSave: Boolean = false) {
+        if (decentImportReport != null) {
+            (application as MobileApplication).analytics.trackRecipeImported(
+                decentImportSource ?: "paste_link",
+                "espresso",
+                success = true,
+            )
+        }
         if (useAfterSave && callingActivity == null) {
             startActivity(
                 Intent(this, MainActivity::class.java)
@@ -1749,7 +1777,12 @@ class CurveEditorActivity : ThemedActivity() {
             RESULT_OK,
             Intent()
                 .putExtra(SAVED_CURVE_ID, id)
-                .putExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, useAfterSave),
+                .putExtra(CurveSequenceEditorActivity.USE_AFTER_SAVE, useAfterSave)
+                .apply {
+                    if (decentImportReport != null) {
+                        putExtra(CurveImportPreviewActivity.IMPORT_STATUS, CurveImportPreviewActivity.STATUS_SAVED)
+                    }
+                },
         )
         finish()
     }
@@ -1804,6 +1837,9 @@ class CurveEditorActivity : ThemedActivity() {
         outState.putBoolean("advancedExpanded", advancedExpanded)
         outState.putBoolean("advancedMode", advancedMode)
         outState.putString("advancedProfileJson", advancedProfile.toJson().toString())
+        decentImportReport?.let { outState.putString("decentImportReport", it.toJson().toString()) }
+        decentImportSource?.let { outState.putString("decentImportSource", it) }
+        outState.putBoolean("decentBannerDismissed", decentBannerDismissed)
         outState.putInt("advancedTempC", advancedTempC)
         outState.putInt("advancedStageIndex", advancedStageIndex)
         sourceDocument?.let { outState.putString("sourceDocument", it.encode()) }

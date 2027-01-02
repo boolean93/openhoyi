@@ -1417,7 +1417,7 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 permit.revoke(); toast(it); render(); return
             }
         }
-        val missingScale = MissingScaleFallback.warningFor(
+        val missingScale = if (item?.isAdvancedCurve == true) null else MissingScaleFallback.warningFor(
             item, expected, owner.snapshot.scaleState,
             scaleWeightControlActive = owner.scaleWeightControlActive,
         )?.takeIf { it.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED }
@@ -1443,11 +1443,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         if (owner.pendingIdleFreshStartActive) { render(); return }
         val library = (application as MobileApplication).curves
         val item = selected()
-        if (item?.advancedProfile?.requiresScale == true && !owner.scaleWeightControlActive) {
-            openScaleConnection()
-            render()
-            return
-        }
         val profile = item?.let { library.resolve(it.id, owner.scaleWeightControlActive, presetSlot) }
         val blocked = owner.extractionStartBlock(profile, item != null && profile == null)
         if (!ExtractionStartAction.permit(blocked, ::toast)) { render(); return }
@@ -1461,7 +1456,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
                 render();return
             }
         }
-        val missingScale = MissingScaleFallback.warningFor(
+        // Advanced curves with weight stages run gracefully on per-stage time/water fallback when
+        // no scale is connected (signaled by the top Dynamic Island); never block with a dialog.
+        val missingScale = if (item?.isAdvancedCurve == true) null else MissingScaleFallback.warningFor(
             item, profile, owner.snapshot.scaleState,
             scaleWeightControlActive = owner.scaleWeightControlActive,
         )?.takeIf { it.reason == MissingScaleFallback.Reason.SCALE_DISCONNECTED }
@@ -1842,13 +1839,26 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             if (BuildConfig.MOCK_MODE) add(getString(R.string.extraction_mock_subtitle))
             if (selectedAdvanced != null) add(getString(R.string.advanced_app_only_desc))
         }.joinToString(" · ")
+        val advancedScaleFallback = !active && !observedCup && !taskHost.observeOnly &&
+            selectedAdvanced?.requiresScale == true && !weightControlActive
         val showAdvancedTargetPill = !active && !observedCup && !taskHost.observeOnly && !compactLandscapeLayout &&
-            selectedAdvanced != null && selectedAdvanced.finalTargetWeightHundredthsGram > 0 && effectiveAdvancedTargetHg != null && effectiveAdvancedTargetHg > 0
+            selectedAdvanced != null && (advancedScaleFallback ||
+                (selectedAdvanced.finalTargetWeightHundredthsGram > 0 && effectiveAdvancedTargetHg != null && effectiveAdvancedTargetHg > 0))
         advancedTargetPill.visibility = if (showAdvancedTargetPill) View.VISIBLE else View.GONE
-        if (showAdvancedTargetPill && effectiveAdvancedTargetHg != null) {
-            val formatted = formatCompactGrams(effectiveAdvancedTargetHg)
-            advancedTargetPill.show(getString(R.string.advanced_live_target_pill, formatted))
-            advancedTargetPill.contentDescription = getString(R.string.advanced_live_target_pill_desc, formatted)
+        if (showAdvancedTargetPill && selectedAdvanced != null) {
+            if (advancedScaleFallback) {
+                val (fbSec, fbWater) = selectedAdvanced.scaleFallbackSummary()
+                advancedTargetPill.setTextColor(style.muted)
+                advancedTargetPill.show(getString(R.string.advanced_live_fallback_pill, fbSec, fbWater))
+                advancedTargetPill.contentDescription = getString(R.string.advanced_live_fallback_pill_desc, fbSec, fbWater)
+                advancedTargetPill.setOnClickListener { openScaleConnection() }
+            } else if (effectiveAdvancedTargetHg != null) {
+                val formatted = formatCompactGrams(effectiveAdvancedTargetHg)
+                advancedTargetPill.setTextColor(visual.liveMetric(ChartMetric.YIELD))
+                advancedTargetPill.show(getString(R.string.advanced_live_target_pill, formatted))
+                advancedTargetPill.contentDescription = getString(R.string.advanced_live_target_pill_desc, formatted)
+                advancedTargetPill.setOnClickListener { openPerShotTargetDialog() }
+            }
         }
         compactGuidance.show("")
         compactGuidance.visibility = View.GONE
@@ -2141,8 +2151,9 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             selectedAdvanced?.requiresScale == true && !weightControlActive
         val advancedScaleDisconnected = owner?.advancedScaleDisconnectAlert == true
         val startAction = if (attention != null) protectedStart else start
+        // Unconnected scale on an advanced curve no longer blocks Start (Scheme A soft fallback).
         val startProtected = attention != null || blocked != null || studioBlocked != null ||
-            settingBusy || sleepBusy || advancedScaleRequired
+            settingBusy || sleepBusy
         val showPreheatStatus = AutoPreheatPresentation.showStudioStatus(snapshot.settings?.flags,
             owner?.autoPreheatInitialTemperature != null && preparation != BrewPreparation.State.IDLE,
             owner?.autoPreheatMessage)
@@ -2219,7 +2230,6 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         }
         val buttonMessage = when {
             hardwareAlarmBlockLabelRes != null -> getString(hardwareAlarmBlockLabelRes)
-            advancedScaleRequired -> getString(R.string.advanced_start_connect_scale)
             pendingDeferredStart -> shotLabel(ExtractionState.STARTING)
             showPreheatStatus -> AutoPreheatPresentation.buttonMessage(preheatModel, preparation, owner?.autoPreheatMessage)
             else -> null

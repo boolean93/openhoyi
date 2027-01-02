@@ -144,8 +144,7 @@ class CurveImportActivity : ThemedActivity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(8) }
         }
         HoyiUi.button(this, sources, getString(R.string.curve_import_open_file_short)) {
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain")), OPEN)
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN)
         }.apply {
             style.visual.button(this, outline = true); HomeVisualIcon.buttonIcon(this, "export"); tag = "product/curve-import/open-file"
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(8) }
@@ -287,6 +286,8 @@ class CurveImportActivity : ThemedActivity() {
             if (err is UnsupportedCurveShareVersionException) {
                 trackImportFailureOnce("paste_link", "espresso", raw)
                 showUnsupportedVersionNotice(err)
+            } else if (DecentCurveImporter.looksLikeDecent(raw)) {
+                importDecentDirectly(raw, finishOnSuccess = true, importSource = "paste_link")
             } else if (XBloomLinkParser.parse(raw) != null) {
                 fetchAndPreviewXBloomLink(raw, finishOnSuccess = true, importSource = "paste_link")
             } else {
@@ -316,12 +317,45 @@ class CurveImportActivity : ThemedActivity() {
             showUnsupportedVersionNotice(err)
             return
         }
+        if (DecentCurveImporter.looksLikeDecent(value)) {
+            importDecentDirectly(value, finishOnSuccess = false, importSource = importSource)
+            return
+        }
         if (XBloomLinkParser.parse(value) != null) {
             fetchAndPreviewXBloomLink(value, importSource = importSource)
             return
         }
         trackImportFailureOnce(importSource, "espresso", value)
         error.setText(R.string.profiles_import_invalid)
+    }
+
+    private fun importDecentDirectly(
+        raw: String,
+        finishOnSuccess: Boolean,
+        importSource: String,
+    ) {
+        val result = runCatching { DecentCurveImporter.import(raw) }
+        result.onSuccess { imported ->
+            importFailureTracker.onSuccess()
+            error.text = ""
+            val editorIntent = Intent(this, CurveEditorActivity::class.java)
+                .putExtra(CurveEditorActivity.IMPORTED_DOCUMENT, imported.document.encode())
+                .putExtra(CurveEditorActivity.DECENT_IMPORT_REPORT, imported.report.toJson().toString())
+                .putExtra(CurveEditorActivity.IMPORT_SOURCE, importSource)
+            if (finishOnSuccess) {
+                startActivity(editorIntent)
+                finish()
+            } else {
+                startActivityForResult(editorIntent, PREVIEW)
+            }
+        }.onFailure { failure ->
+            trackImportFailureOnce(importSource, "espresso", raw)
+            if (failure is DecentImportError) {
+                error.text = DecentCurveImporter.formatErrorMessage(this, failure)
+            } else {
+                error.setText(R.string.decent_import_err_malformed)
+            }
+        }
     }
 
     private fun fetchAndPreviewXBloomLink(
@@ -457,7 +491,7 @@ class CurveImportActivity : ThemedActivity() {
                     }
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
-                        result.onSuccess { text.setText(it); preview(it) }.onFailure { error.setText(R.string.profiles_import_invalid) }
+                        result.onSuccess { text.setText(it); preview(it, importSource = "file") }.onFailure { error.setText(R.string.profiles_import_invalid) }
                     }
                 }, "curve-document-import").start()
             }

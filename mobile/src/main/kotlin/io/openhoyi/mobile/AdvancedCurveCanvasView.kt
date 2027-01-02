@@ -325,6 +325,14 @@ internal class AdvancedCurveCanvasView(
             if (stage.exitValue % 10 == 0) "${stage.exitValue / 10}mL"
             else String.format(Locale.ROOT, "%.1fmL", stage.exitValue / 10.0)
         }
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+            String.format(Locale.ROOT, "≥%.1fb", stage.exitValue / 10.0)
+        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+            String.format(Locale.ROOT, "≤%.1fb", stage.exitValue / 10.0)
+        AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+            String.format(Locale.ROOT, "≥%.1f", stage.exitValue / 10.0)
+        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+            String.format(Locale.ROOT, "≤%.1f", stage.exitValue / 10.0)
     }
 
     private fun stageAtX(x: Float): Int {

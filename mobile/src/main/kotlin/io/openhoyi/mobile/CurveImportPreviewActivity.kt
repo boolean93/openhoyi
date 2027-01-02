@@ -459,10 +459,20 @@ class CurveImportPreviewActivity : ThemedActivity() {
         if (adv != null) {
             row(listOf(getString(R.string.import_table_stage), getString(R.string.flow_curve_control_target), getString(R.string.advanced_exit_column)), true)
             adv.stages.forEachIndexed { index, stage ->
-                val exitStr = when (stage.exitType) {
-                    AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(stage.exitValue, 2)} g"
-                    AdvancedCurveProfile.ExitConditionType.TIME -> "${stage.exitValue} s"
-                    AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(stage.exitValue, 1)} mL"
+                fun formatCond(type: AdvancedCurveProfile.ExitConditionType, value: Int): String = when (type) {
+                    AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(value, 2)} g"
+                    AdvancedCurveProfile.ExitConditionType.TIME -> "$value s"
+                    AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(value, 1)} mL"
+                    AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER -> "≥ ${CurveDraftNumber.format(value, 1)} bar"
+                    AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER -> "≤ ${CurveDraftNumber.format(value, 1)} bar"
+                    AdvancedCurveProfile.ExitConditionType.FLOW_OVER -> "≥ ${CurveDraftNumber.format(value, 1)} mL/s"
+                    AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> "≤ ${CurveDraftNumber.format(value, 1)} mL/s"
+                }
+                val exitStr = buildString {
+                    append(formatCond(stage.exitType, stage.exitValue))
+                    stage.secondaryExitCondition?.let { sec ->
+                        append(" / ").append(formatCond(sec.type, sec.value))
+                    }
                 }
                 val targetStr = if (stage.action == AdvancedCurveProfile.StageAction.BLOOM) {
                     getString(R.string.advanced_action_bloom)

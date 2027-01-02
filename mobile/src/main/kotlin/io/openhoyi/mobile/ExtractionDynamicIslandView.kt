@@ -150,7 +150,11 @@ internal class ExtractionDynamicIslandView(
         isFocusable = true
         setOnClickListener {
             dismissPopover()
-            onConfirmDose()
+            if (lastState.top is ExtractionIslandQueue.Item.ScaleRequiredForAdvanced) {
+                onConnectScale()
+            } else {
+                onConfirmDose()
+            }
         }
     }
 
@@ -391,7 +395,8 @@ internal class ExtractionDynamicIslandView(
 
         val pillHeightDp = when {
             state.collapsed -> 24
-            compactLandscape -> 26
+            compactLandscape -> if (top is ExtractionIslandQueue.Item.ScaleRequiredForAdvanced) 28 else 26
+            top is ExtractionIslandQueue.Item.ScaleRequiredForAdvanced -> 32
             else -> 30
         }
         val lp = pillContainer.layoutParams as LayoutParams
@@ -447,11 +452,16 @@ internal class ExtractionDynamicIslandView(
             pillText.text = displayText
         }
 
-        // Inline confirm action (P3 single item only): 1dp subtle vertical divider + bold plain text, no nested pill.
-        if (state.showInlineConfirm) {
+        // Inline quick action (P3 UnconfirmedDose confirm, or Advanced unconnected-scale "Connect ›").
+        val showInlineAction = state.showInlineConfirm || state.showInlineConnectScale
+        if (showInlineAction) {
             inlineConfirmDivider.visibility = View.VISIBLE
             inlineConfirmDivider.setBackgroundColor(ColorUtils.setAlphaComponent(palette.ink, 68))
             inlineConfirmBtn.visibility = View.VISIBLE
+            inlineConfirmBtn.text = context.getString(
+                if (state.showInlineConnectScale) R.string.island_advanced_scale_inline_connect
+                else R.string.island_dose_inline_confirm,
+            )
             inlineConfirmBtn.setTextColor(palette.ink)
             inlineConfirmBtn.background = RippleDrawable(
                 ColorStateList.valueOf(ColorUtils.setAlphaComponent(palette.ink, 36)),
@@ -463,7 +473,7 @@ internal class ExtractionDynamicIslandView(
             inlineConfirmBtn.visibility = View.GONE
         }
 
-        // Trailing indicator: +N ▾ | ✕ | vector chevron
+        // Trailing indicator: +N ▾ | ✕ | vector chevron (hidden when inline quick action already provides ›)
         if (state.collapsed) {
             moreDivider.visibility = View.GONE
             moreLabel.visibility = View.GONE
@@ -476,6 +486,11 @@ internal class ExtractionDynamicIslandView(
             moreLabel.setTextColor(palette.ink)
             moreLabel.text = "+${state.moreCount} ▾"
             moreLabel.contentDescription = context.getString(R.string.island_more_desc, state.moreCount)
+            dismissBtn.visibility = View.GONE
+            chevronView.visibility = View.GONE
+        } else if (state.showInlineConnectScale) {
+            moreDivider.visibility = View.GONE
+            moreLabel.visibility = View.GONE
             dismissBtn.visibility = View.GONE
             chevronView.visibility = View.GONE
         } else if (top.dismissible) {

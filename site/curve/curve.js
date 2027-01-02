@@ -4,10 +4,12 @@
   var VERSION_V1 = 1;
   var VERSION_V2 = 2;
   var VERSION_V3 = 3;
-  var MAX_SUPPORTED_VERSION = 3;
+  var VERSION_V4 = 4;
+  var MAX_SUPPORTED_VERSION = 4;
   var V3_CATEGORIES = ['深烘', '中烘', '浅烘', '超萃'];
   var V3_ACTIONS = ['pressure_constant', 'pressure_follow', 'flow', 'bloom'];
   var V3_EXIT_TYPES = ['weight', 'time', 'water'];
+  var V4_EXIT_TYPES = ['weight', 'time', 'water', 'pressure_over', 'pressure_under', 'flow_over', 'flow_under'];
   var COLOR_PRESSURE = '#2563EB';
   var COLOR_FLOW = '#111315';
   var COLOR_BLOOM = '#9CA3AF';
@@ -311,7 +313,43 @@
     };
   }
 
-  function decodeV3Body(bytes, start, end) {
+  function validateAdvancedExitCondition(exitType, exitValue) {
+    if (exitType === 'weight') {
+      if (exitValue < 50 || exitValue > 20000 || exitValue % 10 !== 0) {
+        throw new Error('Weight exit out of range');
+      }
+    } else if (exitType === 'time') {
+      if (exitValue < 1 || exitValue > 120) throw new Error('Time exit out of range');
+    } else if (exitType === 'water') {
+      if (exitValue < 50 || exitValue > 3000 || exitValue % 10 !== 0) {
+        throw new Error('Water exit out of range');
+      }
+    } else if (exitType === 'pressure_over' || exitType === 'pressure_under') {
+      if (exitValue < 5 || exitValue > 120) throw new Error('Pressure exit out of range');
+    } else if (exitType === 'flow_over' || exitType === 'flow_under') {
+      if (exitValue < 5 || exitValue > 100) throw new Error('Flow exit out of range');
+    } else {
+      throw new Error('Unknown exit condition');
+    }
+  }
+
+  function stageWeightExitValue(stage) {
+    if (stage.exitType === 'weight') return stage.exitValue;
+    if (stage.secondaryExitCondition && stage.secondaryExitCondition.type === 'weight') {
+      return stage.secondaryExitCondition.value;
+    }
+    return null;
+  }
+
+  function stagePrimaryConditionByType(stage, type) {
+    if (stage.exitType === type) return stage.exitValue;
+    if (stage.secondaryExitCondition && stage.secondaryExitCondition.type === type) {
+      return stage.secondaryExitCondition.value;
+    }
+    return null;
+  }
+
+  function decodeAdvancedBody(bytes, start, end, expectedVersion) {
     if (end - start < 10) throw new Error('Advanced curve payload truncated');
     var offset = start;
     function need(n) {
@@ -322,9 +360,10 @@
     function i16() { var v = u16(); return v >= 0x8000 ? v - 0x10000 : v; }
 
     var version = u8();
-    if (version !== VERSION_V3) throw new Error('Invalid v3 curve version');
+    if (version !== expectedVersion) throw new Error('Invalid advanced curve version');
+    var isV4 = version === VERSION_V4;
     var flags = u8();
-    if ((flags & 0xfc) !== 0) throw new Error('Unknown v3 curve flag bits');
+    if ((flags & 0xfc) !== 0) throw new Error('Unknown advanced curve flag bits');
     var hasUuid = (flags & 0x01) !== 0;
     var hasCategory = (flags & 0x02) !== 0;
     if (hasUuid) { need(16); offset += 16; }
@@ -335,13 +374,14 @@
     var category = null;
     if (hasCategory) {
       var catIdx = u8();
-      if (catIdx >= V3_CATEGORIES.length) throw new Error('Invalid v3 category index');
+      if (catIdx >= V3_CATEGORIES.length) throw new Error('Invalid category index');
       category = V3_CATEGORIES[catIdx];
     }
 
     var stageCount = u8();
     if (stageCount < 1 || stageCount > 20) throw new Error('Advanced stage count out of range');
 
+    var allowedExits = isV4 ? V4_EXIT_TYPES : V3_EXIT_TYPES;
     var stages = [];
     var lastWeight = 0;
     for (var i = 0; i < stageCount; i++) {
@@ -351,11 +391,33 @@
       var hasTimeout = (packed & 0x40) !== 0;
       var hasWater = (packed & 0x80) !== 0;
       if (actionCode >= V3_ACTIONS.length) throw new Error('Unknown stage action code');
-      if (exitCode >= V3_EXIT_TYPES.length) throw new Error('Unknown exit condition code');
+      if (exitCode >= allowedExits.length) throw new Error('Unknown exit condition code');
       var action = V3_ACTIONS[actionCode];
-      var exitType = V3_EXIT_TYPES[exitCode];
+      var exitType = allowedExits[exitCode];
+
+      var hasSecondary = false;
+      var secondaryType = null;
+      if (isV4) {
+        var extFlags = u8();
+        if ((extFlags & 0xf0) !== 0) throw new Error('Unknown v4 stage extension flag bits');
+        hasSecondary = (extFlags & 0x01) !== 0;
+        var secCode = (extFlags >>> 1) & 0x07;
+        if (!hasSecondary && secCode !== 0) throw new Error('Unexpected secondary exit code');
+        if (hasSecondary) {
+          if (secCode >= V4_EXIT_TYPES.length) throw new Error('Unknown secondary exit code');
+          secondaryType = V4_EXIT_TYPES[secCode];
+        }
+      }
+
       var targetTenths = u8();
       var exitValue = u16();
+      var secondaryExitCondition = null;
+      if (hasSecondary) {
+        var secondaryValue = u16();
+        validateAdvancedExitCondition(secondaryType, secondaryValue);
+        if (secondaryType === exitType) throw new Error('Duplicate exit condition type');
+        secondaryExitCondition = { type: secondaryType, value: secondaryValue };
+      }
       var safetyTimeoutSeconds = hasTimeout ? u8() : null;
       var safetyWaterMl = hasWater ? u16() : null;
       var stNameLen = u8();
@@ -370,21 +432,26 @@
       } else if (action === 'flow') {
         if (targetTenths < 10 || targetTenths > 100) throw new Error('Flow target out of range');
       } else if (action === 'bloom') {
-        if (targetTenths !== 0 || exitType !== 'time') throw new Error('Invalid bloom stage');
+        if (targetTenths !== 0 || exitType !== 'time' || secondaryExitCondition !== null) {
+          throw new Error('Invalid bloom stage');
+        }
       }
 
-      if (exitType === 'weight') {
-        if (exitValue < 50 || exitValue > 20000 || exitValue % 10 !== 0) {
-          throw new Error('Weight exit out of range');
-        }
-        if (exitValue <= lastWeight) throw new Error('Weight exits must be strictly increasing');
-        lastWeight = exitValue;
-      } else if (exitType === 'time') {
-        if (exitValue < 1 || exitValue > 120) throw new Error('Time exit out of range');
-      } else if (exitType === 'water') {
-        if (exitValue < 50 || exitValue > 3000 || exitValue % 10 !== 0) {
-          throw new Error('Water exit out of range');
-        }
+      validateAdvancedExitCondition(exitType, exitValue);
+      var stageObj = {
+        name: stName,
+        action: action,
+        targetTenths: targetTenths,
+        exitType: exitType,
+        exitValue: exitValue,
+        secondaryExitCondition: secondaryExitCondition,
+        safetyTimeoutSeconds: safetyTimeoutSeconds,
+        safetyWaterMl: safetyWaterMl,
+      };
+      var wVal = stageWeightExitValue(stageObj);
+      if (wVal !== null) {
+        if (wVal <= lastWeight) throw new Error('Weight exits must be strictly increasing');
+        lastWeight = wVal;
       }
 
       if (safetyTimeoutSeconds !== null && (safetyTimeoutSeconds < 5 || safetyTimeoutSeconds > 180)) {
@@ -394,15 +461,7 @@
         throw new Error('Safety water out of range');
       }
 
-      stages.push({
-        name: stName,
-        action: action,
-        targetTenths: targetTenths,
-        exitType: exitType,
-        exitValue: exitValue,
-        safetyTimeoutSeconds: safetyTimeoutSeconds,
-        safetyWaterMl: safetyWaterMl,
-      });
+      stages.push(stageObj);
     }
 
     var nameLen = u16();
@@ -410,7 +469,7 @@
     need(nameLen);
     var name = decodeUtf8(bytes, offset, nameLen);
     offset += nameLen;
-    if (offset !== end) throw new Error('Unexpected trailing bytes in v3 curve payload');
+    if (offset !== end) throw new Error('Unexpected trailing bytes in advanced curve payload');
 
     if (!name.trim() || name.length > 100) throw new Error('Invalid curve name');
     if (temperatureC < 75 || temperatureC > 105) throw new Error('Temperature out of range');
@@ -420,21 +479,22 @@
     }
 
     var lastStage = stages[stages.length - 1];
-    var finalTargetWeightHundredthsGram = lastStage && lastStage.exitType === 'weight' ? lastStage.exitValue : 0;
+    var finalWeightVal = lastStage ? stageWeightExitValue(lastStage) : null;
+    var finalTargetWeightHundredthsGram = finalWeightVal !== null ? finalWeightVal : 0;
     if (finalTargetWeightHundredthsGram > 0 && compensationHundredthsGram >= finalTargetWeightHundredthsGram) {
       throw new Error('Compensation must be less than final weight');
     }
 
-    var requiresScale = stages.some(function (st) { return st.exitType === 'weight'; });
+    var requiresScale = stages.some(function (st) { return stageWeightExitValue(st) !== null; });
     var totalSafetyWater = 0;
     for (var idx = 0; idx < stages.length; idx++) {
       totalSafetyWater += effectiveAdvancedSafetyWaterMl(stages, idx);
     }
-    var totalSafetyWaterBudgetMl = Math.max(30, Math.min(800, totalSafetyWater));
+    var totalSafetyWaterBudgetMl = Math.max(30, Math.min(500, totalSafetyWater));
 
     return {
       kind: 'advanced_curve',
-      version: VERSION_V3,
+      version: version,
       schema: 4,
       name: name,
       category: category,
@@ -448,29 +508,67 @@
     };
   }
 
+  function decodeV3Body(bytes, start, end) {
+    return decodeAdvancedBody(bytes, start, end, VERSION_V3);
+  }
+
+  function decodeV4Body(bytes, start, end) {
+    return decodeAdvancedBody(bytes, start, end, VERSION_V4);
+  }
+
   function previousAdvancedWeightExit(stages, index) {
     for (var i = index - 1; i >= 0; i--) {
-      if (stages[i].exitType === 'weight') return stages[i].exitValue;
+      var w = stageWeightExitValue(stages[i]);
+      if (w !== null) return w;
     }
     return 0;
+  }
+
+  function effectiveAdvancedSafetyTimeoutSec(stages, index) {
+    var st = stages[index];
+    if (st.safetyTimeoutSeconds !== null) return st.safetyTimeoutSeconds;
+    var timeVal = stagePrimaryConditionByType(st, 'time');
+    if (timeVal !== null) return Math.max(10, Math.min(180, timeVal + 8));
+    var waterVal = stagePrimaryConditionByType(st, 'water');
+    if (waterVal !== null) {
+      var ml = Math.floor(waterVal / 10);
+      var estFlow = st.action === 'flow' ? Math.max(1, st.targetTenths / 10) : 2.0;
+      return Math.max(15, Math.min(90, Math.round((ml / estFlow) * 1.8 + 10)));
+    }
+    var weightVal = stageWeightExitValue(st);
+    if (weightVal !== null) {
+      if (weightVal <= 200) return 18;
+      var prev = previousAdvancedWeightExit(stages, index);
+      var deltaG = Math.max(100, weightVal - prev) / 100;
+      return Math.max(18, Math.min(60, Math.round(deltaG * 1.3 + 12)));
+    }
+    return index === stages.length - 1 ? 45 : 25;
   }
 
   function effectiveAdvancedSafetyWaterMl(stages, index) {
     var st = stages[index];
     if (st.safetyWaterMl !== null) return st.safetyWaterMl;
     if (st.action === 'bloom') return 15;
-    if (st.exitType === 'water') {
-      return Math.max(20, Math.min(300, Math.floor(st.exitValue / 10) + 15));
+    var waterVal = stagePrimaryConditionByType(st, 'water');
+    if (waterVal !== null) {
+      return Math.max(20, Math.min(300, Math.floor(waterVal / 10) + 15));
     }
-    if (st.exitType === 'time') {
+    var timeVal = stagePrimaryConditionByType(st, 'time');
+    if (timeVal !== null) {
       var estFlow = st.action === 'flow' ? st.targetTenths / 10 : 2.5;
-      return Math.max(20, Math.min(140, Math.round(st.exitValue * estFlow + 15)));
+      return Math.max(20, Math.min(140, Math.round(timeVal * estFlow + 15)));
     }
-    if (st.exitType === 'weight' && st.exitValue <= 200) return 30;
-    var prev = previousAdvancedWeightExit(stages, index);
-    var deltaG = Math.max(100, st.exitValue - prev) / 100;
-    var wetBonus = (index === 0 || prev === 0) ? 28 : 15;
-    return Math.max(30, Math.min(150, Math.round(deltaG * 1.8 + wetBonus)));
+    var weightVal = stageWeightExitValue(st);
+    if (weightVal !== null) {
+      if (weightVal <= 200) return 30;
+      var prev = previousAdvancedWeightExit(stages, index);
+      var deltaG = Math.max(100, weightVal - prev) / 100;
+      var wetBonus = (index === 0 || prev === 0) ? 28 : 15;
+      return Math.max(30, Math.min(150, Math.round(deltaG * 1.8 + wetBonus)));
+    }
+    var estSec = effectiveAdvancedSafetyTimeoutSec(stages, index);
+    var estFlow2 = st.action === 'flow' ? st.targetTenths / 10 : 2.2;
+    return Math.max(30, Math.min(120, Math.round(estSec * estFlow2 + 15)));
   }
 
   function decodePayload(payload) {
@@ -492,6 +590,7 @@
     if (version === VERSION_V1) return decodeV1Body(bytes, 0, limit);
     if (version === VERSION_V2) return decodeV2Body(bytes, 0, limit);
     if (version === VERSION_V3) return decodeV3Body(bytes, 0, limit);
+    if (version === VERSION_V4) return decodeV4Body(bytes, 0, limit);
     throw new Error('Invalid version');
   }
 
@@ -1494,13 +1593,37 @@
     return '停泵闷蒸';
   }
 
-  function formatAdvancedExit(stage) {
-    if (stage.exitType === 'weight') {
-      var prefix = stage.exitValue <= 200 ? '首滴 ' : '液重达 ';
-      return prefix + formatFixed(stage.exitValue, 2) + ' g';
+  function formatAdvancedCondition(exitType, exitValue) {
+    if (exitType === 'weight') {
+      var prefix = exitValue <= 200 ? '首滴 ' : '液重达 ';
+      return prefix + formatFixed(exitValue, 2) + ' g';
     }
-    if (stage.exitType === 'time') return '时长 ' + stage.exitValue + ' s';
-    return '水量 ' + formatFixed(stage.exitValue, 1) + ' ml';
+    if (exitType === 'time') return '时长 ' + exitValue + ' s';
+    if (exitType === 'water') return '水量 ' + formatFixed(exitValue, 1) + ' ml';
+    if (exitType === 'pressure_over') return '压力 ≥ ' + formatFixed(exitValue, 1) + ' bar';
+    if (exitType === 'pressure_under') return '压力 ≤ ' + formatFixed(exitValue, 1) + ' bar';
+    if (exitType === 'flow_over') return '流速 ≥ ' + formatFixed(exitValue, 1) + ' ml/s';
+    if (exitType === 'flow_under') return '流速 ≤ ' + formatFixed(exitValue, 1) + ' ml/s';
+    return String(exitValue);
+  }
+
+  function formatAdvancedExit(stage) {
+    var primary = formatAdvancedCondition(stage.exitType, stage.exitValue);
+    if (stage.secondaryExitCondition) {
+      return primary + ' 或 ' + formatAdvancedCondition(stage.secondaryExitCondition.type, stage.secondaryExitCondition.value);
+    }
+    return primary;
+  }
+
+  function formatAdvancedStageHeading(stage, idx) {
+    var numLabel = (idx + 1 < 10 ? '0' : '') + (idx + 1);
+    var actionText = formatAdvancedAction(stage);
+    var trimmedName = (stage.name || '').trim();
+    if (!trimmedName) return numLabel + ' · ' + actionText;
+    if (trimmedName === actionText || (stage.action === 'bloom' && (trimmedName === '停泵闷蒸' || trimmedName === '闷蒸'))) {
+      return numLabel + ' · ' + actionText;
+    }
+    return numLabel + ' · ' + trimmedName + ' · ' + actionText;
   }
 
   function renderAdvancedRecipe(doc, payload) {
@@ -1515,13 +1638,22 @@
     var hasP = doc.stages.some(function (s) { return s.action === 'pressure_constant' || s.action === 'pressure_follow'; });
     var hasF = doc.stages.some(function (s) { return s.action === 'flow'; });
     var hasBloom = doc.stages.some(function (s) { return s.action === 'bloom'; });
+    var hasSensor = doc.stages.some(function (s) {
+      var pSensor = s.exitType === 'pressure_over' || s.exitType === 'pressure_under' || s.exitType === 'flow_over' || s.exitType === 'flow_under';
+      var sSensor = s.secondaryExitCondition && (
+        s.secondaryExitCondition.type === 'pressure_over' || s.secondaryExitCondition.type === 'pressure_under' ||
+        s.secondaryExitCondition.type === 'flow_over' || s.secondaryExitCondition.type === 'flow_under'
+      );
+      return pSensor || sSensor;
+    });
     var metaParts = [doc.stages.length + ' 段高级配方'];
     if (doc.category) metaParts.push(doc.category);
     if (hasP && hasF) metaParts.push('压流混搭');
     else if (hasF) metaParts.push('纯流速');
     else if (hasP) metaParts.push('纯压力');
     if (hasBloom) metaParts.push('含闷蒸');
-    if (doc.requiresScale) metaParts.push('需蓝牙秤');
+    if (hasSensor) metaParts.push('压/流切段');
+    if (doc.requiresScale) metaParts.push('支持蓝牙秤');
     document.getElementById('curve-meta').textContent = metaParts.join(' · ');
 
     var targetWeight = doc.finalTargetWeightHundredthsGram > 0 ? doc.finalTargetWeightHundredthsGram : doc.targetHundredthsGram;
@@ -1555,8 +1687,7 @@
       chip.appendChild(bar);
 
       var info = el('div');
-      var stageTitle = (idx + 1 < 10 ? '0' : '') + (idx + 1) + (s.name ? ' · ' + s.name : '');
-      info.appendChild(el('div', 'stage-main', stageTitle + ' · ' + formatAdvancedAction(s)));
+      info.appendChild(el('div', 'stage-main', formatAdvancedStageHeading(s, idx)));
 
       var subParts = [formatAdvancedExit(s)];
       if (s.safetyTimeoutSeconds !== null) subParts.push('超时 ' + s.safetyTimeoutSeconds + 's');
@@ -1572,7 +1703,7 @@
       notes.push('重量补偿：' + sign + formatFixed(doc.compensationHundredthsGram, 2) + ' g');
     }
     if (doc.requiresScale) {
-      notes.push('液重优先切段：本配方含按液重切段步骤，萃取前需连接蓝牙秤。');
+      notes.push('液重优先切段：连接蓝牙秤时按液重实时切段，未连秤时自动按各段兜底时长/水量执行。');
     }
     notes.push('高级模式通过 OpenHOYI App 实时热切执行，不写入咖啡机机身手柄。');
 
@@ -1621,9 +1752,12 @@
       VERSION_V1: VERSION_V1,
       VERSION_V2: VERSION_V2,
       VERSION_V3: VERSION_V3,
+      VERSION_V4: VERSION_V4,
       MAX_SUPPORTED_VERSION: MAX_SUPPORTED_VERSION,
       sequenceTimelineSegments: sequenceTimelineSegments,
       summarizeSequence: summarizeSequence,
+      formatAdvancedStageHeading: formatAdvancedStageHeading,
+      formatAdvancedExit: formatAdvancedExit,
     };
   } else if (typeof window !== 'undefined') {
     window.addEventListener('DOMContentLoaded', boot);

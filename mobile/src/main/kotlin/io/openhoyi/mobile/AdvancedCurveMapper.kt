@@ -10,6 +10,7 @@ internal object AdvancedCurveMapper {
         MIXED_PRESSURE_FLOW,
         WEIGHT_STAGE_CUTS,
         MID_TIME_STAGE_CUTS,
+        SENSOR_OR_DUAL_EXITS,
         UNSUPPORTED_BLOOM_POSITION,
         SAFETY_GUARD_OVERRIDES,
     }
@@ -103,8 +104,11 @@ internal object AdvancedCurveMapper {
             reasons += DowngradeReason.MIXED_PRESSURE_FLOW
         }
         val nonFinalStages = profile.stages.dropLast(1)
-        if (nonFinalStages.any { it.exitType == AdvancedCurveProfile.ExitConditionType.WEIGHT }) {
+        if (nonFinalStages.any { it.weightExitValue != null }) {
             reasons += DowngradeReason.WEIGHT_STAGE_CUTS
+        }
+        if (profile.requiresV4ShareCodec) {
+            reasons += DowngradeReason.SENSOR_OR_DUAL_EXITS
         }
         profile.stages.forEachIndexed { idx, st ->
             if (st.exitType == AdvancedCurveProfile.ExitConditionType.TIME && !st.action.isBloom && idx > 0) {
@@ -162,7 +166,11 @@ internal object AdvancedCurveMapper {
             val waterTenths = when (st.exitType) {
                 AdvancedCurveProfile.ExitConditionType.WATER -> ((st.exitValue + 5) / 10) * 10
                 AdvancedCurveProfile.ExitConditionType.TIME -> if (idx == 0) 0 else 200
-                AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                AdvancedCurveProfile.ExitConditionType.WEIGHT,
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER,
+                AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+                AdvancedCurveProfile.ExitConditionType.FLOW_UNDER -> {
                     val originalIdx = profile.stages.indexOf(st).coerceAtLeast(0)
                     (profile.effectiveSafetyWaterMl(originalIdx) * 10).coerceIn(100, 9990)
                 }

@@ -482,11 +482,87 @@ class CurveShareCodecTest {
         val v3Payload = CurveShareCodec.encodePayload(v3Doc, includeUuid = true)
         val v3NoUuidPayload = CurveShareCodec.encodePayload(v3Doc.copy(category = null), includeUuid = false)
 
+        // Smart downgrade verification: pure weight/time/water advanced curve MUST encode as v3 (byte[0] == 0x03)
+        val v3RawBytes = java.util.Base64.getUrlDecoder().decode(v3Payload)
+        assertEquals(3, v3RawBytes[0].toInt() and 0xFF)
+
+        // v4 advanced curve using pressure/flow triggers + dual OR conditions
+        val advV4Profile = AdvancedCurveProfile(
+            stages = listOf(
+                AdvancedCurveProfile.Stage(
+                    name = "建压预浸",
+                    action = AdvancedCurveProfile.StageAction.FLOW,
+                    targetTenths = 40,
+                    exitType = AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+                    exitValue = 40,
+                    safetyTimeoutSeconds = 18,
+                    safetyWaterMl = 45,
+                    secondaryExitCondition = AdvancedCurveProfile.ExitCondition(
+                        AdvancedCurveProfile.ExitConditionType.WATER,
+                        300,
+                    ),
+                ),
+                AdvancedCurveProfile.Stage(
+                    name = "停泵闷蒸",
+                    action = AdvancedCurveProfile.StageAction.BLOOM,
+                    targetTenths = 0,
+                    exitType = AdvancedCurveProfile.ExitConditionType.TIME,
+                    exitValue = 15,
+                ),
+                AdvancedCurveProfile.Stage(
+                    name = "降压主萃",
+                    action = AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+                    targetTenths = 85,
+                    exitType = AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+                    exitValue = 25,
+                    secondaryExitCondition = AdvancedCurveProfile.ExitCondition(
+                        AdvancedCurveProfile.ExitConditionType.WEIGHT,
+                        2400,
+                    ),
+                ),
+                AdvancedCurveProfile.Stage(
+                    name = "收尾停机",
+                    action = AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+                    targetTenths = 60,
+                    exitType = AdvancedCurveProfile.ExitConditionType.WEIGHT,
+                    exitValue = 3600,
+                    secondaryExitCondition = AdvancedCurveProfile.ExitCondition(
+                        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER,
+                        20,
+                    ),
+                    safetyTimeoutSeconds = 40,
+                    safetyWaterMl = 70,
+                ),
+            ),
+            compensationHundredthsGram = -80,
+        )
+        val v4Doc = CustomCurveDocument(
+            id = CustomCurveDocument.newId(),
+            name = "Decent 压流混搭 v4",
+            temperatureC = 92,
+            targetHundredthsGram = advV4Profile.finalTargetWeightHundredthsGram,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+            stages = advV4Profile.legacySummaryStages(),
+            totalWaterLimitMl = advV4Profile.totalSafetyWaterBudgetMl,
+            configuration = null,
+            category = "中烘",
+            advancedProfile = advV4Profile,
+        )
+        val v4Payload = CurveShareCodec.encodePayload(v4Doc, includeUuid = true)
+        val v4RawBytes = java.util.Base64.getUrlDecoder().decode(v4Payload)
+        assertEquals(4, v4RawBytes[0].toInt() and 0xFF)
+        val decodedV4Kotlin = CurveShareCodec.decodePayload(v4Payload)
+        assertEquals(v4Doc.name, decodedV4Kotlin.name)
+        assertEquals(v4Doc.temperatureC, decodedV4Kotlin.temperatureC)
+        assertEquals(v4Doc.category, decodedV4Kotlin.category)
+        assertEquals(advV4Profile, decodedV4Kotlin.advancedProfile)
+
         val script = """
             const assert = require('assert');
             const codec = require(${org.json.JSONObject.quote(curveJs.absolutePath)});
             assert.strictEqual(codec.VERSION_V3, 3);
-            assert.strictEqual(codec.MAX_SUPPORTED_VERSION, 3);
+            assert.strictEqual(codec.VERSION_V4, 4);
+            assert.strictEqual(codec.MAX_SUPPORTED_VERSION, 4);
 
             const d1 = codec.decodePayload(${org.json.JSONObject.quote(v1Payload)});
             assert.strictEqual(d1.kind, 'curve');
@@ -520,11 +596,38 @@ class CurveShareCodecTest {
             assert.strictEqual(d3.stages[1].exitValue, 18);
             assert.strictEqual(d3.stages[2].action, 'pressure_follow');
             assert.strictEqual(d3.stages[4].exitValue, 4000);
+            // P2 bloom heading deduplication check
+            assert.strictEqual(codec.formatAdvancedStageHeading(d3.stages[1], 1), '02 · 停泵闷蒸');
 
             const d3b = codec.decodePayload(${org.json.JSONObject.quote(v3NoUuidPayload)});
             assert.strictEqual(d3b.category, null);
             assert.strictEqual(d3b.stages.length, 5);
-            console.log('WEB_V1_V2_V3_OK');
+
+            const d4 = codec.decodePayload(${org.json.JSONObject.quote(v4Payload)});
+            assert.strictEqual(d4.kind, 'advanced_curve');
+            assert.strictEqual(d4.version, 4);
+            assert.strictEqual(d4.schema, 4);
+            assert.strictEqual(d4.name, ${org.json.JSONObject.quote(v4Doc.name)});
+            assert.strictEqual(d4.category, '中烘');
+            assert.strictEqual(d4.temperatureC, 92);
+            assert.strictEqual(d4.compensationHundredthsGram, -80);
+            assert.strictEqual(d4.requiresScale, true);
+            assert.strictEqual(d4.finalTargetWeightHundredthsGram, 3600);
+            assert.strictEqual(d4.stages.length, 4);
+            assert.strictEqual(d4.stages[0].exitType, 'pressure_over');
+            assert.strictEqual(d4.stages[0].exitValue, 40);
+            assert.deepStrictEqual(d4.stages[0].secondaryExitCondition, { type: 'water', value: 300 });
+            assert.strictEqual(d4.stages[1].action, 'bloom');
+            assert.strictEqual(codec.formatAdvancedStageHeading(d4.stages[1], 1), '02 · 停泵闷蒸');
+            assert.strictEqual(d4.stages[2].exitType, 'flow_over');
+            assert.strictEqual(d4.stages[2].exitValue, 25);
+            assert.deepStrictEqual(d4.stages[2].secondaryExitCondition, { type: 'weight', value: 2400 });
+            assert.strictEqual(d4.stages[3].exitType, 'weight');
+            assert.strictEqual(d4.stages[3].exitValue, 3600);
+            assert.deepStrictEqual(d4.stages[3].secondaryExitCondition, { type: 'pressure_under', value: 20 });
+            assert.ok(codec.formatAdvancedExit(d4.stages[0]).includes('压力 ≥ 4 bar'));
+            assert.ok(codec.formatAdvancedExit(d4.stages[0]).includes('或 水量 30 ml'));
+            console.log('WEB_V1_V2_V3_V4_OK');
         """.trimIndent()
 
         val nodePath = listOf("/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", "node")
@@ -539,6 +642,6 @@ class CurveShareCodecTest {
         val output = process.inputStream.bufferedReader().readText()
         val exitCode = process.waitFor()
         assertEquals("Node verification of site/curve/curve.js failed:\n$output", 0, exitCode)
-        assertTrue(output.contains("WEB_V1_V2_V3_OK"))
+        assertTrue(output.contains("WEB_V1_V2_V3_V4_OK"))
     }
 }

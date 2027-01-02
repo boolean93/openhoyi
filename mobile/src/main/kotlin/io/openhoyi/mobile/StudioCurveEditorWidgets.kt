@@ -31,12 +31,23 @@ internal class StudioTrackSegmentsView<T>(
     private val style: TaskProductVisualStyle,
     private val items: List<Pair<T, String>>,
     private val tagPrefix: String? = null,
+    visualTrackHeightDp: Int = 38,
+    touchHeightDp: Int = 48,
 ) : FrameLayout(context) {
     private val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     private val trackRadius = if (style.studio) 999 else 10
     private val thumbRadius = if (style.studio) 999 else 8
-    private val vInset = style.dp(5) // 48dp touch height -> 38dp visual track
-    private val thumbPad = style.dp(3)
+    private val touchHeightPx = style.dp(touchHeightDp.coerceAtLeast(visualTrackHeightDp))
+    private val vInset = style.dp(((touchHeightDp - visualTrackHeightDp).coerceAtLeast(0)) / 2)
+    private val thumbPad = style.dp(if (visualTrackHeightDp <= 32) 2 else 3)
+    private val itemHorizontalPad = style.dp(if (items.size >= 5) 2 else 6)
+    private val itemVerticalPad = style.dp(if (visualTrackHeightDp <= 32) 4 else 8)
+    private val itemTextSp = when {
+        items.size >= 5 -> 11.5f
+        visualTrackHeightDp <= 32 -> 11.5f
+        items.size >= 4 -> 12f
+        else -> 12.5f
+    }
 
     private val trackFill = when {
         style.studio && dark -> 0xFF101012.toInt()
@@ -99,13 +110,13 @@ internal class StudioTrackSegmentsView<T>(
                 isFocusable = true
                 setSingleLine(true)
                 ellipsize = TextUtils.TruncateAt.END
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (items.size >= 4) 12f else 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, itemTextSp)
                 typeface = TaskTypography.face(context, 500)
-                minHeight = style.dp(48)
-                minimumHeight = style.dp(48)
-                minWidth = style.dp(44)
-                minimumWidth = style.dp(44)
-                OpticalTextCentering.centerPillButton(this, style.dp(6), style.dp(8), style.dp(6), style.dp(8))
+                minHeight = touchHeightPx
+                minimumHeight = touchHeightPx
+                minWidth = style.dp(if (items.size >= 5) 36 else 44)
+                minimumWidth = style.dp(if (items.size >= 5) 36 else 44)
+                OpticalTextCentering.centerPillButton(this, itemHorizontalPad, itemVerticalPad, itemHorizontalPad, itemVerticalPad)
                 setOnClickListener {
                     if (value in disabledItems || !this@StudioTrackSegmentsView.isEnabled) return@setOnClickListener
                     if (selectedIndex != idx) {
@@ -145,7 +156,7 @@ internal class StudioTrackSegmentsView<T>(
             tv.typeface = TaskTypography.face(context, if (isSelected) 700 else 500)
             tv.setTextColor(if (isSelected) selectedInk else unselectedInk)
             tv.alpha = if (isDisabled) 0.34f else 1f
-            OpticalTextCentering.centerPillButton(tv, style.dp(6), style.dp(8), style.dp(6), style.dp(8))
+            OpticalTextCentering.centerPillButton(tv, itemHorizontalPad, itemVerticalPad, itemHorizontalPad, itemVerticalPad)
             tv.accessibilityDelegate = object : View.AccessibilityDelegate() {
                 override fun onInitializeAccessibilityNodeInfo(
                     host: View,
