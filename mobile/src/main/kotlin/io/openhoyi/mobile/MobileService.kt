@@ -1,5 +1,6 @@
 package io.openhoyi.mobile
 
+import io.openhoyi.session.LumicurveScaleProtocolAdapter
 import io.openhoyi.session.ShotDispatchPermit
 import io.openhoyi.session.ShotRecoveryState
 import io.openhoyi.session.MachineRecoveryActivity
@@ -1678,6 +1679,15 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             scaleCapabilities = hub?.scaleCapabilities ?: snapshot.scaleCapabilities,
             scaleNonGramUnit = null,
         )
+        if (role == DeviceRole.BOOKOO && hub?.scaleProtocolId == LumicurveScaleProtocolAdapter.id) {
+            when {
+                state == DeviceState.UNSUPPORTED && prevScaleState != DeviceState.UNSUPPORTED ->
+                    event(ResourceMessage(R.string.scale_lumicurve_firmware_unsupported))
+                state == DeviceState.FAILED && prevScaleState != DeviceState.FAILED &&
+                    hub?.scaleFailureReason.orEmpty().startsWith("lumicurve non-basic mode") ->
+                    event(ResourceMessage(R.string.scale_lumicurve_basic_mode_required))
+            }
+        }
         if (role == DeviceRole.BOOKOO && state == DeviceState.READY) {
             val scaleTicket = hub?.scaleConnectionTicket
             if (prevScaleState != DeviceState.READY &&
@@ -2957,6 +2967,12 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         if(!automatic)autoConnect.pause(DeviceRole.COFFEE,false)
         return true
     }
+    fun scaleModeReady(address: String, protocolId: String?): Boolean {
+        if (protocolId != LumicurveScaleProtocolAdapter.id) return true
+        val current = hub ?: return false
+        return current.scaleModeReady(address)
+    }
+
     fun connectScale(address: String, protocolId: String) {
         if (io.openhoyi.session.ScaleSelectionPolicy.adapter(protocolId) == null) {
             event(ResourceMessage(R.string.scale_protocol_unsupported)); return
@@ -2976,6 +2992,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         manualDeviceUse()
         if (ShotGate.active(shotState)) { event(ResourceMessage(R.string.service_scale_shot_block)); return }
         val current = hub ?: return
+        if (protocolId == LumicurveScaleProtocolAdapter.id && !current.scaleModeReady(address)) {
+            event(ResourceMessage(R.string.scale_lumicurve_basic_mode_required)); return
+        }
         if (current.scaleConnectionBlocked) {
             event(ResourceMessage(R.string.scale_connection_close_uncertain), "scale.close_uncertain"); return
         }

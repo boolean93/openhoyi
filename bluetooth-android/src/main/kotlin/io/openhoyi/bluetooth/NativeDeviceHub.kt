@@ -132,6 +132,7 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
                         diagnostic("coffee.auto_reconnect.trigger=scale_ready")
                     scaleWasReady=state==DeviceState.READY
                     if(state in listOf(DeviceState.READY,DeviceState.FAILED,DeviceState.UNSUPPORTED))automaticScaleConnecting=false
+                    if(state==DeviceState.UNSUPPORTED)reconnect.disable()
                     if(state!=DeviceState.READY)standaloneTare.disconnected()
                     if(ownsScale(ticket,request) && state!=DeviceState.READY)
                         extraction.scaleDisconnected()
@@ -166,6 +167,9 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
     val scaleAddress:String? get()=scaleSlot.current?.owner?.device?.session?.let { it.address.takeIf { _->it.state==DeviceState.READY } }
     /** Display-only non-gram unit reported by the active scale (e.g. "oz"); never a control permit. */
     val scaleNonGramUnit:String? get()=scaleSlot.current?.owner?.device?.session?.scaleNonGramUnit
+    /** Bounded scale failure reason from the active/failed owner session, for localized host hints. */
+    val scaleFailureReason:String? get()=scaleSlot.current?.owner?.device?.session?.scaleFailureReason
+    fun scaleModeReady(address:String):Boolean=scanner.scaleModeReady(address,LumicurveScaleProtocolAdapter.id)
     val coffeeGeneration:Long get()=coffee.session.generation
     val coffeeFirmware:CoffeeFirmware? get()=coffee.session.observedFirmware
     val coffeeSettingsObservedAtMs:Long? get()=coffee.session.settingsObservedAtMs
@@ -247,6 +251,7 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
                         scanner.start(AutoConnectTiming.SCAN_MS,ScanCoordinator.Owner.AUTOMATIC,selection,
                             onDevice={ found ->
                                 if(found.address.equals(selection.address,true) && found.scaleProtocolId==selection.protocolId &&
+                                    found.scaleModeReady && scanner.scaleAutoConnectReady(found.address,selection.protocolId) &&
                                     !closed && foreground && request==scaleRequest && remembered==selection &&
                                     automaticAllowed(DeviceRole.BOOKOO) && DeviceConnectionGate.mayChangeScale(extraction.state) &&
                                     scaleSlot.current?.owner?.device?.session?.state in listOf(DeviceState.DISCONNECTED,DeviceState.FAILED)) {
@@ -296,6 +301,7 @@ class NativeDeviceHub(private val context:Context,rememberedScaleAddress:String?
         check(DeviceConnectionGate.mayChangeScale(extraction.state)){"unsettled extraction: scale connection change blocked"}
         require(android.bluetooth.BluetoothAdapter.checkBluetoothAddress(address)){"Invalid Bluetooth address"}
         val adapter=ScaleSelectionPolicy.adapter(protocolId) ?: throw IllegalArgumentException("Unknown scale protocol")
+        if(!explicit && protocolId==LumicurveScaleProtocolAdapter.id && !scanner.scaleAutoConnectReady(address,protocolId))return false
         val selection=ScaleSelection(address,protocolId)
         if(candidate==selection && scaleSlot.current?.owner?.device?.session?.state !in listOf(
                 null,DeviceState.DISCONNECTED,DeviceState.FAILED,DeviceState.UNSUPPORTED))return false

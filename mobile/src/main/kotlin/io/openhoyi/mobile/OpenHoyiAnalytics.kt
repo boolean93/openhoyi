@@ -233,6 +233,7 @@ internal object OpenHoyiAnalyticsPolicy {
             id.startsWith("difluid") -> "difluid"
             id.startsWith("timemore") -> "timemore"
             id.startsWith("acaia") -> "acaia"
+            id.startsWith("lumicurve") -> "mavo"
             else -> "other"
         }
     }
@@ -250,6 +251,7 @@ internal object OpenHoyiAnalyticsPolicy {
         "timemore-legacy-read-only" -> "timemore_legacy_read_only"
         "acaia-a-legacy" -> "acaia_a"
         "acaia-ap-legacy" -> "acaia_ap"
+        "lumicurve" -> "mavo_lumicurve"
         else -> "other"
     }
 

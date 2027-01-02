@@ -2,12 +2,15 @@ package io.openhoyi.mobile
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
 import io.openhoyi.protocol.ScaleCapabilities
 import io.openhoyi.protocol.ScaleEvidence
+import io.openhoyi.session.LumicurveScaleProtocolAdapter
 import io.openhoyi.session.ScaleSelectionPolicy
 import io.openhoyi.session.observationEvidence
 
@@ -16,6 +19,51 @@ internal data class ScaleCapabilityTag(
     val supported: Boolean,
     val caution: Boolean = false,
 )
+
+internal data class ScaleChipStyle(
+    val textColor: Int,
+    val fillColor: Int,
+    val strokeBorder: Boolean,
+)
+
+internal enum class ScaleQuickReconnectAction {
+    DIRECT_CONNECT,
+    OPEN_SCAN,
+}
+
+internal enum class ScaleCandidateTapAction {
+    CONNECT,
+    PROMPT_BASIC_MODE,
+    RESCAN,
+}
+
+internal object ScaleQuickReconnectPolicy {
+    fun actionFor(
+        protocolId: String,
+        serviceRunning: Boolean,
+        mockMode: Boolean,
+        scaleModeReady: Boolean,
+    ): ScaleQuickReconnectAction {
+        if (mockMode) return ScaleQuickReconnectAction.DIRECT_CONNECT
+        if (protocolId != LumicurveScaleProtocolAdapter.id) return ScaleQuickReconnectAction.DIRECT_CONNECT
+        return if (serviceRunning && scaleModeReady) {
+            ScaleQuickReconnectAction.DIRECT_CONNECT
+        } else {
+            ScaleQuickReconnectAction.OPEN_SCAN
+        }
+    }
+
+    fun candidateActionFor(
+        protocolId: String,
+        mockMode: Boolean,
+        advertisedModeReady: Boolean,
+        liveModeReady: Boolean,
+    ): ScaleCandidateTapAction {
+        if (mockMode || protocolId != LumicurveScaleProtocolAdapter.id) return ScaleCandidateTapAction.CONNECT
+        if (liveModeReady) return ScaleCandidateTapAction.CONNECT
+        return if (!advertisedModeReady) ScaleCandidateTapAction.PROMPT_BASIC_MODE else ScaleCandidateTapAction.RESCAN
+    }
+}
 
 /**
  * Pure capability presentation derived exclusively from [ScaleCapabilities] and [ScaleEvidence].
@@ -60,7 +108,11 @@ internal object ScaleCapabilityPresentation {
 
     fun tagsForProtocol(protocolId: String?): List<ScaleCapabilityTag> {
         val adapter = protocolId?.let(ScaleSelectionPolicy::adapter) ?: return emptyList()
-        return tagsFor(adapter.capabilities, adapter.observationEvidence)
+        val tags = tagsFor(adapter.capabilities, adapter.observationEvidence).toMutableList()
+        if (protocolId == LumicurveScaleProtocolAdapter.id) {
+            tags += ScaleCapabilityTag(R.string.scale_tag_basic_mode, supported = false, caution = true)
+        }
+        return tags
     }
 
     fun summaryLine(context: Context, tags: List<ScaleCapabilityTag>): String =
@@ -140,6 +192,37 @@ internal object ScaleCapabilityPresentation {
         }
     }
 
+    internal fun chipStyle(
+        studio: Boolean,
+        dark: Boolean,
+        tone: ScaleStatusTone,
+        ink: Int,
+        muted: Int,
+        selected: Int,
+        liveToneColor: Int,
+        cautionToneColor: Int,
+    ): ScaleChipStyle {
+        val textColor = when (tone) {
+            ScaleStatusTone.LIVE -> if (studio) ink else liveToneColor
+            ScaleStatusTone.CAUTION -> cautionToneColor
+            ScaleStatusTone.INACTIVE -> muted
+        }
+        val fillColor = when (tone) {
+            ScaleStatusTone.LIVE -> if (studio) {
+                if (dark) 0xFF26262A.toInt() else 0xFFEAEAE6.toInt()
+            } else {
+                wallpaperTint(liveToneColor, if (dark) 40 else 22)
+            }
+            ScaleStatusTone.CAUTION -> wallpaperTint(cautionToneColor, if (dark) 46 else 24)
+            ScaleStatusTone.INACTIVE -> if (studio) Color.TRANSPARENT else selected
+        }
+        return ScaleChipStyle(
+            textColor = textColor,
+            fillColor = fillColor,
+            strokeBorder = tone == ScaleStatusTone.INACTIVE && studio,
+        )
+    }
+
     fun buildChipStrip(
         context: Context,
         style: TaskProductVisualStyle,
@@ -157,24 +240,27 @@ internal object ScaleCapabilityPresentation {
                 item.supported -> ScaleStatusTone.LIVE
                 else -> ScaleStatusTone.INACTIVE
             }
-            val textColor = when (tone) {
-                ScaleStatusTone.LIVE -> ScaleStudioChrome.toneColor(style, ScaleStatusTone.LIVE)
-                ScaleStatusTone.CAUTION -> ScaleStudioChrome.toneColor(style, ScaleStatusTone.CAUTION)
-                ScaleStatusTone.INACTIVE -> style.muted
-            }
-            val fill = when (tone) {
-                ScaleStatusTone.LIVE -> wallpaperTint(textColor, if (dark) 40 else 22)
-                ScaleStatusTone.CAUTION -> wallpaperTint(textColor, if (dark) 46 else 24)
-                ScaleStatusTone.INACTIVE -> style.selected
-            }
+            val chipStyle = chipStyle(
+                studio = style.studio,
+                dark = dark,
+                tone = tone,
+                ink = style.ink,
+                muted = style.muted,
+                selected = style.selected,
+                liveToneColor = ScaleStudioChrome.toneColor(style, ScaleStatusTone.LIVE),
+                cautionToneColor = ScaleStudioChrome.toneColor(style, ScaleStatusTone.CAUTION),
+            )
             val chip = style.text(context.getString(item.labelRes), chipType).apply {
-                setTextColor(textColor)
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(style.dp(8), style.dp(3), style.dp(8), style.dp(3))
+                setTextColor(chipStyle.textColor)
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                maxLines = 1
+                minHeight = style.dp(22)
+                setPadding(style.dp(8), style.dp(2), style.dp(8), style.dp(2))
                 background = GradientDrawable().apply {
                     cornerRadius = style.dp(8).toFloat()
-                    setColor(fill)
-                    if (tone == ScaleStatusTone.INACTIVE) {
+                    setColor(chipStyle.fillColor)
+                    if (chipStyle.strokeBorder) {
                         setStroke(style.dp(1), style.border)
                     }
                 }
@@ -182,5 +268,30 @@ internal object ScaleCapabilityPresentation {
             container.addView(chip, ViewGroup.LayoutParams(-2, -2))
         }
         return container
+    }
+
+    fun buildModeHintRow(
+        context: Context,
+        style: TaskProductVisualStyle,
+        labelRes: Int,
+        viewTag: String? = null,
+    ): View {
+        val cautionColor = ScaleStudioChrome.toneColor(style, ScaleStatusTone.CAUTION)
+        val dotSize = style.dp(6)
+        val dot = View(context).apply {
+            background = ScaleStudioChrome.statusDotDrawable(style, ScaleStatusTone.CAUTION, 6)
+        }
+        val label = style.text(context.getString(labelRes), TaskProductVisualStyle.Type(12, 500, 17)).apply {
+            setTextColor(cautionColor)
+            includeFontPadding = false
+        }
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            if (viewTag != null) tag = viewTag
+            addView(dot, LinearLayout.LayoutParams(dotSize, dotSize).apply { marginEnd = style.dp(6) })
+            addView(label, LinearLayout.LayoutParams(-2, -2))
+        }
     }
 }

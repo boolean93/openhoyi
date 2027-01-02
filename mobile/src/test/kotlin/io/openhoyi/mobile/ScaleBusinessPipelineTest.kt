@@ -54,11 +54,23 @@ class ScaleBusinessPipelineTest {
             val write=adapter.writeEndpoint
             val common=write==notify
             val wnr=adapter.requiresWriteWithoutResponse
-            val characteristics=if(common)listOf(CharacteristicInfo(notify,true,wnr,true,false))
+            val characteristics=(if(common)listOf(CharacteristicInfo(notify,true,wnr,true,false))
                 else listOfNotNull(write?.let {CharacteristicInfo(it,!wnr,wnr,false,false)},
-                    CharacteristicInfo(notify,false,false,true,false))
+                    CharacteristicInfo(notify,false,false,true,false))) +
+                adapter.preSubscribeReadEndpoints.map {
+                    CharacteristicInfo(it,false,false,false,false,read=true)
+                }
             complete(OperationResult.Success(characteristics))
             if(driver.operations.last().third is GattOperation.RequestMtu) complete()
+            while(driver.operations.last().third is GattOperation.Read) {
+                val ep=(driver.operations.last().third as GattOperation.Read).endpoint
+                val bytes=when(ep) {
+                    LumicurveScaleProtocolAdapter.modelEndpoint -> "CK850".toByteArray(Charsets.US_ASCII)
+                    LumicurveScaleProtocolAdapter.firmwareEndpoint -> "053.24".toByteArray(Charsets.US_ASCII)
+                    else -> byteArrayOf()
+                }
+                complete(OperationResult.Success(readBytes=bytes))
+            }
             complete()
             val start=now
             for(command in adapter.initializationCommands) {
@@ -82,6 +94,10 @@ class ScaleBusinessPipelineTest {
             AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter -> {
                 f.notify(hex("EFDD08035A02055A"));f.notify(hex("EFDD0C08053930000002004335"))
             }
+            LumicurveScaleProtocolAdapter -> {
+                // 16-byte FFF3 basic-mode gram frame: cmd=01 len=0E status=0000 sec=000C weight=106 (10.6g -> 1060)
+                f.notify(hex("010E00000C006A000000000000000000"))
+            }
             else -> error("Uncovered fixture ${adapter.id}")
         }
         assertEquals(DeviceState.READY,f.session.state)
@@ -94,7 +110,8 @@ class ScaleBusinessPipelineTest {
             FelicitaScaleProtocolAdapter,FelicitaReadOnlyScaleProtocolAdapter,
             DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter,
             TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,TimemoreEspScaleProtocolAdapter,
-            AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter)
+            AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter,
+            LumicurveScaleProtocolAdapter)
         for(adapter in adapters) {
             val f=read(adapter);val observation=f.read();val snapshot=f.snapshot
             assertSame(observation,ScaleBusinessReading.live(observation,snapshot.scaleState,f.now))
@@ -177,6 +194,7 @@ class ScaleBusinessPipelineTest {
             TimemoreLegacyReadOnlyScaleProtocolAdapter,
             AcaiaLegacyScaleProtocolAdapter,
             AcaiaPearlScaleProtocolAdapter,
+            LumicurveScaleProtocolAdapter,
         )
         for (adapter in adapters) {
             val f = read(adapter)

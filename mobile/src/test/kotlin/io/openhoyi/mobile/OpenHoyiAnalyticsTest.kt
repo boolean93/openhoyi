@@ -206,7 +206,26 @@ class OpenHoyiAnalyticsTest {
         assertEquals("difluid", OpenHoyiAnalyticsPolicy.normalizeScaleBrandFamily("difluid-ee-legacy"))
         assertEquals("timemore", OpenHoyiAnalyticsPolicy.normalizeScaleBrandFamily("timemore-esp"))
         assertEquals("acaia", OpenHoyiAnalyticsPolicy.normalizeScaleBrandFamily("acaia-ap-legacy"))
+        assertEquals("mavo", OpenHoyiAnalyticsPolicy.normalizeScaleBrandFamily("lumicurve"))
+        assertEquals("mavo_lumicurve", OpenHoyiAnalyticsPolicy.normalizeScaleModel("lumicurve"))
         assertEquals("other", OpenHoyiAnalyticsPolicy.normalizeScaleBrandFamily("unknown-scale"))
+
+        val sink = RecordingSink()
+        val analytics = buildAnalytics(env = enabledEnv(), sink = sink)
+        analytics.trackScaleConnected(
+            protocolId = io.openhoyi.session.LumicurveScaleProtocolAdapter.id,
+            capabilities = io.openhoyi.session.LumicurveScaleProtocolAdapter.capabilities,
+            isAutoReconnect = true,
+        )
+        assertEquals(
+            mapOf(
+                "brand_family" to "mavo",
+                "model" to "mavo_lumicurve",
+                "capability_tier" to "stop_by_weight",
+                "is_auto_reconnect" to true,
+            ),
+            sink.events.single().properties,
+        )
 
         assertEquals(
             "stop_by_weight",

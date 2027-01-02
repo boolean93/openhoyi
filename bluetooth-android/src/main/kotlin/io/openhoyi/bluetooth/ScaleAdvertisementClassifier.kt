@@ -1,5 +1,6 @@
 package io.openhoyi.bluetooth
 
+import io.openhoyi.protocol.LumicurveCodec
 import io.openhoyi.session.*
 import java.util.Locale
 
@@ -14,8 +15,9 @@ object ScaleAdvertisementClassifier {
         localName:String?,
         serviceUuids:Collection<String> = emptyList(),
         timemoreManufacturerData:ByteArray? = null,
+        address:String? = null,
     ):String {
-        fun supported(name:String?)=name!=null && (name.contains("HOYI",true) || protocolId(name)!=null)
+        fun supported(name:String?)=name!=null && (name.contains("HOYI",true) || protocolId(name,address=address)!=null)
         val liveLocal=localName?.takeIf { it.isNotBlank() }
         if(liveLocal!=null && !liveLocal.contains("HOYI",true) &&
             timemoreManufacturerProtocolId(serviceUuids,timemoreManufacturerData)!=null)return liveLocal
@@ -31,6 +33,7 @@ object ScaleAdvertisementClassifier {
         name:String,
         serviceUuids:Collection<String> = emptyList(),
         timemoreManufacturerData:ByteArray? = null,
+        address:String? = null,
     ):String? {
         val normalized=name.lowercase(Locale.ROOT).replace(Regex("[-_\\s]+")," ").trim()
         if(normalized.isEmpty() || name.contains("HOYI",ignoreCase=true))return null
@@ -42,6 +45,7 @@ object ScaleAdvertisementClassifier {
             listOf("PROCHBT","ACAIA").any {name.contains(it,ignoreCase=true)}->AcaiaLegacyScaleProtocolAdapter.id
             name.contains("Mb Ti",ignoreCase=true)->DiFluidTiScaleProtocolAdapter.id
             name.contains("Microbalance",ignoreCase=true) || name.contains("difluid",ignoreCase=true)->DiFluidScaleProtocolAdapter.id
+            if(address!=null) LumicurveCodec.nameMatchesPeripheral(name,address) else LumicurveCodec.isCandidateName(name) -> LumicurveScaleProtocolAdapter.id
             else -> timemoreManufacturerProtocolId(serviceUuids,timemoreManufacturerData) ?: when {
                 // Names are hints only; exact endpoints and gram readback remain mandatory.
                 Regex("(?:timemore )?(?:dot|tes017)(?: [a-z0-9]+)?").matches(normalized)->TimemoreDotScaleProtocolAdapter.id
@@ -62,6 +66,7 @@ object ScaleAdvertisementClassifier {
         timemoreManufacturerData:ByteArray?,
         matchedProtocolId:String?,
     ):String? {
+        if(matchedProtocolId==LumicurveScaleProtocolAdapter.id)return null
         val hasFff0=serviceUuids.any { it.equals(TIMEMORE_SERVICE_UUID,ignoreCase=true) }
         val timemoreHint=hasFff0 || matchedProtocolId?.startsWith("timemore-")==true ||
             listOfNotNull(deviceName,localName).any { n ->

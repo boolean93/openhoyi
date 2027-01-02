@@ -11,6 +11,37 @@ import android.os.SystemClock
 import io.openhoyi.session.*
 import java.util.UUID
 
+internal const val GATT_MTU_TIMEOUT_MS = 1_500L
+/** Strictly below GattQueue's 2500ms optional-read timeout so stalled reads fail locally instead of killing the link. */
+internal const val GATT_READ_TIMEOUT_MS = 1_500L
+
+/** Single-slot driver timeout guard shared by bounded GATT operations (RequestMtu, Read). */
+internal class GattOperationWatchdog(
+    private val schedule: (Long, Runnable) -> Unit,
+    private val cancel: (Runnable) -> Unit,
+) {
+    private var active: Runnable? = null
+
+    fun arm(timeoutMs: Long, onTimeout: () -> Unit) {
+        disarm()
+        var task: Runnable? = null
+        val runnable = Runnable {
+            if (active === task) {
+                active = null
+                onTimeout()
+            }
+        }
+        task = runnable
+        active = runnable
+        schedule(timeoutMs, runnable)
+    }
+
+    fun disarm() {
+        active?.let(cancel)
+        active = null
+    }
+}
+
 /** One instance per device. Uses the main looper as the session owner, never an Activity reference. */
 class AndroidGattDriver(context:Context, private val events:Events, private val trace:(WireTrace)->Unit={}):GattDriver {
     interface Events {
@@ -20,6 +51,10 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
     }
     private val context=context.applicationContext
     private val handler=Handler(Looper.getMainLooper())
+    private val watchdog=GattOperationWatchdog(
+        schedule={ delayMs, task -> handler.postDelayed(task, delayMs) },
+        cancel={ task -> handler.removeCallbacks(task) },
+    )
     private var gatt:BluetoothGatt?=null
     private var generation=0L
     private data class Pending(val token:Long,val op:GattOperation,val startedAtMs:Long)
@@ -33,14 +68,24 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
         gatt?.services?.singleOrNull { it.uuid == UUID.fromString(ep.service) }
             ?.characteristics?.singleOrNull { it.uuid == UUID.fromString(ep.characteristic) }
     private fun record(kind:String,gen:Long,token:Long?=null,op:GattOperation?=null,detail:String?=null) {
-        val ep=when(op){is GattOperation.Write->op.endpoint;is GattOperation.Subscribe->op.endpoint;else->null}
-        val operation=when(op){is GattOperation.Connect->"connect";GattOperation.Discover->"discover";is GattOperation.RequestMtu->"mtu";is GattOperation.Subscribe->"subscribe";is GattOperation.Write->"write";null->null}
+        val ep=when(op){is GattOperation.Write->op.endpoint;is GattOperation.Subscribe->op.endpoint;is GattOperation.Read->op.endpoint;else->null}
+        val operation=when(op){is GattOperation.Connect->"connect";GattOperation.Discover->"discover";is GattOperation.RequestMtu->"mtu";is GattOperation.Subscribe->"subscribe";is GattOperation.Read->"read";is GattOperation.Write->"write";null->null}
         val description=listOfNotNull(operation,detail).joinToString(" ").ifEmpty { null }
         emitWireTrace(trace,wireTrace(kind,gen,token,ep,(op as? GattOperation.Write)?.bytes,description))
     }
     private fun notification(gen:Long,ep:Endpoint,bytes:ByteArray,capturedAtMs:Long) {
         emitWireTrace(trace,wireTrace("notification",gen,endpoint=ep,bytes=bytes))
         events.notification(gen,ep,bytes,capturedAtMs)
+    }
+    private fun armBoundedTimeout(generation:Long,token:Long,operation:GattOperation,timeoutMs:Long,reason:String) {
+        watchdog.arm(timeoutMs) {
+            val p=pending
+            if(gatt!=null && this.generation==generation && p?.token==token && p.op===operation) {
+                pending=null
+                record("completed",generation,p.token,p.op,"status=-1 timeout elapsedMs=${(SystemClock.elapsedRealtime()-p.startedAtMs).coerceAtLeast(0)}")
+                events.complete(generation,p.token,OperationResult.Failed(reason))
+            }
+        }
     }
     override fun execute(generation:Long,token:Long,operation:GattOperation):Boolean {
         owner();record("request",generation,token,operation)
@@ -64,17 +109,18 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
                     }
                 }
                 GattOperation.Discover -> gatt!!.discoverServices()
+                is GattOperation.Read -> {
+                    val ch=characteristic(operation.endpoint)
+                    val ok=ch!=null && gatt!!.readCharacteristic(ch)
+                    if(ok) {
+                        armBoundedTimeout(generation,token,operation,GATT_READ_TIMEOUT_MS,"GATT read timeout")
+                    }
+                    ok
+                }
                 is GattOperation.RequestMtu -> {
                     val ok=gatt!!.requestMtu(operation.mtu)
                     if(ok) {
-                        handler.postDelayed({
-                            val p=pending
-                            if(gatt!=null && this.generation==generation && p?.token==token && p.op===operation) {
-                                pending=null
-                                record("completed",generation,p.token,p.op,"status=-1 timeout elapsedMs=${(SystemClock.elapsedRealtime()-p.startedAtMs).coerceAtLeast(0)}")
-                                events.complete(generation,p.token,OperationResult.Failed("MTU request timeout"))
-                            }
-                        },1500)
+                        armBoundedTimeout(generation,token,operation,GATT_MTU_TIMEOUT_MS,"MTU request timeout")
                     }
                     ok
                 }
@@ -101,13 +147,14 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
                 }
             }
         }catch(_:SecurityException){false}catch(_:IllegalArgumentException){false}
-        if(!accepted)pending=null
+        if(!accepted){watchdog.disarm();pending=null}
         record(if(accepted)"accepted" else "rejected",generation,token,operation)
         return accepted
     }
     override fun close(generation:Long) {
         owner();if(this.generation!=generation)return
         record("close",generation,pending?.token,pending?.op)
+        watchdog.disarm()
         val old=gatt;gatt=null;pending=null;negotiatedMtu=23
         try {if(allowed())old?.disconnect()} catch(_:SecurityException) {} finally {old?.close()}
     }
@@ -119,12 +166,13 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
     private fun callback(gen:Long)=object:BluetoothGattCallback() {
         private fun dispatch(g:BluetoothGatt,block:()->Unit){handler.post {if(g===gatt&&gen==generation)block()}}
         private fun finish(status:Int,extra:List<CharacteristicInfo> = emptyList()) {
-            val p=pending?:return;pending=null
+            val p=pending?:return;pending=null;watchdog.disarm()
             record("completed",gen,p.token,p.op,"status=$status elapsedMs=${(SystemClock.elapsedRealtime()-p.startedAtMs).coerceAtLeast(0)}")
             events.complete(gen,p.token,GattCallbackResult.fromStatus(p.op,status,extra))
         }
         override fun onConnectionStateChange(g:BluetoothGatt,status:Int,newState:Int)=dispatch(g){
             if(status!=BluetoothGatt.GATT_SUCCESS||newState==BluetoothProfile.STATE_DISCONNECTED){
+                watchdog.disarm()
                 record("disconnected",gen,pending?.token,pending?.op,"status=$status newState=$newState")
                 events.disconnected(gen,"GATT disconnected: $status")
             }
@@ -134,7 +182,7 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
             if(pending?.op!=GattOperation.Discover)return@dispatch
             val info=if(status==0)g.services.flatMap { s->s.characteristics.map { c->
                 val p=c.properties
-                CharacteristicInfo(endpoint(c),p and BluetoothGattCharacteristic.PROPERTY_WRITE!=0,p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0,p and BluetoothGattCharacteristic.PROPERTY_NOTIFY!=0,p and BluetoothGattCharacteristic.PROPERTY_INDICATE!=0)
+                CharacteristicInfo(endpoint(c),p and BluetoothGattCharacteristic.PROPERTY_WRITE!=0,p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0,p and BluetoothGattCharacteristic.PROPERTY_NOTIFY!=0,p and BluetoothGattCharacteristic.PROPERTY_INDICATE!=0,p and BluetoothGattCharacteristic.PROPERTY_READ!=0)
             }}else emptyList()
             if(status==0) {
                 val summary=g.services.flatMap { s ->
@@ -158,6 +206,26 @@ class AndroidGattDriver(context:Context, private val events:Events, private val 
         override fun onCharacteristicWrite(g:BluetoothGatt,ch:BluetoothGattCharacteristic,status:Int)=dispatch(g){
             val op=pending?.op as? GattOperation.Write?:return@dispatch
             if(endpoint(ch)==op.endpoint)finish(status)
+        }
+        private fun completeRead(ch:BluetoothGattCharacteristic,status:Int,bytes:ByteArray?) {
+            val p=pending?:return
+            val op=p.op as? GattOperation.Read?:return
+            if(endpoint(ch)!=op.endpoint)return
+            pending=null;watchdog.disarm()
+            record("completed",gen,p.token,p.op,"status=$status elapsedMs=${(SystemClock.elapsedRealtime()-p.startedAtMs).coerceAtLeast(0)}")
+            val result=if(status==BluetoothGatt.GATT_SUCCESS&&bytes!=null)OperationResult.Success(readBytes=bytes)
+                else OperationResult.Failed("GATT read status $status")
+            events.complete(gen,p.token,result)
+        }
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicRead(g:BluetoothGatt,ch:BluetoothGattCharacteristic,status:Int) {
+            if(Build.VERSION.SDK_INT>=33)return
+            val bytes=ch.value?.copyOf()
+            dispatch(g){completeRead(ch,status,bytes)}
+        }
+        override fun onCharacteristicRead(g:BluetoothGatt,ch:BluetoothGattCharacteristic,value:ByteArray,status:Int) {
+            val bytes=value.copyOf()
+            dispatch(g){completeRead(ch,status,bytes)}
         }
         @Suppress("DEPRECATION")
         override fun onCharacteristicChanged(g:BluetoothGatt,ch:BluetoothGattCharacteristic){

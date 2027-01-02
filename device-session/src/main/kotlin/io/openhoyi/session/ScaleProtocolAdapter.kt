@@ -4,12 +4,20 @@ import io.openhoyi.protocol.*
 
 data class ScaleHeartbeat(val command:EncodedCommand,val intervalMs:Long)
 
+sealed interface ScaleIdentityResult {
+    data object Supported:ScaleIdentityResult
+    data class TransientFailure(val reason:String):ScaleIdentityResult
+    data class Unsupported(val reason:String):ScaleIdentityResult
+}
+
 sealed interface ScaleProtocolEvent {
     data object ReadingInvalidated:ScaleProtocolEvent
     data object FrameBoundaryResynchronized:ScaleProtocolEvent
     data object UnitConfirmed:ScaleProtocolEvent
     data class NonGramUnit(val unitLabel:String):ScaleProtocolEvent
     data class TareAcknowledgement(val success:Boolean):ScaleProtocolEvent
+    /** Protocol evidence requires immediate release instead of waiting out SYNCHRONIZING. */
+    data class SessionRejected(val reason:String):ScaleProtocolEvent
 }
 
 /** Expected evidence is derived at the call site, not delegated with another adapter's properties. */
@@ -40,6 +48,8 @@ interface ScaleProtocolAdapter {
     /** Optional serialized revival sequence sent on a heartbeat tick if READY weight stream stalls. */
     val streamRevivalCommands:List<EncodedCommand> get()=emptyList()
     val requiresWriteWithoutResponse:Boolean get()=false
+    /** Require GATT PROPERTY_WRITE (WRITE_TYPE_DEFAULT with-response) at discovery time. */
+    val requiresWriteWithResponse:Boolean get()=false
     /** Prefer WRITE_TYPE_NO_RESPONSE when advertised by the write characteristic, falling back to with-response otherwise. */
     val preferWriteWithoutResponse:Boolean get()=false
     /** Best-effort BLE MTU negotiation before subscription; failure or timeout never blocks subscription. */
@@ -53,6 +63,12 @@ interface ScaleProtocolAdapter {
     val requiresTareAcknowledgement:Boolean get()=false
     /** Explicit documented subscription-only transport; never permits a characteristic write. */
     val readOnlyTransport:Boolean get()=false
+    /** GATT characteristics that must be read and approved by verifyIdentity after discovery and before subscription. */
+    val preSubscribeReadEndpoints:List<Endpoint> get()=emptyList()
+    /** Optional one-shot battery endpoint read after identity approval; read failure never blocks subscription. */
+    val batteryReadEndpoint:Endpoint? get()=null
+    /** Verify identity read values before notification subscription; distinguish permanent incompatibility from transient read issues. */
+    fun verifyIdentity(values:Map<Endpoint,ByteArray>,characteristics:List<CharacteristicInfo>):ScaleIdentityResult=ScaleIdentityResult.Supported
     fun decode(bytes:ByteArray,receivedAtMs:Long):DecodeResult<ScaleObservation>
     fun permitsWrite(operation:GattOperation.Write):Boolean
 }
@@ -84,7 +100,7 @@ object ScaleProtocolRegistry {
     val connectable:List<ScaleProtocolAdapter> = listOf(BookooScaleProtocolAdapter,BookooUltraLegacyScaleProtocolAdapter,
         FelicitaScaleProtocolAdapter,TimemoreDotScaleProtocolAdapter,TimemoreBasicLinkScaleProtocolAdapter,
         TimemoreEspScaleProtocolAdapter,AcaiaLegacyScaleProtocolAdapter,AcaiaPearlScaleProtocolAdapter,
-        DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter)
+        DiFluidScaleProtocolAdapter,DiFluidTiScaleProtocolAdapter,LumicurveScaleProtocolAdapter)
     val offlineCandidates:List<ScaleProtocolAdapter> = LegacyScaleFamily.entries.map(::OfflineScaleProtocolAdapter)
     val readOnlyCandidates:List<ScaleProtocolAdapter> = listOf(FelicitaReadOnlyScaleProtocolAdapter,TimemoreLegacyReadOnlyScaleProtocolAdapter)
 }

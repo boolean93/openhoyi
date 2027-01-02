@@ -79,6 +79,7 @@ internal object DeviceHubRouting {
         "acaia-a-legacy" -> "Acaia"
         "difluid-ee-legacy" -> "DiFluid"
         "difluid-dd-legacy" -> "DiFluid Ti"
+        "lumicurve" -> "MAVO Lumicurve"
         null, "" -> null
         else -> protocolId
     }

@@ -325,13 +325,35 @@ class ProductPagesTest(unittest.TestCase):
 
     def test_scale_copy_names_models_and_verification(self):
         compatibility = self.section("compatibility")
-        for text in ("BOOKOO", "Felicita", "TIMEMORE", "Acaia", "DiFluid",
+        for text in ("BOOKOO", "Felicita", "TIMEMORE", "Acaia", "DiFluid", "MAVO",
                      "指定的型号与协议", "非品牌全系列", "独立秤工具"):
             self.assertIn(text, compatibility)
         self.assertNotIn("待验证", compatibility)
         self.assertNotIn("待实机验证", compatibility)
         self.assertNotIn("全品牌兼容", self.html)
         self.assertNotIn("全系列均兼容", self.html)
+        # Desktop base .brand-strip must be 3x2 grid.
+        base_brand_strip = re.search(r"\n\.brand-strip\s*\{([^}]*)\}", self.css)
+        self.assertIsNotNone(base_brand_strip)
+        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr));", base_brand_strip.group(1))
+        # <=760px mobile breakpoint must use 2x3 symmetric grid without last-child span.
+        mq_760 = re.search(r"@media\s*\(max-width:\s*760px\)\s*\{(.*?)\n\}\n\n@media", self.css, re.S)
+        self.assertIsNotNone(mq_760)
+        mq_760_brand_strip = re.search(r"\.brand-strip\s*\{([^}]*)\}", mq_760.group(1))
+        self.assertIsNotNone(mq_760_brand_strip)
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", mq_760_brand_strip.group(1))
+        # <=480px narrow mobile breakpoint must NOT override .brand-strip to 1fr,
+        # and must stack .brand-strip li vertically to prevent horizontal cramping.
+        mq_480 = re.search(r"@media\s*\(max-width:\s*480px\)\s*\{(.*?)\n\}\n\n@media", self.css, re.S)
+        self.assertIsNotNone(mq_480)
+        self.assertIsNone(re.search(r"\.brand-strip\s*\{[^}]*grid-template-columns\s*:\s*1fr", mq_480.group(1)))
+        self.assertIsNone(re.search(r",\s*\.brand-strip\s*\{[^}]*grid-template-columns\s*:\s*1fr", mq_480.group(1)))
+        mq_480_li = re.search(r"\.brand-strip\s+li\s*\{([^}]*)\}", mq_480.group(1))
+        self.assertIsNotNone(mq_480_li)
+        self.assertIn("flex-direction: column;", mq_480_li.group(1))
+        self.assertIn("align-items: flex-start;", mq_480_li.group(1))
+        self.assertIn("gap: 3px;", mq_480_li.group(1))
+        self.assertNotIn(".brand-strip li:last-child", self.css)
 
     def test_compatibility_table_keeps_all_rows_and_statuses(self):
         compatibility = self.section("compatibility")
@@ -340,7 +362,7 @@ class ProductPagesTest(unittest.TestCase):
                      "支持 1.1.3 至 1.1.6 固件控制，其余固件版本默认以只读模式查看",
                      "请以所下载版本的实际表现为准"):
             self.assertIn(text, compatibility)
-        self.assertEqual(compatibility.count('<th scope="row">'), 9)
+        self.assertEqual(compatibility.count('<th scope="row">'), 10)
         rows = {
             "BOOKOO，标准蓝牙协议": "重量、设备流速、电量、手动/自动去皮、按重停机",
             "Felicita，指定 ASCII 协议": "克单位重量、电量（社区经验估算）、手动/自动去皮、按重停机（协议支持；旧只读绑定支持 App 软件去皮、按重停机与电量估算，重新扫描选择可切回硬件去皮）",
@@ -351,6 +373,7 @@ class ProductPagesTest(unittest.TestCase):
             "Acaia A，PROCHBT / ACAIA": "克单位重量、电量、手动/自动去皮、按重停机（协议支持）",
             "Acaia AP，LUNAR / PEARL / PYXIS": "克单位重量、电量、手动/自动去皮、按重停机（协议支持）",
             "DiFluid，Microbalance / difluid / Mb Ti": "克单位重量、电量、手动/自动去皮、按重停机（协议支持；最低固件 V300 / V010）",
+            "MAVO 光曲 Lumicurve，CK850 / CK850_EN / CK850_JP": "克单位重量、手动/自动去皮、按重停机（社区协议 · 待真机实测确认；仅限基础称重模式，暂不支持电量显示，最低固件 CK850 053.24 / EN 011.09 / JP 012.10）",
         }
         for model, capability in rows.items():
             self.assertIn(model, compatibility)

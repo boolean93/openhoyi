@@ -315,6 +315,7 @@ class ExtractionStopActiveFlowResendTest {
                     )
                     is GattOperation.RequestMtu -> session.onComplete(generation, token, OperationResult.Success())
                     is GattOperation.Subscribe -> session.onComplete(generation, token, OperationResult.Success())
+                    is GattOperation.Read -> session.onComplete(generation, token, OperationResult.Success())
                     is GattOperation.Write -> {
                         writes += operation
                         session.onComplete(generation, token, OperationResult.Success())

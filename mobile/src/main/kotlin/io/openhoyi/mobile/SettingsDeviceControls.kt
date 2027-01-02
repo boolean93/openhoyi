@@ -501,7 +501,12 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
             (scanCompletedEmpty || scanFailed || localError != null ||
                 coffeeKind == CoffeeConnectionGuidance.CoffeeActionKind.REENTER_PASSWORD)
         troubleshootCard.visibility = if (showTroubleshoot) View.VISIBLE else View.GONE
-        val key=values.toString()+allowed()+currentScan+snapshot?.nearbyScanGeneration
+        fun candidateModeReady(candidate: io.openhoyi.bluetooth.DiscoveredDevice): Boolean {
+            if (candidate.candidateRole != DeviceRole.BOOKOO ||
+                candidate.scaleProtocolId != io.openhoyi.session.LumicurveScaleProtocolAdapter.id) return true
+            return service?.scaleModeReady(candidate.address, candidate.scaleProtocolId) ?: candidate.scaleModeReady
+        }
+        val key=values.map { "${it.address}:${it.candidateRole}:${it.scaleProtocolId}:${it.scaleModeReady}:${candidateModeReady(it)}" }.toString()+allowed()+currentScan+snapshot?.nearbyScanGeneration
         if(key==rendered)return
         rendered=key;candidates.removeAllViews()
         var renderedRole: DeviceRole? = null
@@ -520,10 +525,15 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
                 if (tablet) setPaddingRelative(style.dp(16), 0, 0, 0)
             }
             style.add(words,style.text(candidate.advertisedName,TaskProductVisualStyle.body))
+            val brand = if (candidate.candidateRole == DeviceRole.BOOKOO) {
+                DeviceHubRouting.scaleProtocolDisplayName(candidate.scaleProtocolId)
+            } else null
             val identity = if (tablet) host.getString(R.string.settings_device_address_suffix,
                 candidate.address.filter(Char::isLetterOrDigit).takeLast(4)) else candidate.address
-            if (!tablet || candidate.candidateRole == DeviceRole.COFFEE)
-                style.add(words,style.text(identity,TaskProductVisualStyle.auxiliary,secondary=true),4)
+            val subtitle = if (brand != null) "$brand · ${candidate.address}" else identity
+            if (!tablet || candidate.candidateRole == DeviceRole.COFFEE || brand != null)
+                style.add(words,style.text(subtitle,TaskProductVisualStyle.auxiliary,secondary=true),4)
+            val modeReady = candidateModeReady(candidate)
             if (candidate.candidateRole == DeviceRole.BOOKOO) {
                 val tags = ScaleCapabilityPresentation.tagsForProtocol(candidate.scaleProtocolId)
                 if (tags.isNotEmpty()) {
@@ -538,10 +548,23 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
                         6,
                     )
                 }
+                if (!modeReady) {
+                    style.add(
+                        words,
+                        ScaleCapabilityPresentation.buildModeHintRow(
+                            host,
+                            style,
+                            R.string.scale_lumicurve_switch_basic_hint,
+                            "settings/devices/candidate/${candidate.address}/mode-hint",
+                        ),
+                        6,
+                    )
+                }
             }
             val candidateScan = snapshot?.nearbyScanOwner
             val connect=HoyiUi.button(host,LinearLayout(host),host.getString(R.string.home_connect)) {
                 if(!connectedActionAllowed()){error(host.getString(R.string.scale_active_guard));return@button}
+                if(!modeReady){error(host.getString(R.string.scale_lumicurve_basic_mode_required));return@button}
                 if(tablet && !canSubmitCandidate(candidate.candidateRole, candidate.address, candidateScan)) {
                     rendered="";render(owner);return@button
                 }
@@ -556,7 +579,7 @@ internal class SettingsDeviceControls(private val host:MainActivity, private val
                         showPassword(candidate.address, candidateScan)
                     }
                 }
-            }.apply {visual.action(this,outline=true);isEnabled=connectedActionAllowed();tag="product/devices/candidate/${candidate.address}/connect"}
+            }.apply {visual.action(this,outline=true);isEnabled=connectedActionAllowed() && modeReady;tag="product/devices/candidate/${candidate.address}/connect"}
             (connect.parent as android.view.ViewGroup).removeView(connect)
             val actions=if (tablet) style.row() else style.column()
             if (tablet && candidate.candidateRole == DeviceRole.COFFEE && !BuildConfig.MOCK_MODE) {

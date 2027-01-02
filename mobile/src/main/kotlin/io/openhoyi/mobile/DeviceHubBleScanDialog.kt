@@ -225,7 +225,12 @@ internal class DeviceHubBleScanDialog(
                 localError != null)
         troubleshootCard.visibility = if (showTroubleshoot) View.VISIBLE else View.GONE
 
-        val key = "${candidates.map { "${it.address}:${it.candidateRole}:${it.scaleProtocolId}" }}|$allowed|${snapshot?.coffeeState}|${snapshot?.scaleState}|${service?.readyNearbyAddress(DeviceRole.COFFEE)}|${service?.readyNearbyAddress(DeviceRole.BOOKOO)}"
+        fun candidateModeReady(candidate: io.openhoyi.bluetooth.DiscoveredDevice): Boolean {
+            if (candidate.candidateRole != DeviceRole.BOOKOO ||
+                candidate.scaleProtocolId != io.openhoyi.session.LumicurveScaleProtocolAdapter.id) return true
+            return service?.scaleModeReady(candidate.address, candidate.scaleProtocolId) ?: candidate.scaleModeReady
+        }
+        val key = "${candidates.map { "${it.address}:${it.candidateRole}:${it.scaleProtocolId}:${it.scaleModeReady}:${candidateModeReady(it)}" }}|$allowed|${snapshot?.coffeeState}|${snapshot?.scaleState}|${service?.readyNearbyAddress(DeviceRole.COFFEE)}|${service?.readyNearbyAddress(DeviceRole.BOOKOO)}"
         if (key == renderedKey) return
         renderedKey = key
 
@@ -260,10 +265,13 @@ internal class DeviceHubBleScanDialog(
             }
             val words = style.column()
             style.add(words, style.text(candidate.advertisedName, TaskProductVisualStyle.body))
-            val roleName = host.getString(
-                if (candidate.candidateRole == DeviceRole.COFFEE) R.string.home_coffee else R.string.scale_title,
-            )
-            val meta = "$roleName · ${candidate.address}"
+            val subtitleLabel = if (candidate.candidateRole == DeviceRole.COFFEE) {
+                host.getString(R.string.home_coffee)
+            } else {
+                DeviceHubRouting.scaleProtocolDisplayName(candidate.scaleProtocolId)
+                    ?: host.getString(R.string.scale_title)
+            }
+            val meta = "$subtitleLabel · ${candidate.address}"
             style.add(
                 words,
                 style.text(meta, TaskProductVisualStyle.auxiliary, secondary = true).apply {
@@ -271,17 +279,30 @@ internal class DeviceHubBleScanDialog(
                 },
                 2,
             )
+            val modeReady = candidateModeReady(candidate)
             if (candidate.candidateRole == DeviceRole.BOOKOO) {
                 val tags = ScaleCapabilityPresentation.tagsForProtocol(candidate.scaleProtocolId)
                 if (tags.isNotEmpty()) {
                     style.add(words, ScaleCapabilityPresentation.buildChipStrip(host, style, tags), 6)
+                }
+                if (!modeReady) {
+                    style.add(
+                        words,
+                        ScaleCapabilityPresentation.buildModeHintRow(
+                            host,
+                            style,
+                            R.string.scale_lumicurve_switch_basic_hint,
+                            "device-hub/scan-dialog/candidate/${candidate.address}/mode-hint",
+                        ),
+                        6,
+                    )
                 }
             }
             val actions = SettingsWrappingActions(host, style.dp(DeviceHubV3Policy.ACTION_GROUP_GAP_DP))
             val rememberedCoffee = host.getSharedPreferences(DeviceAutoConnectPreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
                 .getString("coffee", null)
             val canConnect = if (candidate.candidateRole == DeviceRole.BOOKOO) {
-                allowed && !alreadyReady
+                allowed && !alreadyReady && modeReady
             } else {
                 !alreadyReady && (allowed || (service != null && DeviceConnectionGate.mayConnectCoffee(
                     service.shotState,
