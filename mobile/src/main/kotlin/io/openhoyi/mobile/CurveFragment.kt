@@ -82,7 +82,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private lateinit var editDraft: Button
     private lateinit var shareParameters: Button
     private lateinit var curveList: RecyclerView
-    private lateinit var curveAdapter: CurveListAdapter
+    private lateinit var curveAdapter: UiController.CurveListAdapter
     private lateinit var itemTouchHelper: ItemTouchHelper
     private lateinit var search: EditText
     private lateinit var searchClear: TextView
@@ -148,7 +148,69 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private var baseAvailabilityText = ""
     private lateinit var selectionDock: TaskActionDock
     private var lastRenderedFingerprint: TabRenderFingerprint.CurveTab? = null
+    private val ui = UiController()
 
+    // Thin Fragment lifecycle & reflection entrypoints delegating to non-Fragment UiController
+    // so androidx.fragment.lint.UnsafeFragmentLifecycleObserverDetector avoids O(2^n) call-graph walks.
+    override fun onCreateView(
+        inflater: android.view.LayoutInflater,
+        container: android.view.ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View = ui.createView(savedInstanceState)
+
+    override fun onResume() {
+        super.onResume()
+        ui.onResume()
+    }
+
+    override fun onPause() {
+        ui.onPause()
+        super.onPause()
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        ui.onHiddenChanged(hidden)
+    }
+
+    override fun onDestroyView() {
+        ui.onDestroyView()
+        super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        ui.unregisterDetailBack()
+        super.onDestroy()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        ui.onSaveInstanceState(outState)
+        super.onSaveInstanceState(outState)
+    }
+
+    fun consumeBack(): Boolean = ui.consumeBack()
+
+    internal fun openAiCurveReference(reference: AiCurveCard) = ui.openAiCurveReference(reference)
+
+    // Retained on CurveFragment for existing androidTest reflection hooks.
+    private fun updateFilterState(next: CurveLibraryFilterState, persist: Boolean = true) =
+        ui.updateFilterState(next, persist)
+
+    private fun show(item: CurveLibraryItem) = ui.show(item)
+
+    private class CurveRowHolder(
+        val row: LinearLayout,
+        val batchCheck: View,
+        val cover: MorandiCoverBadgeView,
+        val title: TextView,
+        val slotBadge: TextView,
+        val usage: TextView,
+        val subtitle: TextView,
+        val chevron: HomeVisualIcon,
+        val dragHandle: TextView,
+    ) : RecyclerView.ViewHolder(row)
+
+    private inner class UiController {
     private fun leverToolbarLabel(): String {
         val locale = resources.configuration.locales[0]
         val traditional = locale.language == "zh" &&
@@ -189,7 +251,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         customOnly = filterState.source == CurveSourceFilter.CUSTOM
     }
 
-    private fun updateFilterState(next: CurveLibraryFilterState, persist: Boolean = true) {
+    fun updateFilterState(next: CurveLibraryFilterState, persist: Boolean = true) {
         val validIds = groupStore?.groups()?.mapTo(hashSetOf()) { it.id } ?: emptySet()
         val sanitized = next.validateGroupExists(validIds)
         filterState = sanitized
@@ -203,11 +265,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         refreshList()
     }
 
-    override fun onCreateView(
-        inflater: android.view.LayoutInflater,
-        container: android.view.ViewGroup?,
-        savedInstanceState: Bundle?,
-    ): View {
+    fun createView(savedInstanceState: Bundle?): View {
         libraryDialogs.read(savedInstanceState)
         productStyle = TaskProductVisualStyle(host)
         darkTheme = DefaultBeanUi.isDarkTheme(host)
@@ -1597,8 +1655,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         )
     }
 
-    override fun onResume() {
-        super.onResume()
+    fun onResume() {
         if (!::curveAdapter.isInitialized) return
         deletionUi.refresh()
         val validIds = groupStore?.groups()?.mapTo(hashSetOf()) { it.id } ?: emptySet()
@@ -1625,17 +1682,15 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         libraryDialogs.resume(host, selected, library, ::onSlotAssigned)
     }
 
-    override fun onPause() {
+    fun onPause() {
         if (::deletionUi.isInitialized) deletionUi.pause()
         libraryDialogs.pause()
         transientDialogs.forEach { runCatching { it.dismiss() } }
         transientDialogs.clear()
         clearAssignmentFeedback()
-        super.onPause()
     }
 
-    override fun onHiddenChanged(hidden: Boolean) {
-        super.onHiddenChanged(hidden)
+    fun onHiddenChanged(hidden: Boolean) {
         if (hidden) {
             if (::deletionUi.isInitialized) deletionUi.pause()
             libraryDialogs.clear()
@@ -1644,12 +1699,11 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         }
     }
 
-    override fun onDestroyView() {
+    fun onDestroyView() {
         lastRenderedFingerprint = null
         if (::deletionUi.isInitialized) deletionUi.pause()
         revealSavedCurve = { _, _ -> }
         libraryDialogs.clear()
-        super.onDestroyView()
     }
 
     private fun onSlotAssigned(item: CurveLibraryItem, slot: Int) {
@@ -1682,7 +1736,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     }
 
     private fun registerDetailBack() = Unit
-    private fun unregisterDetailBack() = Unit
+    fun unregisterDetailBack() = Unit
 
     fun consumeBack(): Boolean {
         if (batchMode) {
@@ -1696,12 +1750,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         return false
     }
 
-    override fun onDestroy() {
-        unregisterDetailBack()
-        super.onDestroy()
-    }
-
-    internal fun openAiCurveReference(reference: AiCurveCard) {
+    fun openAiCurveReference(reference: AiCurveCard) {
         val item = library.find(reference.id)?.takeIf { reference.matches(it) }
         if (item == null) {
             AlertDialog.Builder(requireContext()).setMessage(
@@ -1746,7 +1795,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         }
     }
 
-    private fun show(item: CurveLibraryItem) {
+    fun show(item: CurveLibraryItem) {
         renderPreview(item, requested = true, resetDetailScroll = true)
     }
 
@@ -2157,19 +2206,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
 
     // ---- RecyclerView Adapter (ZERO mini sparklines, OLED-adaptive Morandi cover) ----
 
-    private inner class CurveRowHolder(
-        val row: LinearLayout,
-        val batchCheck: View,
-        val cover: MorandiCoverBadgeView,
-        val title: TextView,
-        val slotBadge: TextView,
-        val usage: TextView,
-        val subtitle: TextView,
-        val chevron: HomeVisualIcon,
-        val dragHandle: TextView,
-    ) : RecyclerView.ViewHolder(row)
-
-    private inner class CurveListAdapter : RecyclerView.Adapter<CurveRowHolder>() {
+    inner class CurveListAdapter : RecyclerView.Adapter<CurveRowHolder>() {
         override fun getItemCount(): Int = visibleItems.size
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CurveRowHolder {
@@ -2391,7 +2428,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         ) + "\n" + preview.stages.mapIndexed(::stageDescription).joinToString("\n")
         else getString(R.string.task_curve_library_no_pressure)
 
-    override fun onSaveInstanceState(outState: Bundle) {
+    fun onSaveInstanceState(outState: Bundle) {
         if (::curveList.isInitialized) {
             outState.putParcelable("listState", curveList.layoutManager?.onSaveInstanceState())
         }
@@ -2400,8 +2437,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         if (::search.isInitialized) outState.putString("query", search.text.toString())
         if (::collection.isInitialized) outState.putBoolean("detailRequested", collection.detailRequested)
         if (!isHidden) libraryDialogs.save(outState)
-        super.onSaveInstanceState(outState)
     }
 
     private fun dp(value: Int) = HoyiUi.dp(host, value)
+    }
 }
