@@ -27,6 +27,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import io.openhoyi.printer.DetectedMedia
+import io.openhoyi.printer.LabelPrinterRegistry
+import io.openhoyi.printer.PrintJobConfig
+import io.openhoyi.printer.PrinterConnectionPolicy
 import io.openhoyi.printer.TransportKind
 import io.openhoyi.protocol.IdleTelemetry
 import io.openhoyi.protocol.ScaleCapabilities
@@ -1893,10 +1896,11 @@ internal class ScaleDetailPane(
 }
 
 /**
- * v3 Label Printer Detail Pane (Supvan T50 Pro):
- * - Frameless Hero (`标签打印机` + quiet dot & `已绑定`/`未绑定`/`已连接`/`暂锁` + 1-line calm sub)
+ * v3 Label Printer Detail Pane (Supvan T50 Pro & Marklife P50S):
+ * - Frameless Hero (`标签打印机` + quiet dot & `已绑定`/`未绑定`/`已连接`/`连接正常`/`暂锁` + 1-line calm sub)
  * - No top gray technical banner; extraction amber banner appears ONLY while brewing (locks ALL actions including unbind!)
- * - Single-layer card: restrained 4-level density chips, paper roll spec/remaining, Print Self-Test, secondary Test Connection
+ * - Single-layer card: restrained 4-level density chips, paper roll spec/remaining, optional P50S horizontal offset stepper
+ *   (strictly matching Home StudioBoilerPanel's compact trough), Print Self-Test, secondary Test Connection
  */
 internal class LabelPrinterDetailPane(
     private val host: DeviceHubActivity,
@@ -1921,9 +1925,16 @@ internal class LabelPrinterDetailPane(
     private val mainCard: LinearLayout
     private val densityWrap: SettingsWrappingActions
     private val paperValue: TextView
+    private val offsetDivider: View
+    private val offsetRow: View
+    private val offsetResetBtn: Button
+    private val offsetMinusBtn: Button
+    private val offsetValueText: TextView
+    private val offsetPlusBtn: Button
     private val selfTestBtn: Button
     private val testConnDivider: View
     private val testConnRow: View
+    private val testConnDescView: TextView
     private val primaryBtn: Button
 
     private var latestSnap: LabelPrinterSnapshot = manager.snapshot
@@ -2010,6 +2021,102 @@ internal class LabelPrinterDetailPane(
             ),
             LinearLayout.LayoutParams(-1, -2),
         )
+
+        // Optional P50S horizontal alignment micro-offset row (directly above Print Self-Test)
+        offsetDivider = DeviceHubChrome.hairline(style, mainCard, "device-hub/label/offset-divider")
+        val offsetTrailing = style.row("device-hub/label/offset-controls").apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        offsetResetBtn = DeviceHubChrome.ghostButton(host, style, "device-hub/label/offset-reset").apply {
+            text = host.getString(R.string.device_hub_label_offset_reset)
+            visibility = View.GONE
+            setOnClickListener { stepHorizontalOffsetTo(0) }
+        }
+        val offsetTrough = style.row("device-hub/label/offset-stepper").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            val pad = style.dp(4)
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                setColor(style.page)
+                cornerRadius = style.dp(12).toFloat()
+            }
+        }
+        val stepWidth = style.dp(44)
+        val stepHeight = style.dp(48)
+        val stepRipple = ColorStateList.valueOf(wallpaperTint(style.ink, 36))
+        val stepInk = ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(style.onDisabled, style.ink),
+        )
+        val lightMode = !DeviceHubChrome.isDark(host)
+        fun createOffsetStepButton(symbol: String, descRes: Int, tag: String, deltaDots: Int): Button =
+            Button(host).apply {
+                this.tag = tag
+                text = symbol
+                contentDescription = host.getString(descRes)
+                isAllCaps = false
+                backgroundTintList = null
+                stateListAnimator = null
+                elevation = 0f
+                minWidth = stepWidth
+                minimumWidth = stepWidth
+                minHeight = stepHeight
+                minimumHeight = stepHeight
+                setPadding(0, 0, 0, 0)
+                gravity = Gravity.CENTER
+                style.apply(this, TaskProductVisualStyle.Type(18, 500, 22))
+                setTextColor(stepInk)
+                val fill = GradientDrawable().apply {
+                    setColor(style.surface)
+                    cornerRadius = style.dp(9).toFloat()
+                    if (lightMode) setStroke(style.dp(1).coerceAtLeast(1), style.border)
+                }
+                background = RippleDrawable(stepRipple, fill, fill)
+                setOnClickListener {
+                    val cur = manager.preferences.current().horizontalOffsetDots
+                    stepHorizontalOffsetTo(cur + deltaDots)
+                }
+            }
+        offsetMinusBtn = createOffsetStepButton(
+            symbol = "−",
+            descRes = R.string.device_hub_label_offset_decrease,
+            tag = "device-hub/label/offset-decrease",
+            deltaDots = -PrintJobConfig.HORIZONTAL_OFFSET_STEP_DOTS,
+        )
+        offsetValueText = style.text(
+            "0.0 mm",
+            TaskProductVisualStyle.Type(14, 500, 20),
+            "device-hub/label/offset-value",
+        ).apply {
+            fontFeatureSettings = "tnum"
+            gravity = Gravity.CENTER
+            minWidth = style.dp(68)
+            setPadding(style.dp(6), 0, style.dp(6), 0)
+        }
+        offsetPlusBtn = createOffsetStepButton(
+            symbol = "+",
+            descRes = R.string.device_hub_label_offset_increase,
+            tag = "device-hub/label/offset-increase",
+            deltaDots = PrintJobConfig.HORIZONTAL_OFFSET_STEP_DOTS,
+        )
+        offsetTrough.addView(offsetMinusBtn, LinearLayout.LayoutParams(stepWidth, stepHeight))
+        offsetTrough.addView(offsetValueText, LinearLayout.LayoutParams(-2, -2))
+        offsetTrough.addView(offsetPlusBtn, LinearLayout.LayoutParams(stepWidth, stepHeight))
+
+        offsetTrailing.addView(
+            offsetResetBtn,
+            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(6) },
+        )
+        offsetTrailing.addView(offsetTrough, LinearLayout.LayoutParams(-2, -2))
+
+        offsetRow = DeviceHubChrome.kvRow(
+            visual,
+            host.getString(R.string.device_hub_label_offset_title),
+            host.getString(R.string.device_hub_label_offset_desc),
+            offsetTrailing,
+            "device-hub/label/offset-row",
+        )
+        mainCard.addView(offsetRow, LinearLayout.LayoutParams(-1, -2))
         DeviceHubChrome.hairline(style, mainCard)
 
         selfTestBtn = DeviceHubChrome.outlineButton(host, style, "device-hub/label/self-test").apply {
@@ -2034,13 +2141,26 @@ internal class LabelPrinterDetailPane(
         primaryBtn = DeviceHubChrome.ghostButton(host, style, "device-hub/label/primary").apply {
             setOnClickListener { onTestConnectClick() }
         }
-        testConnRow = DeviceHubChrome.kvRow(
-            visual,
-            host.getString(R.string.device_hub_label_test_connect),
-            host.getString(R.string.device_hub_label_test_connect_desc),
-            primaryBtn,
-            "device-hub/label/test-connect-row",
-        )
+        val testConnLeft = style.column().apply {
+            addView(
+                style.text(
+                    host.getString(R.string.device_hub_label_test_connect),
+                    TaskProductVisualStyle.Type(15, 500, 21),
+                ),
+                LinearLayout.LayoutParams(-1, -2),
+            )
+            testConnDescView = style.text(
+                host.getString(R.string.device_hub_label_test_connect_desc),
+                TaskProductVisualStyle.Type(12, 400, 17),
+                "device-hub/label/test-connect-desc",
+                secondary = true,
+            )
+            style.add(this, testConnDescView, 2)
+        }
+        testConnRow = visual.pair(testConnLeft, primaryBtn, "device-hub/label/test-connect-row", gapDp = 12).apply {
+            minimumHeight = style.dp(56)
+            setPadding(0, style.dp(10), 0, style.dp(10))
+        }
         mainCard.addView(testConnRow, LinearLayout.LayoutParams(-1, -2))
 
         unobserve = manager.observe { snap ->
@@ -2055,6 +2175,7 @@ internal class LabelPrinterDetailPane(
         DeviceHubChrome.applyPrimaryButtonStyle(chooseBtn, host, style, photo)
         DeviceHubChrome.applyOutlineButtonStyle(rebindBtn, host, style, photo)
         DeviceHubChrome.applyGhostButtonStyle(unbindBtn, host, style, photo, danger = true)
+        DeviceHubChrome.applyGhostButtonStyle(offsetResetBtn, host, style, photo)
         DeviceHubChrome.applyOutlineButtonStyle(selfTestBtn, host, style, photo)
         DeviceHubChrome.applyGhostButtonStyle(primaryBtn, host, style, photo)
     }
@@ -2068,16 +2189,33 @@ internal class LabelPrinterDetailPane(
         val current = manager.preferences.current()
         val snap = latestSnap
         val extractionActive = host.isExtractionActive(service) || manager.isExtractionActive()
+        val family = current.resolvedFamily
+        val caps = LabelPrinterRegistry.capabilitiesFor(family)
+        val isEphemeral = current.isBound && caps.connectionPolicy == PrinterConnectionPolicy.EPHEMERAL_PER_JOB
 
         extractionBanner.visibility = if (extractionActive) View.VISIBLE else View.GONE
 
-        val displayModel = (current.boundModelHint ?: current.boundName)?.takeIf(String::isNotBlank)
+        val displayModel = if (current.isBound) {
+            LabelPrinterPresentation.displayModelName(
+                context = host,
+                family = family,
+                rawModelHint = snap.deviceInfo?.modelHint ?: current.boundModelHint,
+                rawDeviceName = current.boundName,
+            )
+        } else null
         val headerName = if (displayModel != null) {
             "${host.getString(R.string.label_printer_settings_section)} · $displayModel"
         } else {
             host.getString(R.string.label_printer_settings_section)
         }
         DeviceHubChrome.updateText(titleText, headerName)
+        DeviceHubChrome.updateText(
+            heroSub,
+            host.getString(
+                if (isEphemeral) R.string.device_hub_label_p50s_disconnect_note
+                else R.string.device_hub_label_hero_sub,
+            ),
+        )
 
         when {
             extractionActive -> DeviceHubChrome.styleStatus(
@@ -2086,7 +2224,9 @@ internal class LabelPrinterDetailPane(
                 DeviceHubChrome.StatusTone.WARN,
             )
             snap.isConnected -> {
-                val battery = snap.status?.batteryPercent?.let { " · $it%" }.orEmpty()
+                val battery = if (caps.supportsBatteryQuery) {
+                    snap.status?.batteryPercent?.let { " · $it%" }.orEmpty()
+                } else ""
                 DeviceHubChrome.styleStatus(
                     statusIndicator, host, style, warning,
                     "${host.getString(R.string.device_hub_status_connected)}$battery",
@@ -2097,6 +2237,11 @@ internal class LabelPrinterDetailPane(
                 statusIndicator, host, style, warning,
                 host.getString(R.string.device_state_connecting),
                 DeviceHubChrome.StatusTone.WARN,
+            )
+            isEphemeral && snap.statusHint == LabelPrinterStatusHint.QUICK_TEST_OK -> DeviceHubChrome.styleStatus(
+                statusIndicator, host, style, warning,
+                host.getString(R.string.device_hub_label_test_connect_ok),
+                DeviceHubChrome.StatusTone.LIVE,
             )
             current.isBound -> DeviceHubChrome.styleStatus(
                 statusIndicator, host, style, warning,
@@ -2110,15 +2255,31 @@ internal class LabelPrinterDetailPane(
             )
         }
 
-        val activeSpec = (snap.detectedMedia as? DetectedMedia.RfidDetected)?.spec ?: current.lastManualSpec
-        val rfidRem = (snap.detectedMedia as? DetectedMedia.RfidDetected)?.remainingCount
-        val paperSummary = if (snap.isConnected) {
-            LabelPrinterPresentation.statusCapsuleText(host, snap, current, activeSpec)
+        val activeSpec = if (caps.supportsRfid) {
+            (snap.detectedMedia as? DetectedMedia.RfidDetected)?.spec ?: current.lastManualSpec
         } else {
-            val base = activeSpec.displaySize
-            if (rfidRem != null && rfidRem > 0) "$base · $rfidRem" else base
+            current.lastManualSpec
+        }
+        val rfidRem = if (caps.supportsRfid) (snap.detectedMedia as? DetectedMedia.RfidDetected)?.remainingCount else null
+        val paperSummary = when {
+            isEphemeral -> activeSpec.displaySize
+            snap.isConnected -> LabelPrinterPresentation.statusCapsuleText(host, snap, current, activeSpec)
+            rfidRem != null && rfidRem > 0 -> "${activeSpec.displaySize} · $rfidRem"
+            else -> activeSpec.displaySize
         }
         DeviceHubChrome.updateText(paperValue, paperSummary)
+
+        val showOffset = current.isBound && caps.supportsHorizontalOffset
+        offsetDivider.visibility = if (showOffset) View.VISIBLE else View.GONE
+        offsetRow.visibility = if (showOffset) View.VISIBLE else View.GONE
+        if (showOffset) {
+            val dots = current.horizontalOffsetDots
+            DeviceHubChrome.updateText(offsetValueText, LabelPrinterPresentation.formatHorizontalOffsetMm(dots))
+            offsetResetBtn.visibility = if (dots != 0) View.VISIBLE else View.GONE
+            offsetResetBtn.isEnabled = !extractionActive
+            offsetMinusBtn.isEnabled = !extractionActive && dots > -PrintJobConfig.MAX_HORIZONTAL_OFFSET_DOTS
+            offsetPlusBtn.isEnabled = !extractionActive && dots < PrintJobConfig.MAX_HORIZONTAL_OFFSET_DOTS
+        }
 
         val actionState = LabelPrinterActionPolicy.evaluate(
             extractionActive = extractionActive,
@@ -2136,8 +2297,18 @@ internal class LabelPrinterDetailPane(
         testConnDivider.visibility = if (current.isBound) View.VISIBLE else View.GONE
         testConnRow.visibility = if (current.isBound) View.VISIBLE else View.GONE
         DeviceHubChrome.updateText(
+            testConnDescView,
+            host.getString(
+                if (isEphemeral) R.string.device_hub_label_test_connect_desc_ephemeral
+                else R.string.device_hub_label_test_connect_desc,
+            ),
+        )
+        DeviceHubChrome.updateText(
             primaryBtn,
-            host.getString(if (snap.isConnected) R.string.device_hub_action_disconnect else R.string.device_hub_label_test_connect),
+            host.getString(
+                if (!isEphemeral && snap.isConnected) R.string.device_hub_action_disconnect
+                else R.string.device_hub_label_test_connect,
+            ),
         )
         primaryBtn.isEnabled = actionState.primaryEnabled
 
@@ -2150,6 +2321,18 @@ internal class LabelPrinterDetailPane(
         }
 
         renderDensityChips(current)
+    }
+
+    private fun stepHorizontalOffsetTo(targetDots: Int) {
+        if (host.isExtractionActive(host.currentService) || manager.isExtractionActive()) return
+        val clamped = targetDots.coerceIn(
+            -PrintJobConfig.MAX_HORIZONTAL_OFFSET_DOTS,
+            PrintJobConfig.MAX_HORIZONTAL_OFFSET_DOTS,
+        )
+        val current = manager.preferences.current()
+        if (current.horizontalOffsetDots == clamped) return
+        manager.preferences.save(current.copy(horizontalOffsetDots = clamped))
+        render(host.currentService)
     }
 
     private fun renderDensityChips(current: LabelPrinterSettings) {
@@ -2172,7 +2355,8 @@ internal class LabelPrinterDetailPane(
     private fun onTestConnectClick() {
         if (host.isExtractionActive(host.currentService) || manager.isExtractionActive()) return
         val current = manager.preferences.current()
-        if (latestSnap.isConnected) {
+        val caps = LabelPrinterRegistry.capabilitiesFor(current.resolvedFamily)
+        if (caps.connectionPolicy != PrinterConnectionPolicy.EPHEMERAL_PER_JOB && latestSnap.isConnected) {
             manager.disconnectIfIdle("manual_device_hub")
             return
         }
@@ -2207,6 +2391,7 @@ internal class LabelPrinterDetailPane(
                 displayName = picked.name,
                 modelHint = picked.modelHint,
                 preferredKind = preferred,
+                protocolId = picked.protocolId,
             )
             host.refreshAll()
         }

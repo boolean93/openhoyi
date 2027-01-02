@@ -2,9 +2,14 @@ package io.openhoyi.mobile
 
 import io.openhoyi.printer.DetectedMedia
 import io.openhoyi.printer.LabelPaperType
+import io.openhoyi.printer.LabelPrinterFamily
+import io.openhoyi.printer.LabelPrinterRegistry
 import io.openhoyi.printer.PrintJobConfig
+import io.openhoyi.printer.PrinterConnectionPolicy
 import io.openhoyi.printer.TransportKind
+import io.openhoyi.printer.marklife.MarklifeP50Protocol
 import io.openhoyi.printer.supvan.SupvanMediaCatalog
+import io.openhoyi.printer.supvan.SupvanT50Protocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -201,5 +206,83 @@ class LabelPrinterPreferencesTest {
     @Test
     fun beanJarFooterUsesPureWhiteBackgroundWithoutDitherShading() {
         assertFalse(BeanJarLabelRenderer.USES_FOOTER_DITHER_SHADING)
+    }
+
+    @Test
+    fun marklifeP50sPreferencesPersistProtocolAndHorizontalOffsetAcrossUnbind() {
+        val prefs = LabelPrinterPreferences(MemoryStorage())
+        assertTrue(
+            prefs.bindDevice(
+                address = "B0:50:50:00:00:01",
+                name = "P50S-MOCK-BLE",
+                modelHint = MarklifeP50Protocol.DEFAULT_MODEL_HINT,
+                transport = TransportKind.BLE_GATT,
+                protocolId = MarklifeP50Protocol.PROTOCOL_ID,
+            ),
+        )
+        val bound = prefs.current()
+        assertEquals(MarklifeP50Protocol.PROTOCOL_ID, bound.boundProtocolId)
+        assertEquals(LabelPrinterFamily.MARKLIFE_P50S, bound.resolvedFamily)
+        assertEquals(0, bound.horizontalOffsetDots)
+
+        // Save offset and verify clamping to [-32, +32]
+        assertTrue(prefs.save(bound.copy(horizontalOffsetDots = 12)))
+        assertEquals(12, prefs.current().horizontalOffsetDots)
+        assertEquals(1.5f, prefs.current().horizontalOffsetMm, 0.001f)
+
+        assertTrue(prefs.save(bound.copy(horizontalOffsetDots = 99)))
+        assertEquals(PrintJobConfig.MAX_HORIZONTAL_OFFSET_DOTS, prefs.current().horizontalOffsetDots)
+
+        assertTrue(prefs.save(bound.copy(horizontalOffsetDots = -99)))
+        assertEquals(-PrintJobConfig.MAX_HORIZONTAL_OFFSET_DOTS, prefs.current().horizontalOffsetDots)
+
+        // Unbind clears bound protocol while preserving horizontal offset preference
+        assertTrue(prefs.unbindDevice())
+        val unbound = prefs.current()
+        assertFalse(unbound.isBound)
+        assertNull(unbound.boundProtocolId)
+        assertEquals(-PrintJobConfig.MAX_HORIZONTAL_OFFSET_DOTS, unbound.horizontalOffsetDots)
+    }
+
+    @Test
+    fun legacySupvanBindingWithoutProtocolIdResolvesToSupvanAndUnsupportedMediaKeepsManualPicker() {
+        val storage = MemoryStorage()
+        storage.write(
+            mapOf(
+                "bound_address" to "A4:93:40:11:22:33",
+                "bound_name" to "T0145B251201",
+                "bound_model" to "T50 Pro",
+                "preferred_transport" to "ble_gatt",
+            ),
+        )
+        val legacy = LabelPrinterPreferences(storage).current()
+        assertNull(legacy.boundProtocolId)
+        assertEquals(LabelPrinterFamily.SUPVAN_T50, legacy.resolvedFamily)
+        assertEquals(SupvanT50Protocol.PROTOCOL_ID, legacy.resolvedFamily.protocolId)
+
+        assertTrue(
+            LabelCapabilities.shouldShowManualPaperPicker(
+                DetectedMedia.UnsupportedByPrinter(SupvanMediaCatalog.SPEC_40x30),
+            ),
+        )
+        assertEquals("0.0 mm", LabelPrinterPresentation.formatHorizontalOffsetMm(0))
+        assertEquals("+0.5 mm", LabelPrinterPresentation.formatHorizontalOffsetMm(4))
+        assertEquals("-1.0 mm", LabelPrinterPresentation.formatHorizontalOffsetMm(-8))
+        assertEquals("+4.0 mm", LabelPrinterPresentation.formatHorizontalOffsetMm(32))
+        assertEquals("-4.0 mm", LabelPrinterPresentation.formatHorizontalOffsetMm(-32))
+
+        val p50Caps = LabelPrinterRegistry.capabilitiesFor(LabelPrinterFamily.MARKLIFE_P50S)
+        assertEquals(PrinterConnectionPolicy.EPHEMERAL_PER_JOB, p50Caps.connectionPolicy)
+        assertFalse(p50Caps.supportsRfid)
+        assertFalse(p50Caps.supportsBatteryQuery)
+        assertFalse(p50Caps.supportsClassicRfcomm)
+        assertTrue(p50Caps.supportsHorizontalOffset)
+
+        val supvanCaps = LabelPrinterRegistry.capabilitiesFor(LabelPrinterFamily.SUPVAN_T50)
+        assertEquals(PrinterConnectionPolicy.ON_DEMAND_KEEP_ALIVE_45S, supvanCaps.connectionPolicy)
+        assertTrue(supvanCaps.supportsRfid)
+        assertTrue(supvanCaps.supportsBatteryQuery)
+        assertTrue(supvanCaps.supportsClassicRfcomm)
+        assertFalse(supvanCaps.supportsHorizontalOffset)
     }
 }

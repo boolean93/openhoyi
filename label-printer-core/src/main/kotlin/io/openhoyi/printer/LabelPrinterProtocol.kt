@@ -9,6 +9,12 @@ package io.openhoyi.printer
 interface LabelPrinterProtocol {
     val protocolId: String
 
+    val family: LabelPrinterFamily
+        get() = LabelPrinterFamily.fromProtocolId(protocolId) ?: LabelPrinterFamily.SUPVAN_T50
+
+    val capabilities: PrinterCapabilities
+        get() = PrinterCapabilities()
+
     suspend fun handshake(transport: LabelPrinterTransport): PrinterDeviceInfo
 
     suspend fun queryStatus(transport: LabelPrinterTransport): PrinterStatus

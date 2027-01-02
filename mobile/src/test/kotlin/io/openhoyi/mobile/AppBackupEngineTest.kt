@@ -206,6 +206,7 @@ class AppBackupEngineTest {
                     preferredTransport = TransportKind.BLE_GATT,
                     densityPreset = 3,
                     lastManualSpec = SupvanMediaCatalog.customSpec(40, 60, LabelPaperType.DIE_CUT),
+                    horizontalOffsetDots = 8,
                     includeFlavor = true,
                     includeQr = true,
                     includeAiReview = false,
@@ -290,6 +291,7 @@ class AppBackupEngineTest {
         assertEquals(40, restoredLabelPrefs.lastManualSpec.widthMm)
         assertEquals(60, restoredLabelPrefs.lastManualSpec.heightMm)
         assertEquals(LabelPaperType.DIE_CUT, restoredLabelPrefs.lastManualSpec.type)
+        assertEquals(8, restoredLabelPrefs.horizontalOffsetDots)
         assertTrue(restoredLabelPrefs.includeFlavor)
         assertTrue(restoredLabelPrefs.includeQr)
         assertFalse(restoredLabelPrefs.includeAiReview)

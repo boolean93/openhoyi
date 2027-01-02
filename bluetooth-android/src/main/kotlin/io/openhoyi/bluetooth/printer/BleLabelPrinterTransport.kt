@@ -13,11 +13,12 @@ import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import io.openhoyi.printer.LabelPrinterFamily
+import io.openhoyi.printer.LabelPrinterRegistry
 import io.openhoyi.printer.LabelPrinterTransport
+import io.openhoyi.printer.PrinterBleGattProfile
 import io.openhoyi.printer.PrinterError
 import io.openhoyi.printer.TransportKind
-import io.openhoyi.printer.supvan.SupvanBleGattProfile
-import io.openhoyi.printer.supvan.SupvanMediaCatalog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
@@ -26,8 +27,56 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Pure JVM representation of a discovered GATT service for deterministic profile-matching tests. */
+data class DiscoveredGattService(
+    val serviceUuid: String,
+    val characteristicUuids: List<String>,
+)
+
+/** Result of matching discovered GATT services against registered label printer profiles. */
+data class MatchedGattProfileSelection(
+    val profile: PrinterBleGattProfile,
+    val writeCharUuid: String,
+    val notifyCharUuid: String?,
+    val secondaryNotifyCharUuid: String?,
+)
+
 /**
- * Independent on-demand BLE GATT transport for Supvan T50 Pro label printers.
+ * Pure JVM GATT service/characteristic matcher separating Supvan (`E0FF`, `A002`, `FF00+FF01`, …)
+ * from Marklife P50S (`FF00+FF02` with optional `FF03` notify).
+ */
+object GattProfileMatcher {
+    fun match(
+        services: List<DiscoveredGattService>,
+        targetFamily: LabelPrinterFamily? = null,
+    ): MatchedGattProfileSelection? {
+        val candidates = LabelPrinterRegistry.gattProfilesFor(targetFamily)
+        for (profile in candidates) {
+            val svc = services.firstOrNull { it.serviceUuid.equals(profile.serviceUuid, ignoreCase = true) }
+                ?: continue
+            val writeUuid = svc.characteristicUuids.firstOrNull {
+                it.equals(profile.writeCharUuid, ignoreCase = true)
+            } ?: continue
+            val notifyUuid = profile.notifyCharUuid?.let { expected ->
+                svc.characteristicUuids.firstOrNull { it.equals(expected, ignoreCase = true) }
+            }
+            if (!profile.notifyOptional && notifyUuid == null) continue
+            val secNotifyUuid = profile.secondaryNotifyCharUuid?.let { expected ->
+                svc.characteristicUuids.firstOrNull { it.equals(expected, ignoreCase = true) }
+            }
+            return MatchedGattProfileSelection(
+                profile = profile,
+                writeCharUuid = writeUuid,
+                notifyCharUuid = notifyUuid,
+                secondaryNotifyCharUuid = secNotifyUuid,
+            )
+        }
+        return null
+    }
+}
+
+/**
+ * Independent on-demand BLE GATT transport for thermal label printers (Supvan T50 series & Marklife P50S).
  *
  * Strictly isolated from `NativeDeviceHub`, `AndroidGattDriver`, `MobileService`, and
  * `DeviceAutoConnectOwner` so label printing never shares locks or radio queues with
@@ -35,16 +84,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class BleLabelPrinterTransport(
     context: Context,
+    private val targetFamily: LabelPrinterFamily? = null,
     private val trace: (String) -> Unit = {},
 ) : LabelPrinterTransport {
     private val appContext = context.applicationContext
     private val writeMutex = Mutex()
     private val connectedFlag = AtomicBoolean(false)
+    private val notifySubscribedFlag = AtomicBoolean(false)
     private val rxChannel = Channel<ByteArray>(capacity = Channel.UNLIMITED)
 
     @Volatile private var gatt: BluetoothGatt? = null
     @Volatile private var writeCharacteristic: BluetoothGattCharacteristic? = null
-    @Volatile private var activeProfile: SupvanBleGattProfile? = null
+    @Volatile private var activeProfile: PrinterBleGattProfile? = null
     @Volatile private var negotiatedMtu: Int = 23
 
     @Volatile private var pendingConnect: CompletableDeferred<Int>? = null
@@ -57,8 +108,13 @@ class BleLabelPrinterTransport(
     override val maxWriteChunkBytes: Int
         get() = (negotiatedMtu - 3).coerceIn(20, 128)
     override val acksDataFrames: Boolean = false
+    override val hasNotifyChannel: Boolean
+        get() = notifySubscribedFlag.get()
     override val isConnected: Boolean
         get() = connectedFlag.get() && gatt != null && writeCharacteristic != null
+
+    val detectedFamily: LabelPrinterFamily?
+        get() = activeProfile?.family
 
     @SuppressLint("MissingPermission")
     override suspend fun connect(address: String, timeoutMs: Long) {
@@ -115,19 +171,35 @@ class BleLabelPrinterTransport(
                 throw PrinterError.Disconnected("Service discovery failed (status=$discoverStatus)")
             }
 
-            // Match first supported Supvan GATT service profile (0xE0FF first for T50 Pro)
-            val matched = selectSupvanProfile(instance)
-                ?: throw PrinterError.ProtocolRejected("No supported Supvan GATT service found on $address")
+            // Match first supported GATT service profile for the target printer family
+            val matched = selectPrinterProfile(instance)
+                ?: throw PrinterError.ProtocolRejected("No supported label printer GATT service found on $address")
 
             activeProfile = matched.profile
             writeCharacteristic = matched.writeChar
             trace(
-                "printer.ble.profile name=${matched.profile.name} " +
+                "printer.ble.profile name=${matched.profile.name} family=${matched.profile.family.name} " +
                     "svc=${matched.profile.serviceUuid} write=${matched.writeChar.uuid} " +
-                    "props=0x${matched.writeChar.properties.toString(16)} notify=${matched.notifyChar.uuid}",
+                    "props=0x${matched.writeChar.properties.toString(16)} notify=${matched.notifyChar?.uuid ?: "none"}",
             )
 
-            enableNotifications(instance, matched.notifyChar, timeoutMs)
+            if (matched.notifyChar != null) {
+                if (matched.profile.notifyOptional) {
+                    val subscribed = runCatching {
+                        enableNotifications(instance, matched.notifyChar, timeoutMs)
+                    }.isSuccess
+                    notifySubscribedFlag.set(subscribed)
+                    if (!subscribed) {
+                        trace("printer.ble.notify_optional_failed uuid=${matched.notifyChar.uuid}")
+                    }
+                } else {
+                    enableNotifications(instance, matched.notifyChar, timeoutMs)
+                    notifySubscribedFlag.set(true)
+                }
+            } else {
+                notifySubscribedFlag.set(false)
+                trace("printer.ble.notify_absent_degraded family=${matched.profile.family.name}")
+            }
             matched.secondaryNotifyChar?.let { sec ->
                 runCatching { enableNotifications(instance, sec, 1_500L) }
             }
@@ -147,7 +219,7 @@ class BleLabelPrinterTransport(
         if (!instance.setCharacteristicNotification(characteristic, true)) {
             throw PrinterError.ProtocolRejected("setCharacteristicNotification failed for ${characteristic.uuid}")
         }
-        val cccd = characteristic.getDescriptor(UUID.fromString(SupvanMediaCatalog.CCCD_UUID))
+        val cccd = characteristic.getDescriptor(UUID.fromString(LabelPrinterRegistry.CCCD_UUID))
             ?: return // Some peripherals notify without a 0x2902 descriptor
         val deferred = CompletableDeferred<Int>().also { pendingDescriptorWrite = it }
         val ok = if (Build.VERSION.SDK_INT >= 33) {
@@ -222,6 +294,8 @@ class BleLabelPrinterTransport(
             rxChannel.receive()
         }
 
+    override fun tryReadNext(): ByteArray? = rxChannel.tryReceive().getOrNull()
+
     override fun drainInput() {
         while (rxChannel.tryReceive().isSuccess) {
             // discard stale frames
@@ -231,6 +305,7 @@ class BleLabelPrinterTransport(
     @SuppressLint("MissingPermission")
     override suspend fun disconnect() {
         connectedFlag.set(false)
+        notifySubscribedFlag.set(false)
         failAllPending(PrinterError.Disconnected("Disconnected"))
         val old = gatt
         gatt = null
@@ -249,6 +324,7 @@ class BleLabelPrinterTransport(
 
     override fun close() {
         connectedFlag.set(false)
+        notifySubscribedFlag.set(false)
         val old = gatt
         gatt = null
         writeCharacteristic = null
@@ -275,33 +351,37 @@ class BleLabelPrinterTransport(
             appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
     private data class MatchedGatt(
-        val profile: SupvanBleGattProfile,
+        val profile: PrinterBleGattProfile,
         val writeChar: BluetoothGattCharacteristic,
-        val notifyChar: BluetoothGattCharacteristic,
+        val notifyChar: BluetoothGattCharacteristic?,
         val secondaryNotifyChar: BluetoothGattCharacteristic?,
     )
 
-    private fun selectSupvanProfile(instance: BluetoothGatt): MatchedGatt? {
+    private fun selectPrinterProfile(instance: BluetoothGatt): MatchedGatt? {
         val services = instance.services.orEmpty()
         trace(
             "printer.ble.services count=${services.size} uuids=" +
                 services.joinToString(",") { it.uuid.toString().take(8) },
         )
-        for (profile in SupvanMediaCatalog.BLE_GATT_PROFILES) {
-            val svc = services.firstOrNull { it.uuid.toString().equals(profile.serviceUuid, ignoreCase = true) }
-                ?: continue
-            val writeChar = svc.characteristics.firstOrNull {
-                it.uuid.toString().equals(profile.writeCharUuid, ignoreCase = true)
-            } ?: continue
-            val notifyChar = svc.characteristics.firstOrNull {
-                it.uuid.toString().equals(profile.notifyCharUuid, ignoreCase = true)
-            } ?: continue
-            val secondaryNotify = profile.secondaryNotifyCharUuid?.let { secUuid ->
-                svc.characteristics.firstOrNull { it.uuid.toString().equals(secUuid, ignoreCase = true) }
-            }
-            return MatchedGatt(profile, writeChar, notifyChar, secondaryNotify)
+        val discovered = services.map { svc ->
+            DiscoveredGattService(
+                serviceUuid = svc.uuid.toString(),
+                characteristicUuids = svc.characteristics.orEmpty().map { it.uuid.toString() },
+            )
         }
-        return null
+        val selection = GattProfileMatcher.match(discovered, targetFamily) ?: return null
+        val svc = services.firstOrNull { it.uuid.toString().equals(selection.profile.serviceUuid, ignoreCase = true) }
+            ?: return null
+        val writeChar = svc.characteristics.firstOrNull {
+            it.uuid.toString().equals(selection.writeCharUuid, ignoreCase = true)
+        } ?: return null
+        val notifyChar = selection.notifyCharUuid?.let { nUuid ->
+            svc.characteristics.firstOrNull { it.uuid.toString().equals(nUuid, ignoreCase = true) }
+        }
+        val secondaryNotify = selection.secondaryNotifyCharUuid?.let { sUuid ->
+            svc.characteristics.firstOrNull { it.uuid.toString().equals(sUuid, ignoreCase = true) }
+        }
+        return MatchedGatt(selection.profile, writeChar, notifyChar, secondaryNotify)
     }
 
     private val gattCallback = object : BluetoothGattCallback() {

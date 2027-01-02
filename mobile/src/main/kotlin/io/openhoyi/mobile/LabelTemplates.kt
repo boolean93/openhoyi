@@ -852,7 +852,7 @@ internal object AiCupStickerRenderer : LabelRenderer<AiCupStickerModel> {
     )
 }
 
-/** 203 DPI alignment & orientation self-test label for first-run calibration on physical T50 Pro. */
+/** 203 DPI alignment & orientation self-test label for first-run calibration on physical label printers. */
 internal object SelfTestLabelRenderer : LabelRenderer<Unit> {
     override val templateId: LabelTemplateId = LabelTemplateId.SELF_TEST
 
@@ -861,8 +861,18 @@ internal object SelfTestLabelRenderer : LabelRenderer<Unit> {
         model: Unit,
         spec: LabelPaperSpec,
         options: LabelRenderOptions,
+    ): MonoBitmap = renderForModel(context, modelName = null, spec = spec, options = options)
+
+    fun renderForModel(
+        context: Context,
+        modelName: String?,
+        spec: LabelPaperSpec,
+        options: LabelRenderOptions,
     ): MonoBitmap {
         val base = MonoBitmap.createSelfTestPattern(spec)
+        val titleLine = modelName?.trim()?.takeIf(String::isNotBlank)
+            ?.let { "OpenHOYI · $it" }
+            ?: "OpenHOYI · 203 DPI"
         val textOverlay = LabelCanvasSupport.renderHybridCanvas(
             spec = spec,
             options = options.copy(ditherEnabled = false),
@@ -879,7 +889,7 @@ internal object SelfTestLabelRenderer : LabelRenderer<Unit> {
                 val textX = safe.left + 48f
                 val maxW = (safe.right - textX - 8f).coerceAtLeast(80f)
                 val y1 = LabelCanvasSupport.drawWrappedText(
-                    canvas, "OpenHOYI · T50 Pro", textX, safe.top + 14f, maxW, titlePaint, maxLines = 1,
+                    canvas, titleLine, textX, safe.top + 14f, maxW, titlePaint, maxLines = 1,
                 )
                 LabelCanvasSupport.drawWrappedText(
                     canvas,

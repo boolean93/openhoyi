@@ -1034,7 +1034,7 @@ internal class OpenHoyiToolRegistry(
             "Does NOT send hardware power, stop, heating, or setting commands. " +
             "Supported device values: 'coffee' (HOYI coffee machine BLE; pauses automatic reconnection for 5 minutes), " +
             "'scale' (Bluetooth scale BLE; pauses automatic reconnection for 5 minutes), " +
-            "'label_printer' (Supvan T50 Pro on-demand BLE/RFCOMM session), " +
+            "'label_printer' (Supvan T50 Pro / Marklife P50S on-demand BLE/RFCOMM session), " +
             "'receipt_printer' (ephemeral Bluetooth Classic SPP receipt printer; reports no persistent connection). " +
             "Refuses disconnecting coffee or scale while an extraction (including target-weight mode), preheat, tare, or machine write is active, " +
             "and refuses disconnecting the label printer while printing. Already-disconnected devices return idempotent status without error. " +
