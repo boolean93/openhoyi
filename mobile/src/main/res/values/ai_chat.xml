@@ -49,7 +49,6 @@
     <string name="ai_tool_limit">本次回复的工具或请求次数预算已用完。未自动重试，请缩小问题范围。</string>
     <string name="ai_request_limit">当前请求数据超过本机 16 MiB 传输保护上限，未继续发送。未自动重试。</string>
     <string name="ai_storage_limit">本机会话存储预算已满或摘要未能保存。历史和草稿已保留，本次未继续发送。</string>
-    <string name="ai_compact_failed">上下文摘要未完成，原历史和草稿已保留，本次未继续回答、未自动重试。摘要请求仍可能产生费用。</string>
     <string name="ai_compacted">已摘要前 %1$d 轮供模型使用；上方完整聊天仍保留。摘要可能遗漏细节，重要要求请再次说明。</string>
     <string name="ai_attachment_add">添加附件</string>
     <string name="ai_attachment_camera">拍照</string>

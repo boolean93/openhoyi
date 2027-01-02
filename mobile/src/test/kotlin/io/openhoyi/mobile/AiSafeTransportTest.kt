@@ -67,9 +67,11 @@ class AiSafeTransportTest {
         val c = FakeAiConnection()
         var progress = 0
         val transport = AiSafeTransport({ key }, { true }, AiRequestBudget(), { c },
-            onProgress = { progress++; throw IllegalStateException("not logged") })
+            onProgress = { progress++; throw IllegalStateException("not logged") },
+            readTimeoutMillis = AiContextPolicy.SUMMARY_READ_TIMEOUT_MS)
         assertEquals(Json.parseToJsonElement(aiAnswer("ok")), Json.parseToJsonElement(send(transport)))
         assertEquals(1, progress)
+        assertEquals(AiContextPolicy.SUMMARY_READ_TIMEOUT_MS, c.readTimeout)
         assertEquals("text/event-stream", c.requestHeaders["Accept"])
         assertEquals(JsonPrimitive(true), Json.parseToJsonElement(c.sent.toString("UTF-8")).jsonObject["stream"])
         assertTrue(c.disconnected.get())
