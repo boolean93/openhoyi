@@ -257,7 +257,10 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
         compactGuidance = style.text("", TaskProductVisualStyle.auxiliary, "product/extraction/inline-guidance", true)
         val portraitHeader=resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT
         val portraitIdentityRow=if(portraitHeader) style.row().apply {gravity=android.view.Gravity.CENTER_VERTICAL} else null
-        val portraitMetadataRow = if (portraitHeader) style.row().apply { gravity = android.view.Gravity.CENTER_VERTICAL } else null
+        val portraitMetadataRow = if (portraitHeader) style.row().apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+        } else null
         headerWords = if(portraitHeader) style.column().apply {
             portraitIdentityRow!!.addView(identityRow,LinearLayout.LayoutParams(0,-2,1f))
             addView(portraitIdentityRow,LinearLayout.LayoutParams(-1,-2))
@@ -589,8 +592,15 @@ class ExtractionFragment : androidx.fragment.app.Fragment() {
             visibility = View.GONE
             setOnClickListener { openPerShotTargetDialog() }
         }
-        chartControlsRow.addView(advancedTargetPill,
-            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) })
+        // On phone portrait, host advancedTargetPill on the metadata/status row (with 待机 / Mock)
+        // so the curve-name + bean-capsule row keeps full width and never crushes the bean name.
+        val advancedTargetHost = portraitMetadataRow ?: chartControlsRow
+        advancedTargetHost.addView(
+            advancedTargetPill,
+            LinearLayout.LayoutParams(-2, -2).apply {
+                marginStart = dp(if (portraitMetadataRow != null) 8 else 4)
+            },
+        )
         chartControlsRow.addView(seriesSelector!!.button,
             LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) })
         compareButton = ExtractionCompareButton(

@@ -845,7 +845,7 @@
       backupPrefix.textContent = '不方便切换浏览器？';
     } else {
       heroEyebrow.textContent = '已安装 OpenHOYI？';
-      heroTitle.textContent = '点击下方按钮直接拉起 OpenHOYI 导入预览';
+      heroTitle.textContent = '点击下方直接拉起 OpenHOYI 导入预览';
       wxArrow.hidden = true;
       wxSteps.hidden = true;
       openBtn.hidden = false;
@@ -1607,6 +1607,29 @@
     return String(exitValue);
   }
 
+  function formatAdvancedStageSubTokens(stage) {
+    var tokens = [formatAdvancedCondition(stage.exitType, stage.exitValue)];
+    if (stage.secondaryExitCondition) {
+      tokens.push('或 ' + formatAdvancedCondition(stage.secondaryExitCondition.type, stage.secondaryExitCondition.value));
+    }
+    if (stage.safetyTimeoutSeconds !== null) tokens.push('超时 ' + stage.safetyTimeoutSeconds + 's');
+    if (stage.safetyWaterMl !== null) tokens.push('限水 ' + stage.safetyWaterMl + 'ml');
+    return tokens;
+  }
+
+  function appendNowrapSubTokens(container, tokens) {
+    var sub = el('div', 'stage-sub');
+    tokens.forEach(function (tok, i) {
+      if (i > 0) {
+        var sep = el('span', 'stage-sub-sep', '·');
+        sep.setAttribute('aria-hidden', 'true');
+        sub.appendChild(sep);
+      }
+      sub.appendChild(el('span', 'stage-sub-token', tok));
+    });
+    container.appendChild(sub);
+  }
+
   function formatAdvancedExit(stage) {
     var primary = formatAdvancedCondition(stage.exitType, stage.exitValue);
     if (stage.secondaryExitCondition) {
@@ -1688,11 +1711,7 @@
 
       var info = el('div');
       info.appendChild(el('div', 'stage-main', formatAdvancedStageHeading(s, idx)));
-
-      var subParts = [formatAdvancedExit(s)];
-      if (s.safetyTimeoutSeconds !== null) subParts.push('超时 ' + s.safetyTimeoutSeconds + 's');
-      if (s.safetyWaterMl !== null) subParts.push('限水 ' + s.safetyWaterMl + 'ml');
-      info.appendChild(el('div', 'stage-sub', subParts.join(' · ')));
+      appendNowrapSubTokens(info, formatAdvancedStageSubTokens(s));
       chip.appendChild(info);
       stagesHost.appendChild(chip);
     });
@@ -1758,6 +1777,7 @@
       summarizeSequence: summarizeSequence,
       formatAdvancedStageHeading: formatAdvancedStageHeading,
       formatAdvancedExit: formatAdvancedExit,
+      formatAdvancedStageSubTokens: formatAdvancedStageSubTokens,
     };
   } else if (typeof window !== 'undefined') {
     window.addEventListener('DOMContentLoaded', boot);

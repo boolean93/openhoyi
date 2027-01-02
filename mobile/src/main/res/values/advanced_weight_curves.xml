@@ -163,6 +163,7 @@
     <string name="advanced_exit_tab_water">水量</string>
     <string name="advanced_exit_tab_pressure">压力</string>
     <string name="advanced_exit_tab_flow">流速</string>
+    <string name="advanced_polarity_direction_label">触发方向</string>
     <string name="advanced_polarity_over">≥ 达到</string>
     <string name="advanced_polarity_under">≤ 低于</string>
     <string name="advanced_exit_pressure_over_title">压力 ≥</string>

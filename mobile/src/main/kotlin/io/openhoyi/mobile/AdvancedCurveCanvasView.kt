@@ -310,29 +310,32 @@ internal class AdvancedCurveCanvasView(
         stepPath.reset()
     }
 
-    private fun formatExitShort(stage: AdvancedCurveProfile.Stage, index: Int, total: Int): String = when (stage.exitType) {
-        AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-            val g = if (stage.exitValue % 100 == 0) "${stage.exitValue / 100}g"
-            else String.format(Locale.ROOT, "%.1fg", stage.exitValue / 100.0)
-            when {
-                index == total - 1 -> "$g ✓"
-                index == 0 && stage.exitValue <= 200 -> g
-                else -> g
+    companion object {
+        private fun formatTenthsCompact(tenths: Int): String =
+            if (tenths % 10 == 0) "${tenths / 10}"
+            else String.format(Locale.ROOT, "%.1f", tenths / 10.0)
+
+        /** Compact, unambiguous X-axis exit label with explicit units and zero trailing checkmarks. */
+        internal fun formatExitShort(stage: AdvancedCurveProfile.Stage, index: Int, total: Int): String =
+            when (stage.exitType) {
+                AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                    if (stage.exitValue % 100 == 0) "${stage.exitValue / 100}g"
+                    else String.format(Locale.ROOT, "%.1fg", stage.exitValue / 100.0)
+                }
+                AdvancedCurveProfile.ExitConditionType.TIME -> "${stage.exitValue}s"
+                AdvancedCurveProfile.ExitConditionType.WATER -> {
+                    if (stage.exitValue % 10 == 0) "${stage.exitValue / 10}mL"
+                    else String.format(Locale.ROOT, "%.1fmL", stage.exitValue / 10.0)
+                }
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+                    "≥${formatTenthsCompact(stage.exitValue)}bar"
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+                    "≤${formatTenthsCompact(stage.exitValue)}bar"
+                AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+                    "≥${formatTenthsCompact(stage.exitValue)}mL/s"
+                AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                    "≤${formatTenthsCompact(stage.exitValue)}mL/s"
             }
-        }
-        AdvancedCurveProfile.ExitConditionType.TIME -> "${stage.exitValue}s"
-        AdvancedCurveProfile.ExitConditionType.WATER -> {
-            if (stage.exitValue % 10 == 0) "${stage.exitValue / 10}mL"
-            else String.format(Locale.ROOT, "%.1fmL", stage.exitValue / 10.0)
-        }
-        AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
-            String.format(Locale.ROOT, "≥%.1fb", stage.exitValue / 10.0)
-        AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
-            String.format(Locale.ROOT, "≤%.1fb", stage.exitValue / 10.0)
-        AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
-            String.format(Locale.ROOT, "≥%.1f", stage.exitValue / 10.0)
-        AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
-            String.format(Locale.ROOT, "≤%.1f", stage.exitValue / 10.0)
     }
 
     private fun stageAtX(x: Float): Int {

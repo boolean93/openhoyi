@@ -400,13 +400,13 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                         AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
                         AdvancedCurveProfile.ExitConditionType.WATER -> amount(st.exitValue)
                         AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
-                            String.format(Locale.ROOT, "≥%.1fb", st.exitValue / 10.0)
+                            "≥${if (st.exitValue % 10 == 0) "${st.exitValue / 10}" else String.format(Locale.ROOT, "%.1f", st.exitValue / 10.0)}bar"
                         AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
-                            String.format(Locale.ROOT, "≤%.1fb", st.exitValue / 10.0)
+                            "≤${if (st.exitValue % 10 == 0) "${st.exitValue / 10}" else String.format(Locale.ROOT, "%.1f", st.exitValue / 10.0)}bar"
                         AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
-                            String.format(Locale.ROOT, "≥%.1f", st.exitValue / 10.0)
+                            "≥${if (st.exitValue % 10 == 0) "${st.exitValue / 10}" else String.format(Locale.ROOT, "%.1f", st.exitValue / 10.0)}mL/s"
                         AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
-                            String.format(Locale.ROOT, "≤%.1f", st.exitValue / 10.0)
+                            "≤${if (st.exitValue % 10 == 0) "${st.exitValue / 10}" else String.format(Locale.ROOT, "%.1f", st.exitValue / 10.0)}mL/s"
                     }
                     val frac = if (st.action == AdvancedCurveProfile.StageAction.BLOOM) 0.28f
                     else (st.targetTenths / maxTarget).coerceIn(0.22f, 1f)

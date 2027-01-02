@@ -627,6 +627,10 @@ class CurveShareCodecTest {
             assert.deepStrictEqual(d4.stages[3].secondaryExitCondition, { type: 'pressure_under', value: 20 });
             assert.ok(codec.formatAdvancedExit(d4.stages[0]).includes('压力 ≥ 4 bar'));
             assert.ok(codec.formatAdvancedExit(d4.stages[0]).includes('或 水量 30 ml'));
+            assert.deepStrictEqual(
+                codec.formatAdvancedStageSubTokens(d4.stages[0]),
+                ['压力 ≥ 4 bar', '或 水量 30 ml', '超时 18s', '限水 45ml']
+            );
             console.log('WEB_V1_V2_V3_V4_OK');
         """.trimIndent()
 

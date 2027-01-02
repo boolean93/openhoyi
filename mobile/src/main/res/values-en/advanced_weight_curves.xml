@@ -163,6 +163,7 @@
     <string name="advanced_exit_tab_water">Water</string>
     <string name="advanced_exit_tab_pressure">Press</string>
     <string name="advanced_exit_tab_flow">Flow</string>
+    <string name="advanced_polarity_direction_label">Direction</string>
     <string name="advanced_polarity_over">≥ Over</string>
     <string name="advanced_polarity_under">≤ Under</string>
     <string name="advanced_exit_pressure_over_title">Pressure ≥</string>

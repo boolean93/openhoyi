@@ -121,6 +121,7 @@ internal class AdvancedCurveEditorPane(
     private val bloomInfoBox: TextView
     private val exitConditionHeading: TextView
     private val exitTrack: StudioTrackSegmentsView<ExitAxis>
+    private val polarityRow: LinearLayout
     private val polarityTrack: StudioTrackSegmentsView<Boolean>
     private val exitStepper: StudioIntegratedStepperView
     private val exitHintText: TextView
@@ -559,7 +560,7 @@ internal class AdvancedCurveEditorPane(
         }
         rightCard.addView(exitTrack, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
 
-        // 32dp monochrome warm-gray 2-state polarity track (≥ 达到 | ≤ 低于) — visible only for Pressure/Flow
+        // De-emphasized single-row polarity selector: left "触发方向" label + right compact 156dp × 32dp track.
         polarityTrack = StudioTrackSegmentsView(
             context = activity,
             style = style,
@@ -571,10 +572,28 @@ internal class AdvancedCurveEditorPane(
             visualTrackHeightDp = 32,
             touchHeightDp = 40,
         ).apply {
-            visibility = View.GONE
             onSelected = { isOver -> changeSensorPolarity(isOver) }
         }
-        rightCard.addView(polarityTrack, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        val polarityLabel = TextView(activity).apply {
+            tag = "product/form/curve-editor/polarity-label"
+            text = activity.getString(R.string.advanced_polarity_direction_label)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = TaskTypography.face(activity, 500)
+            setTextColor(style.muted)
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            OpticalTextCentering.centerChildLabel(this, Gravity.START or Gravity.CENTER_VERTICAL)
+        }
+        polarityRow = LinearLayout(activity).apply {
+            tag = "product/form/curve-editor/polarity-row"
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            visibility = View.GONE
+            addView(polarityLabel, LayoutParams(0, -2, 1f).apply { marginEnd = dp(10) })
+            addView(polarityTrack, LayoutParams(dp(156), -2))
+        }
+        rightCard.addView(polarityRow, LayoutParams(-1, -2).apply { topMargin = dp(2); bottomMargin = dp(6) })
 
         // Compact Integrated Stepper for Exit Value
         exitStepper = StudioIntegratedStepperView(
@@ -1565,9 +1584,9 @@ internal class AdvancedCurveEditorPane(
         exitTrack.setOptionEnabled(ExitAxis.TIME, true)
         exitTrack.select(exitAxisOf(st.exitType), animate = false)
 
-        // 32dp Polarity track: shown only for Pressure or Flow trigger
+        // Single-row polarity selector: shown only for Pressure or Flow trigger
         val showPolarity = st.exitType.isSensorTrigger
-        polarityTrack.visibility = if (showPolarity) View.VISIBLE else View.GONE
+        polarityRow.visibility = if (showPolarity) View.VISIBLE else View.GONE
         if (showPolarity) {
             polarityTrack.select(st.exitType.isOverPolarity, animate = false)
         }
@@ -1723,28 +1742,16 @@ internal class AdvancedCurveEditorPane(
 
     private fun formatExitBadge(st: AdvancedCurveProfile.Stage, index: Int): String {
         val isLast = index == profile.stages.lastIndex
-        val primary = when (st.exitType) {
-            AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-                val g = formatGrams(st.exitValue)
-                if (isLast) activity.getString(R.string.advanced_exit_weight_stop, g)
+        return formatStagePillExitBadge(
+            stage = st,
+            isLast = isLast,
+            singleWeightLabel = { g, finalStage ->
+                if (finalStage) activity.getString(R.string.advanced_exit_weight_stop, g)
                 else activity.getString(R.string.advanced_exit_weight_cut, g)
-            }
-            AdvancedCurveProfile.ExitConditionType.TIME -> activity.getString(R.string.advanced_exit_time_cut, st.exitValue)
-            AdvancedCurveProfile.ExitConditionType.WATER -> {
-                val ml = if (st.exitValue % 10 == 0) "${st.exitValue / 10}mL"
-                else String.format(Locale.ROOT, "%.1fmL", st.exitValue / 10.0)
-                activity.getString(R.string.advanced_exit_water_cut, ml)
-            }
-            AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
-                String.format(Locale.ROOT, "≥%.1f bar", st.exitValue / 10.0)
-            AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
-                String.format(Locale.ROOT, "≤%.1f bar", st.exitValue / 10.0)
-            AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
-                String.format(Locale.ROOT, "≥%.1f mL/s", st.exitValue / 10.0)
-            AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
-                String.format(Locale.ROOT, "≤%.1f mL/s", st.exitValue / 10.0)
-        }
-        return if (st.secondaryExitCondition != null) "$primary · ${activity.getString(R.string.advanced_or_short)}" else primary
+            },
+            singleTimeLabel = { sec -> activity.getString(R.string.advanced_exit_time_cut, sec) },
+            singleWaterLabel = { ml -> activity.getString(R.string.advanced_exit_water_cut, ml) },
+        )
     }
 
     private fun formatGrams(hundredths: Int): String =
@@ -1873,5 +1880,71 @@ internal class AdvancedCurveEditorPane(
         const val SCROLL_CLIP_CHILDREN = true
         const val SCROLL_CLIP_TO_PADDING = true
         const val TOP_PADDING_DP = 6
+    }
+
+    companion object {
+        private const val MAX_DUAL_PILL_CHARS = 16
+
+        private fun formatTenthsCompact(tenths: Int): String =
+            if (tenths % 10 == 0) "${tenths / 10}"
+            else String.format(Locale.ROOT, "%.1f", tenths / 10.0)
+
+        internal fun formatCompactCondition(type: AdvancedCurveProfile.ExitConditionType, value: Int): String =
+            when (type) {
+                AdvancedCurveProfile.ExitConditionType.WEIGHT ->
+                    if (value % 100 == 0) "${value / 100}g"
+                    else String.format(Locale.ROOT, "%.1fg", value / 100.0)
+                AdvancedCurveProfile.ExitConditionType.TIME -> "${value}s"
+                AdvancedCurveProfile.ExitConditionType.WATER ->
+                    if (value % 10 == 0) "${value / 10}mL"
+                    else String.format(Locale.ROOT, "%.1fmL", value / 10.0)
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
+                    "≥${formatTenthsCompact(value)}bar"
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
+                    "≤${formatTenthsCompact(value)}bar"
+                AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
+                    "≥${formatTenthsCompact(value)}mL/s"
+                AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                    "≤${formatTenthsCompact(value)}mL/s"
+            }
+
+        /**
+         * Formats the second line of a stage pill cleanly with zero dangling "· 或" / "· or".
+         * Dual conditions render side-by-side (`≥2bar / 25mL`, `38g / 45s`) and fall back to
+         * `$primary +1` only when the pair would exceed the pill's compact width budget.
+         */
+        internal fun formatStagePillExitBadge(
+            stage: AdvancedCurveProfile.Stage,
+            isLast: Boolean,
+            singleWeightLabel: (formattedGrams: String, isLast: Boolean) -> String,
+            singleTimeLabel: (seconds: Int) -> String,
+            singleWaterLabel: (formattedMl: String) -> String,
+        ): String {
+            val sec = stage.secondaryExitCondition
+            if (sec != null) {
+                val left = formatCompactCondition(stage.exitType, stage.exitValue)
+                val right = formatCompactCondition(sec.type, sec.value)
+                val combined = "$left / $right"
+                return if (combined.length <= MAX_DUAL_PILL_CHARS) combined else "$left +1"
+            }
+            return when (stage.exitType) {
+                AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                    val g = if (stage.exitValue % 100 == 0) "${stage.exitValue / 100} g"
+                    else String.format(Locale.ROOT, "%.1f g", stage.exitValue / 100.0)
+                    singleWeightLabel(g, isLast)
+                }
+                AdvancedCurveProfile.ExitConditionType.TIME -> singleTimeLabel(stage.exitValue)
+                AdvancedCurveProfile.ExitConditionType.WATER -> {
+                    val ml = if (stage.exitValue % 10 == 0) "${stage.exitValue / 10}mL"
+                    else String.format(Locale.ROOT, "%.1fmL", stage.exitValue / 10.0)
+                    singleWaterLabel(ml)
+                }
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+                AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER,
+                AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+                AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
+                    formatCompactCondition(stage.exitType, stage.exitValue)
+            }
+        }
     }
 }

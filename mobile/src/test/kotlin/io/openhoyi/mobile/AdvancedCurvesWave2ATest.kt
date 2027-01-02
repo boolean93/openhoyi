@@ -564,11 +564,88 @@ class AdvancedCurvesWave2ATest {
     }
 
     @Test
+    fun canvasXAxisLabelsShowUnambiguousUnitsAndDropFinalCheckmark() {
+        val pOverInt = AdvancedCurveProfile.Stage("P1", AdvancedCurveProfile.StageAction.FLOW, 40, AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER, 20)
+        val pOverDec = AdvancedCurveProfile.Stage("P2", AdvancedCurveProfile.StageAction.FLOW, 40, AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER, 25)
+        val pUnder = AdvancedCurveProfile.Stage("P3", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 60, AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER, 40)
+        val fOverInt = AdvancedCurveProfile.Stage("F1", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 90, AdvancedCurveProfile.ExitConditionType.FLOW_OVER, 30)
+        val fUnderDec = AdvancedCurveProfile.Stage("F2", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 60, AdvancedCurveProfile.ExitConditionType.FLOW_UNDER, 15)
+        val finalWeight = AdvancedCurveProfile.Stage("W", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 60, AdvancedCurveProfile.ExitConditionType.WEIGHT, 3800)
+
+        assertEquals("≥2bar", AdvancedCurveCanvasView.formatExitShort(pOverInt, 0, 6))
+        assertEquals("≥2.5bar", AdvancedCurveCanvasView.formatExitShort(pOverDec, 1, 6))
+        assertEquals("≤4bar", AdvancedCurveCanvasView.formatExitShort(pUnder, 2, 6))
+        assertEquals("≥3mL/s", AdvancedCurveCanvasView.formatExitShort(fOverInt, 3, 6))
+        assertEquals("≤1.5mL/s", AdvancedCurveCanvasView.formatExitShort(fUnderDec, 4, 6))
+        val finalLabel = AdvancedCurveCanvasView.formatExitShort(finalWeight, 5, 6)
+        assertEquals("38g", finalLabel)
+        assertFalse(finalLabel.contains("✓"))
+    }
+
+    @Test
+    fun stagePillDualConditionBadgeHasZeroDanglingOrSuffix() {
+        val dualCompact = AdvancedCurveProfile.Stage(
+            name = "Wet",
+            action = AdvancedCurveProfile.StageAction.FLOW,
+            targetTenths = 30,
+            exitType = AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER,
+            exitValue = 20,
+            secondaryExitCondition = AdvancedCurveProfile.ExitCondition(AdvancedCurveProfile.ExitConditionType.WATER, 250),
+        )
+        val dualFinal = AdvancedCurveProfile.Stage(
+            name = "Finish",
+            action = AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+            targetTenths = 60,
+            exitType = AdvancedCurveProfile.ExitConditionType.WEIGHT,
+            exitValue = 3800,
+            secondaryExitCondition = AdvancedCurveProfile.ExitCondition(AdvancedCurveProfile.ExitConditionType.TIME, 45),
+        )
+        val dualLong = AdvancedCurveProfile.Stage(
+            name = "Long",
+            action = AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
+            targetTenths = 85,
+            exitType = AdvancedCurveProfile.ExitConditionType.FLOW_OVER,
+            exitValue = 25,
+            secondaryExitCondition = AdvancedCurveProfile.ExitCondition(AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER, 15),
+        )
+
+        fun fmt(st: AdvancedCurveProfile.Stage, isLast: Boolean) = AdvancedCurveEditorPane.formatStagePillExitBadge(
+            stage = st,
+            isLast = isLast,
+            singleWeightLabel = { g, last -> if (last) "至 $g 停机" else "至 $g 切段" },
+            singleTimeLabel = { s -> "持续 ${s}s" },
+            singleWaterLabel = { ml -> "注水 $ml" },
+        )
+
+        val compactBadge = fmt(dualCompact, isLast = false)
+        assertEquals("≥2bar / 25mL", compactBadge)
+        assertFalse(compactBadge.endsWith("· 或"))
+
+        val finalBadge = fmt(dualFinal, isLast = true)
+        assertEquals("38g / 45s", finalBadge)
+        assertFalse(finalBadge.endsWith("· 或"))
+
+        val longBadge = fmt(dualLong, isLast = false)
+        assertEquals("≥2.5mL/s +1", longBadge)
+        assertFalse(longBadge.contains("· 或"))
+        assertFalse(longBadge.contains("· or"))
+    }
+
+    @Test
     fun webLandingCssContainsNarrowScreen560pxTwoRowChartAndSingleColStages() {
         val cssFile = listOf(File("site/curve/curve.css"), File("../site/curve/curve.css")).first { it.isFile }
+        val htmlFile = listOf(File("site/curve/index.html"), File("../site/curve/index.html")).first { it.isFile }
+        val jsFile = listOf(File("site/curve/curve.js"), File("../site/curve/curve.js")).first { it.isFile }
         val css = cssFile.readText()
+        val html = htmlFile.readText()
+        val js = jsFile.readText()
         assertTrue(css.contains("@media (max-width: 560px)"))
+        assertTrue(css.contains(".stage-sub-token"))
         assertTrue(css.contains("white-space: nowrap"))
         assertTrue(css.contains("flex-direction: column"))
+        assertTrue(html.contains("点击下方直接拉起 OpenHOYI 导入预览"))
+        assertFalse(html.contains("点击下方按钮直接拉起 OpenHOYI 导入预览"))
+        assertTrue(js.contains("点击下方直接拉起 OpenHOYI 导入预览"))
+        assertFalse(js.contains("点击下方按钮直接拉起 OpenHOYI 导入预览"))
     }
 }

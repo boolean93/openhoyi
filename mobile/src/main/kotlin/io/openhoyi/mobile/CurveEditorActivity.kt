@@ -157,13 +157,52 @@ class CurveEditorActivity : ThemedActivity() {
             setPaddingRelative(0, style.dp(6), style.dp(4), style.dp(6))
             minimumHeight = style.dp(48); minHeight = style.dp(48)
             setSingleLine(true)
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setHorizontallyScrolling(true)
+            maxLines = 1
             hint = getString(R.string.profiles_name)
             contentDescription = getString(R.string.profiles_name)
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             setSelectAllOnFocus(true)
         }
+        val editableNameKeyListener = name.keyListener
+        fun syncNameEllipsize(focused: Boolean) {
+            if (focused) {
+                if (name.keyListener == null) name.keyListener = editableNameKeyListener
+                name.ellipsize = null
+                name.setHorizontallyScrolling(true)
+                name.maxLines = 1
+            } else {
+                // Android EditText suppresses TruncateAt.END whenever horizontallyScrolling or a KeyListener is active.
+                // Switch to display ellipsis when unfocused so long titles fade to "…" instead of hard-clipping.
+                name.maxLines = 1
+                name.setHorizontallyScrolling(false)
+                name.ellipsize = android.text.TextUtils.TruncateAt.END
+                name.keyListener = null
+                name.isFocusable = true
+                name.isFocusableInTouchMode = true
+                name.isClickable = true
+                name.scrollTo(0, 0)
+            }
+        }
+        fun beginEditingName() {
+            syncNameEllipsize(focused = true)
+            name.requestFocus()
+            name.setSelection(name.text?.length ?: 0)
+            val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            imm?.showSoftInput(name, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+        name.setOnFocusChangeListener { _, hasFocus -> syncNameEllipsize(hasFocus) }
+        name.setOnClickListener {
+            if (name.keyListener == null) beginEditingName()
+        }
+        name.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                name.clearFocus()
+                val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                imm?.hideSoftInputFromWindow(name.windowToken, 0)
+                true
+            } else false
+        }
+        syncNameEllipsize(focused = false)
         val editPenView = android.widget.ImageView(this).apply {
             setImageDrawable(
                 StudioOpticalIconDrawable(
@@ -175,10 +214,7 @@ class CurveEditorActivity : ThemedActivity() {
             )
             scaleType = android.widget.ImageView.ScaleType.CENTER
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setOnClickListener {
-                name.requestFocus()
-                name.setSelection(name.text?.length ?: 0)
-            }
+            setOnClickListener { beginEditingName() }
         }
         // Keep rename pencil snug 6dp after the curve title (wrap_content when short, ellipsize name when long),
         // while the container fills remaining width so the App-only badge stays grouped on the right.
