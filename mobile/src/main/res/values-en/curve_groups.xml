@@ -80,7 +80,7 @@
     <string name="curve_group_import_select">Groups</string>
     <string name="curve_group_import_none_summary">Groups: None</string>
     <string name="curve_group_import_selected_summary">Save to: %1$s</string>
-    <string name="curve_group_name_separator">, </string>
+    <string name="curve_group_name_separator">", "</string>
 
     <!-- Create / Rename / Delete / Manage Groups -->
     <string name="curve_group_create_title">New group</string>
