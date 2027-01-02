@@ -1503,4 +1503,444 @@ class BeanShelfSyncBackendTest {
         assertEquals("耶加雪菲 果丁丁", resp.mergedBeans[0].name)
         assertEquals(listOf("白桃", "茉莉花"), resp.mergedBeans[0].flavorNotes)
     }
+
+    @Test
+    fun clientRevertedShotsRefundsStockUnbindsJournalPreventsSelfEchoAndPropagatesToSecondPeer() {
+        val clock = AtomicLong(1_766_700_000_000L)
+        val inventory = BeanInventory(MemBinStorage(), clock = { clock.get() })
+        val metadata = BeanMetadataStore(MemTextStorage(), clock = { clock.get() })
+        val journal = BrewJournal(MemTextStorage(), clock = { clock.get() })
+        val prep = BeanPreparation(MemTextStorage(), clock = { clock.get() })
+        val linkStore = BeanSyncLinkStore(MemTextStorage())
+        val secretsStore = BeanSyncSecretsStore(MemTextStorage()) { "hoyi-srv-cli-rev" }
+
+        val beanId = "bean-a"
+        val batchId = "batch-a"
+        val linkId = "bs:bean-a"
+        inventory.addBatch("add-a", BeanBatch(batchId, Bean(beanId, "豆子 A"), 250_000L), clock.get())
+        linkStore.upsertLink(BeanSyncLinkStore.BeanLink(linkId, beanId, batchId, "bean-a", "phone-1", clock.get()))
+        linkStore.recordPeerLinkBaselineIfAbsent(
+            "phone-1",
+            BeanSyncLinkStore.PeerLinkBaseline(linkId, inventory.events().size, setOf("add-a"), emptySet(), clock.get()),
+        )
+        linkStore.recordPeerLinkBaselineIfAbsent(
+            "phone-2",
+            BeanSyncLinkStore.PeerLinkBaseline(linkId, inventory.events().size, setOf("add-a"), emptySet(), clock.get()),
+        )
+
+        // Post-link shot deducts 18g (250g -> 232g).
+        clock.addAndGet(10_000L)
+        inventory.consume("shot-dose:shot-1", batchId, 18_000L, clock.get())
+        journal.observe(
+            BrewJournal.Observation(
+                id = "shot-1", curveId = "factory-v3-002", startedAtMs = clock.get(), endedAtMs = clock.get() + 28_000L,
+                elapsedMs = 28_000L, status = "ENDED", reason = "TARGET_WEIGHT",
+                weightHundredthsGram = 3600, observedMachineElapsedSeconds = 28, timingEvidenceVersion = 1,
+            ),
+        )
+        journal.edit("shot-1", BrewJournal.Notes(beanId, "豆子 A", 18_000L, "12", "", "花香", ""))
+        assertEquals(232_000L, inventory.batches().single { it.batch.id == batchId }.balanceMg)
+        assertTrue(prep.canRevertShot("shot-1", inventory))
+
+        val backend = BeanShelfSyncBackend(
+            serverAppId = SyncProtocol.APP_ID_OPENHOYI,
+            serverBuildType = "release",
+            serverVersionName = "0.2.0",
+            deviceName = "Xiaomi Pad",
+            inventoryProvider = { inventory },
+            metadataProvider = { metadata },
+            journalProvider = { journal },
+            linkStoreProvider = { linkStore },
+            secretsStoreProvider = { secretsStore },
+            samplesProvider = { emptyList() },
+            curveMetaProvider = { BeanShelfCurveMeta("经典 9 bar", SyncProtocol.BREW_MODE_ESPRESSO, 93, "") },
+            clock = { clock.get() },
+        )
+
+        // Both phone-1 and phone-2 sync and receive shot-1.
+        for (peer in listOf("phone-1", "phone-2")) {
+            val s = backend.beginSession(peer, SyncDtos.SessionBeginRequest().apply { peerId = peer })
+            val b = backend.syncBrews(peer, SyncDtos.SyncBrewsRequest().apply { peerId = peer; sessionId = s.sessionId })
+            assertEquals(listOf("shot-1"), b.brews.map { it.shotId })
+            backend.commitSession(peer, SyncDtos.SessionCommitRequest().apply {
+                peerId = peer; sessionId = s.sessionId; ackedServerBrewSeq = b.brewSeq; ackedShotIds = listOf("shot-1")
+            })
+        }
+
+        // phone-1 deletes shot-1 in BeanShelf and reports it via clientRevertedShots.
+        clock.addAndGet(30_000L)
+        val s1 = backend.beginSession("phone-1", SyncDtos.SessionBeginRequest().apply { peerId = "phone-1" })
+        val b1 = backend.syncBrews(
+            "phone-1",
+            SyncDtos.SyncBrewsRequest().apply {
+                peerId = "phone-1"
+                sessionId = s1.sessionId
+                clientRevertedShots = listOf(SyncDtos.RevertedShotDto("shot-1", "cellar-revert:shot-1", clock.get()))
+            },
+        )
+        assertEquals(listOf("shot-1"), b1.appliedClientRevertShotIds)
+        assertTrue("Initiating peer must NOT receive revertedShots echo", b1.revertedShots.isEmpty())
+        assertEquals(250_000L, inventory.batches().single { it.batch.id == batchId }.balanceMg)
+        assertFalse("Shot must no longer be revertible on OpenHOYI", prep.canRevertShot("shot-1", inventory))
+        val journalEntry = journal.find("shot-1")!!
+        assertNull(journalEntry.notes.beanId)
+        assertNull(journalEntry.notes.beanName)
+        assertNull(journalEntry.notes.doseMg)
+        assertEquals("花香", journalEntry.notes.taste)
+        backend.commitSession("phone-1", SyncDtos.SessionCommitRequest().apply { peerId = "phone-1"; sessionId = s1.sessionId })
+        assertEquals("已同步 1 条退豆", linkStore.peerCursor("phone-1").lastSyncSummary)
+
+        // phone-1 syncs again (duplicate retry & clean follow-up) -> strictly idempotent, still 250g, zero echo
+        // in both syncLedger (no shot-revert:shot-1 serverEvent echo) and syncBrews (no revertedShots echo).
+        clock.addAndGet(5_000L)
+        val s1Retry = backend.beginSession("phone-1", SyncDtos.SessionBeginRequest().apply { peerId = "phone-1" })
+        val l1Retry = backend.syncLedger(
+            "phone-1",
+            SyncDtos.SyncLedgerRequest().apply {
+                peerId = "phone-1"
+                sessionId = s1Retry.sessionId
+                sinceServerEventSeq = 0L
+            },
+        )
+        assertTrue(
+            "Initiating peer must NOT receive shot-revert:shot-1 ledger echo",
+            l1Retry.serverEvents.none { it.eventId == "shot-revert:shot-1" },
+        )
+        val b1Retry = backend.syncBrews(
+            "phone-1",
+            SyncDtos.SyncBrewsRequest().apply {
+                peerId = "phone-1"
+                sessionId = s1Retry.sessionId
+                clientRevertedShots = listOf(SyncDtos.RevertedShotDto("shot-1", "cellar-revert:shot-1", clock.get()))
+            },
+        )
+        assertEquals(listOf("shot-1"), b1Retry.appliedClientRevertShotIds)
+        assertTrue(b1Retry.revertedShots.isEmpty())
+        assertEquals(250_000L, inventory.batches().single { it.batch.id == batchId }.balanceMg)
+
+        // phone-2 syncs next -> MUST receive revertedShots for shot-1 so all devices converge!
+        val s2 = backend.beginSession("phone-2", SyncDtos.SessionBeginRequest().apply { peerId = "phone-2" })
+        val b2 = backend.syncBrews("phone-2", SyncDtos.SyncBrewsRequest().apply { peerId = "phone-2"; sessionId = s2.sessionId })
+        assertEquals(listOf("shot-1"), b2.revertedShots.map { it.shotId })
+        assertEquals("shot-revert:shot-1", b2.revertedShots[0].revertEventId)
+    }
+
+    @Test
+    fun clientRevertIsIdempotentWithConcurrentServerRevertAndNeverAddsStockForUndeductedShot() {
+        val clock = AtomicLong(1_766_710_000_000L)
+        val inventory = BeanInventory(MemBinStorage(), clock = { clock.get() })
+        val metadata = BeanMetadataStore(MemTextStorage(), clock = { clock.get() })
+        val journal = BrewJournal(MemTextStorage(), clock = { clock.get() })
+        val prep = BeanPreparation(MemTextStorage(), clock = { clock.get() })
+        val linkStore = BeanSyncLinkStore(MemTextStorage())
+        val secretsStore = BeanSyncSecretsStore(MemTextStorage()) { "hoyi-srv-idem" }
+
+        val beanId = "bean-b"
+        val batchId = "batch-b"
+        val linkId = "bs:bean-b"
+        inventory.addBatch("add-b", BeanBatch(batchId, Bean(beanId, "豆子 B"), 100_000L), clock.get())
+        linkStore.upsertLink(BeanSyncLinkStore.BeanLink(linkId, beanId, batchId, "bean-b", "cli-1", clock.get()))
+        linkStore.recordPeerLinkBaselineIfAbsent(
+            "cli-1",
+            BeanSyncLinkStore.PeerLinkBaseline(linkId, inventory.events().size, setOf("add-b"), emptySet(), clock.get()),
+        )
+
+        // Shot 1: deducted 18g (100g -> 82g), reverted on OpenHOYI FIRST, then ALSO deleted on BeanShelf concurrently!
+        clock.addAndGet(10_000L)
+        inventory.consume("shot-dose:shot-both", batchId, 18_000L, clock.get())
+        journal.observe(
+            BrewJournal.Observation(
+                id = "shot-both", curveId = "factory-v3-002", startedAtMs = clock.get(), endedAtMs = clock.get() + 28_000L,
+                elapsedMs = 28_000L, status = "ENDED", reason = "TARGET_WEIGHT",
+                weightHundredthsGram = 3600, observedMachineElapsedSeconds = 28, timingEvidenceVersion = 1,
+            ),
+        )
+        journal.edit("shot-both", BrewJournal.Notes(beanId, "豆子 B", 18_000L))
+
+        // Shot 2: NO shot-dose event (e.g. insufficient stock / review rebind without deduction).
+        clock.addAndGet(5_000L)
+        journal.observe(
+            BrewJournal.Observation(
+                id = "shot-nodeduct", curveId = "factory-v3-002", startedAtMs = clock.get(), endedAtMs = clock.get() + 28_000L,
+                elapsedMs = 28_000L, status = "ENDED", reason = "TARGET_WEIGHT",
+                weightHundredthsGram = 3600, observedMachineElapsedSeconds = 28, timingEvidenceVersion = 1,
+            ),
+        )
+        journal.edit("shot-nodeduct", BrewJournal.Notes(beanId, "豆子 B", 18_000L))
+
+        val backend = BeanShelfSyncBackend(
+            serverAppId = SyncProtocol.APP_ID_OPENHOYI,
+            serverBuildType = "release",
+            serverVersionName = "0.2.0",
+            deviceName = "Xiaomi Pad",
+            inventoryProvider = { inventory },
+            metadataProvider = { metadata },
+            journalProvider = { journal },
+            linkStoreProvider = { linkStore },
+            secretsStoreProvider = { secretsStore },
+            samplesProvider = { emptyList() },
+            curveMetaProvider = { BeanShelfCurveMeta("经典 9 bar", SyncProtocol.BREW_MODE_ESPRESSO, 93, "") },
+            clock = { clock.get() },
+        )
+
+        // Sync both shots to cli-1.
+        val s1 = backend.beginSession("cli-1", SyncDtos.SessionBeginRequest().apply { peerId = "cli-1" })
+        val b1 = backend.syncBrews("cli-1", SyncDtos.SyncBrewsRequest().apply { peerId = "cli-1"; sessionId = s1.sessionId })
+        assertEquals(setOf("shot-both", "shot-nodeduct"), b1.brews.map { it.shotId }.toSet())
+        backend.commitSession("cli-1", SyncDtos.SessionCommitRequest().apply {
+            peerId = "cli-1"; sessionId = s1.sessionId; ackedServerBrewSeq = b1.brewSeq; ackedShotIds = listOf("shot-both", "shot-nodeduct")
+        })
+
+        // OpenHOYI reverts shot-both locally (82g -> 100g).
+        assertEquals(
+            BeanPreparation.RevertOutcome.REVERTED,
+            prep.revertSettledShot("shot-both", inventory, journal, "本地退豆"),
+        )
+        assertEquals(100_000L, inventory.batches().single { it.batch.id == batchId }.balanceMg)
+
+        // Concurrently, BeanShelf deleted BOTH shot-both and shot-nodeduct!
+        clock.addAndGet(15_000L)
+        val s2 = backend.beginSession("cli-1", SyncDtos.SessionBeginRequest().apply { peerId = "cli-1" })
+        val b2 = backend.syncBrews(
+            "cli-1",
+            SyncDtos.SyncBrewsRequest().apply {
+                peerId = "cli-1"
+                sessionId = s2.sessionId
+                clientRevertedShots = listOf(
+                    SyncDtos.RevertedShotDto("shot-both", "cellar-revert:shot-both", clock.get()),
+                    SyncDtos.RevertedShotDto("shot-nodeduct", "cellar-revert:shot-nodeduct", clock.get()),
+                )
+            },
+        )
+        assertEquals(listOf("shot-both", "shot-nodeduct"), b2.appliedClientRevertShotIds)
+        assertTrue(b2.revertedShots.isEmpty())
+        // Must remain EXACTLY 100g (never double-refunded shot-both and never invented stock for shot-nodeduct!).
+        assertEquals(100_000L, inventory.batches().single { it.batch.id == batchId }.balanceMg)
+        assertNull(journal.find("shot-nodeduct")!!.notes.beanId)
+        assertNull(journal.find("shot-nodeduct")!!.notes.doseMg)
+    }
+
+    @Test
+    fun syncLedgerRefundHandlesPreLinkTimestampNonCellarPrefixBlankReasonAndExternalLinkFallbackWithoutEcho() {
+        val clock = AtomicLong(1_766_720_000_000L)
+        val inventory = BeanInventory(MemBinStorage(), clock = { clock.get() })
+        val metadata = BeanMetadataStore(MemTextStorage(), clock = { clock.get() })
+        val journal = BrewJournal(MemTextStorage(), clock = { clock.get() })
+        val linkStore = BeanSyncLinkStore(MemTextStorage())
+        val secretsStore = BeanSyncSecretsStore(MemTextStorage()) { "hoyi-srv-ledger-ref" }
+
+        // OpenHOYI-created bean exported as hy:batch-hoyi-1 with externalBeanId initially empty.
+        val preLinkTime = clock.get() - 600_000L
+        val beanId = "bean-hoyi-1"
+        val batchId = "batch-hoyi-1"
+        inventory.addBatch("add-h1", BeanBatch(batchId, Bean(beanId, "豆子 H"), 250_000L), preLinkTime - 60_000L)
+        inventory.consume("shot-dose:hist-h1", batchId, 50_000L, preLinkTime) // balance = 200g
+
+        val backend = BeanShelfSyncBackend(
+            serverAppId = SyncProtocol.APP_ID_OPENHOYI,
+            serverBuildType = "release",
+            serverVersionName = "0.2.0",
+            deviceName = "Xiaomi Pad",
+            inventoryProvider = { inventory },
+            metadataProvider = { metadata },
+            journalProvider = { journal },
+            linkStoreProvider = { linkStore },
+            secretsStoreProvider = { secretsStore },
+            samplesProvider = { emptyList() },
+            curveMetaProvider = { BeanShelfCurveMeta("经典 9 bar", SyncProtocol.BREW_MODE_ESPRESSO, 93, "") },
+            clock = { clock.get() },
+        )
+
+        // Round 1: Export hy:batch-hoyi-1 to BeanShelf.
+        val s1 = backend.beginSession("cli-h", SyncDtos.SessionBeginRequest().apply { peerId = "cli-h" })
+        val beans1 = backend.syncBeans("cli-h", SyncDtos.SyncBeansRequest().apply { peerId = "cli-h"; sessionId = s1.sessionId })
+        val hyLinkId = SyncProtocol.openHoyiLinkId(batchId)
+        assertEquals(listOf(hyLinkId), beans1.newFromServer.map { it.linkId })
+        backend.commitSession("cli-h", SyncDtos.SessionCommitRequest().apply { peerId = "cli-h"; sessionId = s1.sessionId })
+
+        // Round 2: BeanShelf sends snapshot carrying externalBeanId = "ext-777" -> OpenHOYI backfills externalBeanId!
+        clock.addAndGet(30_000L)
+        val s2 = backend.beginSession("cli-h", SyncDtos.SessionBeginRequest().apply { peerId = "cli-h" })
+        backend.syncBeans(
+            "cli-h",
+            SyncDtos.SyncBeansRequest().apply {
+                peerId = "cli-h"
+                sessionId = s2.sessionId
+                beans = listOf(
+                    SyncDtos.BeanSnapshotDto().apply {
+                        linkId = hyLinkId
+                        externalBeanId = "ext-777"
+                        name = "豆子 H"
+                        initialMg = 250_000L
+                        balanceMg = 200_000L
+                        storageStatus = SyncProtocol.STATUS_STOCK
+                    },
+                )
+            },
+        )
+        assertEquals("ext-777", linkStore.findLink(hyLinkId)!!.externalBeanId)
+
+        // Now send 4 tricky refund events in syncLedger:
+        // 1) Pre-link timestamp explicit refund (cellar-revert:) -> MUST NOT be swallowed by Defense 2 (+15g)
+        // 2) Custom non-cellar-log prefix refund with REFUND kind & whitespace reason -> applied (+10g), NOT echoed back!
+        // 3) External bs:ext-777 linkId fallback (instead of hy:batch-hoyi-1) -> resolved and applied (+5g)!
+        // 4) Non-refund pre-link historical consume (-20g) -> STILL blocked by Defense 2!
+        val seqBefore = inventory.events().size.toLong()
+        val ledgerResp = backend.syncLedger(
+            "cli-h",
+            SyncDtos.SyncLedgerRequest().apply {
+                peerId = "cli-h"
+                sessionId = s2.sessionId
+                sinceServerEventSeq = seqBefore
+                clientEvents = listOf(
+                    SyncDtos.LedgerEventDto().apply {
+                        eventId = "cellar-revert:old-brew-1"
+                        linkId = hyLinkId
+                        kind = SyncProtocol.LEDGER_KIND_ADJUST
+                        deltaMg = 15_000L
+                        occurredAtMs = preLinkTime // > 5 min before linkedAtMs!
+                        reason = "删除历史手冲退豆"
+                    },
+                    SyncDtos.LedgerEventDto().apply {
+                        eventId = "custom-refund:2"
+                        linkId = hyLinkId
+                        kind = SyncProtocol.LEDGER_KIND_REFUND
+                        deltaMg = 10_000L
+                        occurredAtMs = clock.get()
+                        reason = "   " // whitespace only -> must fallback cleanly without HTTP 400!
+                    },
+                    SyncDtos.LedgerEventDto().apply {
+                        eventId = "brew-delete:3"
+                        linkId = "bs:ext-777" // fallback via backfilled externalBeanId!
+                        kind = SyncProtocol.LEDGER_KIND_ADJUST
+                        deltaMg = 5_000L
+                        occurredAtMs = clock.get()
+                        reason = "删除豆仓冲煮"
+                    },
+                    SyncDtos.LedgerEventDto().apply {
+                        eventId = "cellar-log:stale-prelink-consume"
+                        linkId = hyLinkId
+                        kind = SyncProtocol.LEDGER_KIND_BREW_MANUAL
+                        deltaMg = -20_000L
+                        occurredAtMs = preLinkTime
+                        reason = "陈旧历史扣豆"
+                    },
+                )
+            },
+        )
+        // 200g + 15g + 10g + 5g = 230g (stale -20g ignored by Defense 2)
+        assertEquals(230_000L, inventory.batches().single { it.batch.id == batchId }.balanceMg)
+        assertEquals(
+            setOf("cellar-revert:old-brew-1", "custom-refund:2", "brew-delete:3", "cellar-log:stale-prelink-consume"),
+            ledgerResp.appliedClientEventIds.toSet(),
+        )
+        assertTrue("Client-submitted events must NEVER echo back in serverEvents", ledgerResp.serverEvents.isEmpty())
+
+        // Simulate crash before commitSession: cli-h retries syncLedger with old sinceServerEventSeq -> STILL no echo!
+        val retryResp = backend.syncLedger(
+            "cli-h",
+            SyncDtos.SyncLedgerRequest().apply {
+                peerId = "cli-h"
+                sessionId = s2.sessionId
+                sinceServerEventSeq = seqBefore
+                clientEvents = emptyList()
+            },
+        )
+        assertTrue("Persisted clientSubmittedEventIds must prevent echo across retries", retryResp.serverEvents.isEmpty())
+    }
+
+    @Test
+    fun refundRestoresEmptyDoneBatchToStockButNeverResurrectsSoftDeletedBatch() {
+        val clock = AtomicLong(1_766_730_000_000L)
+        val inventory = BeanInventory(MemBinStorage(), clock = { clock.get() })
+        val metadata = BeanMetadataStore(MemTextStorage(), clock = { clock.get() })
+        val journal = BrewJournal(MemTextStorage(), clock = { clock.get() })
+        val linkStore = BeanSyncLinkStore(MemTextStorage())
+        val secretsStore = BeanSyncSecretsStore(MemTextStorage()) { "hoyi-srv-restore" }
+
+        // Batch 1: Emptied to 0g & marked DONE/archived (via shot-empty-1) -> clientRevertedShots restores STOCK!
+        inventory.addBatch("add-done-1", BeanBatch("batch-done-1", Bean("bean-done-1", "空袋豆1"), 18_000L), clock.get())
+        linkStore.upsertLink(BeanSyncLinkStore.BeanLink("bs:done-1", "bean-done-1", "batch-done-1", "done-1", "cli-r", clock.get()))
+        linkStore.recordPeerLinkBaselineIfAbsent("cli-r", BeanSyncLinkStore.PeerLinkBaseline("bs:done-1", inventory.events().size, setOf("add-done-1"), emptySet(), clock.get()))
+
+        // Batch 2: Emptied to 0g & marked DONE/archived -> syncLedger positive refund restores STOCK!
+        inventory.addBatch("add-done-2", BeanBatch("batch-done-2", Bean("bean-done-2", "空袋豆2"), 15_000L), clock.get())
+        linkStore.upsertLink(BeanSyncLinkStore.BeanLink("bs:done-2", "bean-done-2", "batch-done-2", "done-2", "cli-r", clock.get()))
+        linkStore.recordPeerLinkBaselineIfAbsent("cli-r", BeanSyncLinkStore.PeerLinkBaseline("bs:done-2", inventory.events().size, setOf("add-done-2"), emptySet(), clock.get()))
+
+        // Batch 3: Emptied to 0g & SOFT-DELETED on OpenHOYI -> refund MUST NEVER resurrect soft-deleted batch!
+        inventory.addBatch("add-del-3", BeanBatch("batch-del-3", Bean("bean-del-3", "软删豆3"), 18_000L), clock.get())
+        linkStore.upsertLink(BeanSyncLinkStore.BeanLink("bs:del-3", "bean-del-3", "batch-del-3", "del-3", "cli-r", clock.get()))
+        linkStore.recordPeerLinkBaselineIfAbsent("cli-r", BeanSyncLinkStore.PeerLinkBaseline("bs:del-3", inventory.events().size, setOf("add-del-3"), emptySet(), clock.get()))
+
+        clock.addAndGet(10_000L)
+        inventory.consume("shot-dose:shot-empty-1", "batch-done-1", 18_000L, clock.get())
+        metadata.markDoneAndArchive("batch-done-1", updatedAtMs = clock.get())
+        inventory.adjust("cellar-log:empty-2", "batch-done-2", -15_000L, "最后一冲", clock.get())
+        metadata.markDoneAndArchive("batch-done-2", updatedAtMs = clock.get())
+        inventory.consume("shot-dose:shot-del-3", "batch-del-3", 18_000L, clock.get())
+        metadata.setDeleted("batch-del-3", deleted = true, deletedAtMs = clock.get(), updatedAtMs = clock.get())
+
+        val backend = BeanShelfSyncBackend(
+            serverAppId = SyncProtocol.APP_ID_OPENHOYI,
+            serverBuildType = "release",
+            serverVersionName = "0.2.0",
+            deviceName = "Xiaomi Pad",
+            inventoryProvider = { inventory },
+            metadataProvider = { metadata },
+            journalProvider = { journal },
+            linkStoreProvider = { linkStore },
+            secretsStoreProvider = { secretsStore },
+            samplesProvider = { emptyList() },
+            curveMetaProvider = { BeanShelfCurveMeta("经典 9 bar", SyncProtocol.BREW_MODE_ESPRESSO, 93, "") },
+            clock = { clock.get() },
+        )
+
+        clock.addAndGet(20_000L)
+        val s = backend.beginSession("cli-r", SyncDtos.SessionBeginRequest().apply { peerId = "cli-r" })
+        // Refund Batch 2 via syncLedger
+        backend.syncLedger(
+            "cli-r",
+            SyncDtos.SyncLedgerRequest().apply {
+                peerId = "cli-r"
+                sessionId = s.sessionId
+                clientEvents = listOf(
+                    SyncDtos.LedgerEventDto().apply {
+                        eventId = "cellar-revert:empty-2"
+                        linkId = "bs:done-2"
+                        kind = SyncProtocol.LEDGER_KIND_REFUND
+                        deltaMg = 15_000L
+                        occurredAtMs = clock.get()
+                        reason = "删除手冲记录退豆"
+                    },
+                )
+            },
+        )
+        // Refund Batch 1 and Batch 3 via clientRevertedShots
+        backend.syncBrews(
+            "cli-r",
+            SyncDtos.SyncBrewsRequest().apply {
+                peerId = "cli-r"
+                sessionId = s.sessionId
+                clientRevertedShots = listOf(
+                    SyncDtos.RevertedShotDto("shot-empty-1", "cellar-revert:shot-empty-1", clock.get()),
+                    SyncDtos.RevertedShotDto("shot-del-3", "cellar-revert:shot-del-3", clock.get()),
+                )
+            },
+        )
+
+        // Batch 1 & Batch 2: refilled > 0 and auto-restored to active STOCK!
+        assertEquals(18_000L, inventory.batches().single { it.batch.id == "batch-done-1" }.balanceMg)
+        assertFalse(metadata.isArchived("batch-done-1"))
+        assertEquals(BeanMetadataStore.STATUS_STOCK, metadata.effectiveStorageStatus("batch-done-1"))
+
+        assertEquals(15_000L, inventory.batches().single { it.batch.id == "batch-done-2" }.balanceMg)
+        assertFalse(metadata.isArchived("batch-done-2"))
+        assertEquals(BeanMetadataStore.STATUS_STOCK, metadata.effectiveStorageStatus("batch-done-2"))
+
+        // Batch 3: soft-deleted batch MUST remain deleted + archived + DONE!
+        assertTrue(metadata.isDeleted("batch-del-3"))
+        assertTrue(metadata.isArchived("batch-del-3"))
+        assertEquals(BeanMetadataStore.STATUS_DONE, metadata.effectiveStorageStatus("batch-del-3"))
+    }
 }

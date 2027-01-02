@@ -120,17 +120,17 @@ public final class SyncDtos {
 
     public static HelloResponse helloFromJson(JSONObject o) {
         HelloResponse r = new HelloResponse();
-        r.protocolVersion = o.optInt("protocolVersion", 0);
-        r.minCompatibleVersion = o.optInt("minCompatibleVersion", 0);
+        r.protocolVersion = o.optInt("protocolVersion");
+        r.minCompatibleVersion = o.optInt("minCompatibleVersion");
         r.serverId = s(o, "serverId");
         r.serverAppId = s(o, "serverAppId");
         r.serverBuildType = s(o, "serverBuildType");
         r.serverVersionName = s(o, "serverVersionName");
         r.deviceName = s(o, "deviceName");
-        r.serverTimeMs = o.optLong("serverTimeMs", 0L);
+        r.serverTimeMs = o.optLong("serverTimeMs");
         r.capabilities = sl(o, "capabilities");
         r.requiresPairing = o.optBoolean("requiresPairing", true);
-        r.pairedWithClient = o.optBoolean("pairedWithClient", false);
+        r.pairedWithClient = o.optBoolean("pairedWithClient");
         return r;
     }
 
@@ -169,10 +169,10 @@ public final class SyncDtos {
         PairResponse r = new PairResponse();
         r.pairSessionId = s(o, "pairSessionId");
         r.status = s(o, "status");
-        r.expiresInSeconds = o.optInt("expiresInSeconds", 0);
+        r.expiresInSeconds = o.optInt("expiresInSeconds");
         r.authToken = ns(o, "authToken");
         r.message = ns(o, "message");
-        r.retryAfterSeconds = o.optInt("retryAfterSeconds", 0);
+        r.retryAfterSeconds = o.optInt("retryAfterSeconds");
         return r;
     }
 
@@ -193,9 +193,9 @@ public final class SyncDtos {
         r.clientAppId = s(o, "clientAppId");
         r.clientVersionName = s(o, "clientVersionName");
         r.clientDeviceName = s(o, "clientDeviceName");
-        r.lastServerEventSeq = o.optLong("lastServerEventSeq", 0L);
-        r.lastServerBrewSeq = o.optLong("lastServerBrewSeq", 0L);
-        r.lastSyncMs = o.optLong("lastSyncMs", 0L);
+        r.lastServerEventSeq = o.optLong("lastServerEventSeq");
+        r.lastServerBrewSeq = o.optLong("lastServerBrewSeq");
+        r.lastSyncMs = o.optLong("lastSyncMs");
         return r;
     }
 
@@ -219,16 +219,14 @@ public final class SyncDtos {
         r.localBatchId = s(o, "localBatchId");
         r.name = s(o, "name");
         r.roastDateIso = s(o, "roastDateIso");
-        r.initialMg = o.optLong("initialMg", 0L);
-        r.balanceMg = o.optLong("balanceMg", 0L);
-        r.archived = o.optBoolean("archived", false);
+        r.initialMg = o.optLong("initialMg");
+        r.balanceMg = o.optLong("balanceMg");
+        r.archived = o.optBoolean("archived");
         r.storageStatus = s(o, "storageStatus");
         return r;
     }
 
     public static JSONObject toJson(SessionBeginResponse r) throws JSONException {
-        JSONArray a = new JSONArray();
-        for (ServerBeanSummary b : r.activeUnlinkedBeans) a.put(toJson(b));
         return new JSONObject()
             .put("sessionId", r.sessionId)
             .put("serverTimeMs", r.serverTimeMs)
@@ -236,22 +234,18 @@ public final class SyncDtos {
             .put("serverEventSeq", r.serverEventSeq)
             .put("serverBrewSeq", r.serverBrewSeq)
             .put("linkedCount", r.linkedCount)
-            .put("activeUnlinkedBeans", a);
+            .put("activeUnlinkedBeans", jl(r.activeUnlinkedBeans, 6));
     }
 
     public static SessionBeginResponse beginRespFromJson(JSONObject o) {
         SessionBeginResponse r = new SessionBeginResponse();
         r.sessionId = s(o, "sessionId");
-        r.serverTimeMs = o.optLong("serverTimeMs", 0L);
-        r.isInitialLink = o.optBoolean("isInitialLink", false);
-        r.serverEventSeq = o.optLong("serverEventSeq", 0L);
-        r.serverBrewSeq = o.optLong("serverBrewSeq", 0L);
-        r.linkedCount = o.optInt("linkedCount", 0);
-        JSONArray a = o.optJSONArray("activeUnlinkedBeans");
-        if (a != null) for (int i = 0; i < a.length(); i++) {
-            JSONObject it = a.optJSONObject(i);
-            if (it != null) r.activeUnlinkedBeans.add(serverBeanFromJson(it));
-        }
+        r.serverTimeMs = o.optLong("serverTimeMs");
+        r.isInitialLink = o.optBoolean("isInitialLink");
+        r.serverEventSeq = o.optLong("serverEventSeq");
+        r.serverBrewSeq = o.optLong("serverBrewSeq");
+        r.linkedCount = o.optInt("linkedCount");
+        r.activeUnlinkedBeans = rl(o, "activeUnlinkedBeans", 6);
         return r;
     }
 
@@ -270,16 +264,14 @@ public final class SyncDtos {
         r.externalBeanId = s(o, "externalBeanId");
         r.name = s(o, "name");
         r.roastDateIso = s(o, "roastDateIso");
-        r.initialMg = o.optLong("initialMg", 0L);
-        r.balanceMg = o.optLong("balanceMg", 0L);
+        r.initialMg = o.optLong("initialMg");
+        r.balanceMg = o.optLong("balanceMg");
         r.status = s(o, "status");
         return r;
     }
 
     public static JSONObject toJson(ReconcileLinksRequest r) throws JSONException {
-        JSONArray a = new JSONArray();
-        for (UnlinkedCellarBean b : r.unlinkedCellarBeans) a.put(toJson(b));
-        JSONObject o = new JSONObject().put("peerId", r.peerId).put("unlinkedCellarBeans", a);
+        JSONObject o = new JSONObject().put("peerId", r.peerId).put("unlinkedCellarBeans", jl(r.unlinkedCellarBeans, 7));
         pne(o, "sessionId", r.sessionId);
         return o;
     }
@@ -288,11 +280,7 @@ public final class SyncDtos {
         ReconcileLinksRequest r = new ReconcileLinksRequest();
         r.peerId = s(o, "peerId");
         r.sessionId = s(o, "sessionId");
-        JSONArray a = o.optJSONArray("unlinkedCellarBeans");
-        if (a != null) for (int i = 0; i < a.length(); i++) {
-            JSONObject it = a.optJSONObject(i);
-            if (it != null) r.unlinkedCellarBeans.add(unlinkedCellarFromJson(it));
-        }
+        r.unlinkedCellarBeans = rl(o, "unlinkedCellarBeans", 7);
         return r;
     }
 
@@ -315,24 +303,18 @@ public final class SyncDtos {
         r.localBeanId = s(o, "localBeanId");
         r.localBatchId = s(o, "localBatchId");
         r.reconcileEventId = ns(o, "reconcileEventId");
-        r.reconcileDeltaMg = o.optLong("reconcileDeltaMg", 0L);
-        r.alignedBalanceMg = o.optLong("alignedBalanceMg", 0L);
+        r.reconcileDeltaMg = o.optLong("reconcileDeltaMg");
+        r.alignedBalanceMg = o.optLong("alignedBalanceMg");
         return r;
     }
 
     public static JSONObject toJson(ReconcileLinksResponse r) throws JSONException {
-        JSONArray a = new JSONArray();
-        for (MatchedLink m : r.matchedLinks) a.put(toJson(m));
-        return new JSONObject().put("matchedLinks", a).put("unmatchedCellarBeanIds", ja(r.unmatchedCellarBeanIds));
+        return new JSONObject().put("matchedLinks", jl(r.matchedLinks, 8)).put("unmatchedCellarBeanIds", ja(r.unmatchedCellarBeanIds));
     }
 
     public static ReconcileLinksResponse reconcileRespFromJson(JSONObject o) {
         ReconcileLinksResponse r = new ReconcileLinksResponse();
-        JSONArray a = o.optJSONArray("matchedLinks");
-        if (a != null) for (int i = 0; i < a.length(); i++) {
-            JSONObject it = a.optJSONObject(i);
-            if (it != null) r.matchedLinks.add(matchedLinkFromJson(it));
-        }
+        r.matchedLinks = rl(o, "matchedLinks", 8);
         r.unmatchedCellarBeanIds = sl(o, "unmatchedCellarBeanIds");
         return r;
     }
@@ -375,13 +357,13 @@ public final class SyncDtos {
         r.roastLevel = s(o, "roastLevel");
         r.agtron = ni(o, "agtron");
         r.roastDateIso = s(o, "roastDateIso");
-        r.roastDateCleared = o.optBoolean("roastDateCleared", false);
+        r.roastDateCleared = o.optBoolean("roastDateCleared");
         r.purchasedDateIso = s(o, "purchasedDateIso");
         r.openedOnIso = s(o, "openedOnIso");
         r.restDays = ni(o, "restDays");
         r.peakDays = ni(o, "peakDays");
-        r.initialMg = o.optLong("initialMg", 0L);
-        r.balanceMg = o.optLong("balanceMg", 0L);
+        r.initialMg = o.optLong("initialMg");
+        r.balanceMg = o.optLong("balanceMg");
         r.defaultDoseMg = nl(o, "defaultDoseMg");
         r.priceCents = nl(o, "priceCents");
         String cur = s(o, "currency");
@@ -391,7 +373,7 @@ public final class SyncDtos {
         r.archived = o.optBoolean("archived", SyncProtocol.isArchivedStorageStatus(r.storageStatus));
         r.brewStyle = s(o, "brewStyle");
         r.rating = ni(o, "rating");
-        r.pinned = o.optBoolean("pinned", false);
+        r.pinned = o.optBoolean("pinned");
         r.flavorNotes = sl(o, "flavorNotes");
         r.brewNotes = s(o, "brewNotes");
         r.remark = s(o, "remark");
@@ -401,10 +383,50 @@ public final class SyncDtos {
         return r;
     }
 
-    public static JSONObject toJson(SyncBeansRequest r) throws JSONException {
+    private static JSONArray jl(List<?> list, int type) throws JSONException {
         JSONArray a = new JSONArray();
-        for (BeanSnapshotDto b : r.beans) a.put(toJson(b));
-        JSONObject o = new JSONObject().put("peerId", r.peerId).put("sinceMs", r.sinceMs).put("beans", a);
+        if (list != null) for (Object item : list) {
+            switch (type) {
+                case 0: a.put(toJson((BeanSnapshotDto) item)); break;
+                case 1: a.put(toJson((LedgerEventDto) item)); break;
+                case 2: a.put(toJson((BrewNoteUpdateDto) item)); break;
+                case 3: a.put(toJson((RevertedShotDto) item)); break;
+                case 4: a.put(toJson((BrewRecordDto) item)); break;
+                case 5: a.put(toJson((SyncWarningDto) item)); break;
+                case 6: a.put(toJson((ServerBeanSummary) item)); break;
+                case 7: a.put(toJson((UnlinkedCellarBean) item)); break;
+                default: a.put(toJson((MatchedLink) item)); break;
+            }
+        }
+        return a;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> List<T> rl(JSONObject o, String k, int type) {
+        List<T> out = new ArrayList<T>();
+        JSONArray a = o.optJSONArray(k);
+        if (a != null) for (int i = 0; i < a.length(); i++) {
+            JSONObject it = a.optJSONObject(i);
+            if (it == null) continue;
+            Object v;
+            switch (type) {
+                case 0: v = beanFromJson(it); break;
+                case 1: v = ledgerEventFromJson(it); break;
+                case 2: v = noteUpdateFromJson(it); break;
+                case 3: v = revertedShotFromJson(it); break;
+                case 4: v = brewFromJson(it); break;
+                case 5: v = warningFromJson(it); break;
+                case 6: v = serverBeanFromJson(it); break;
+                case 7: v = unlinkedCellarFromJson(it); break;
+                default: v = matchedLinkFromJson(it); break;
+            }
+            out.add((T) v);
+        }
+        return out;
+    }
+
+    public static JSONObject toJson(SyncBeansRequest r) throws JSONException {
+        JSONObject o = new JSONObject().put("peerId", r.peerId).put("sinceMs", r.sinceMs).put("beans", jl(r.beans, 0));
         pne(o, "sessionId", r.sessionId);
         return o;
     }
@@ -413,35 +435,19 @@ public final class SyncDtos {
         SyncBeansRequest r = new SyncBeansRequest();
         r.peerId = s(o, "peerId");
         r.sessionId = s(o, "sessionId");
-        r.sinceMs = o.optLong("sinceMs", 0L);
-        JSONArray a = o.optJSONArray("beans");
-        if (a != null) for (int i = 0; i < a.length(); i++) {
-            JSONObject it = a.optJSONObject(i);
-            if (it != null) r.beans.add(beanFromJson(it));
-        }
+        r.sinceMs = o.optLong("sinceMs");
+        r.beans = rl(o, "beans", 0);
         return r;
     }
 
     public static JSONObject toJson(SyncBeansResponse r) throws JSONException {
-        JSONArray m = new JSONArray();
-        for (BeanSnapshotDto b : r.mergedBeans) m.put(toJson(b));
-        JSONArray n = new JSONArray();
-        for (BeanSnapshotDto b : r.newFromServer) n.put(toJson(b));
-        return new JSONObject().put("mergedBeans", m).put("newFromServer", n);
+        return new JSONObject().put("mergedBeans", jl(r.mergedBeans, 0)).put("newFromServer", jl(r.newFromServer, 0));
     }
 
     public static SyncBeansResponse syncBeansRespFromJson(JSONObject o) {
         SyncBeansResponse r = new SyncBeansResponse();
-        JSONArray m = o.optJSONArray("mergedBeans");
-        if (m != null) for (int i = 0; i < m.length(); i++) {
-            JSONObject it = m.optJSONObject(i);
-            if (it != null) r.mergedBeans.add(beanFromJson(it));
-        }
-        JSONArray n = o.optJSONArray("newFromServer");
-        if (n != null) for (int i = 0; i < n.length(); i++) {
-            JSONObject it = n.optJSONObject(i);
-            if (it != null) r.newFromServer.add(beanFromJson(it));
-        }
+        r.mergedBeans = rl(o, "mergedBeans", 0);
+        r.newFromServer = rl(o, "newFromServer", 0);
         return r;
     }
 
@@ -459,8 +465,8 @@ public final class SyncDtos {
         r.eventId = s(o, "eventId");
         r.linkId = s(o, "linkId");
         r.kind = s(o, "kind");
-        r.deltaMg = o.optLong("deltaMg", 0L);
-        r.occurredAtMs = o.optLong("occurredAtMs", 0L);
+        r.deltaMg = o.optLong("deltaMg");
+        r.occurredAtMs = o.optLong("occurredAtMs");
         r.shotId = ns(o, "shotId");
         r.reason = ns(o, "reason");
         return r;
@@ -475,9 +481,7 @@ public final class SyncDtos {
     }
 
     public static JSONObject toJson(SyncLedgerRequest r) throws JSONException {
-        JSONArray a = new JSONArray();
-        for (LedgerEventDto e : r.clientEvents) a.put(toJson(e));
-        JSONObject o = new JSONObject().put("peerId", r.peerId).put("sinceServerEventSeq", r.sinceServerEventSeq).put("clientEvents", a);
+        JSONObject o = new JSONObject().put("peerId", r.peerId).put("sinceServerEventSeq", r.sinceServerEventSeq).put("clientEvents", jl(r.clientEvents, 1));
         pne(o, "sessionId", r.sessionId);
         return o;
     }
@@ -486,41 +490,25 @@ public final class SyncDtos {
         SyncLedgerRequest r = new SyncLedgerRequest();
         r.peerId = s(o, "peerId");
         r.sessionId = s(o, "sessionId");
-        r.sinceServerEventSeq = o.optLong("sinceServerEventSeq", 0L);
-        JSONArray a = o.optJSONArray("clientEvents");
-        if (a != null) for (int i = 0; i < a.length(); i++) {
-            JSONObject it = a.optJSONObject(i);
-            if (it != null) r.clientEvents.add(ledgerEventFromJson(it));
-        }
+        r.sinceServerEventSeq = o.optLong("sinceServerEventSeq");
+        r.clientEvents = rl(o, "clientEvents", 1);
         return r;
     }
 
     public static JSONObject toJson(SyncLedgerResponse r) throws JSONException {
-        JSONArray w = new JSONArray();
-        for (SyncWarningDto it : r.warnings) w.put(toJson(it));
-        JSONArray se = new JSONArray();
-        for (LedgerEventDto it : r.serverEvents) se.put(toJson(it));
         return new JSONObject()
             .put("serverEventSeq", r.serverEventSeq)
             .put("appliedClientEventIds", ja(r.appliedClientEventIds))
-            .put("warnings", w)
-            .put("serverEvents", se);
+            .put("warnings", jl(r.warnings, 5))
+            .put("serverEvents", jl(r.serverEvents, 1));
     }
 
     public static SyncLedgerResponse syncLedgerRespFromJson(JSONObject o) {
         SyncLedgerResponse r = new SyncLedgerResponse();
-        r.serverEventSeq = o.optLong("serverEventSeq", 0L);
+        r.serverEventSeq = o.optLong("serverEventSeq");
         r.appliedClientEventIds = sl(o, "appliedClientEventIds");
-        JSONArray w = o.optJSONArray("warnings");
-        if (w != null) for (int i = 0; i < w.length(); i++) {
-            JSONObject it = w.optJSONObject(i);
-            if (it != null) r.warnings.add(warningFromJson(it));
-        }
-        JSONArray se = o.optJSONArray("serverEvents");
-        if (se != null) for (int i = 0; i < se.length(); i++) {
-            JSONObject it = se.optJSONObject(i);
-            if (it != null) r.serverEvents.add(ledgerEventFromJson(it));
-        }
+        r.warnings = rl(o, "warnings", 5);
+        r.serverEvents = rl(o, "serverEvents", 1);
         return r;
     }
 
@@ -541,7 +529,7 @@ public final class SyncDtos {
         r.grind = s(o, "grind");
         r.curveExpectation = s(o, "curveExpectation");
         r.nextAdjustment = s(o, "nextAdjustment");
-        r.notesUpdatedAtMs = o.optLong("notesUpdatedAtMs", 0L);
+        r.notesUpdatedAtMs = o.optLong("notesUpdatedAtMs");
         return r;
     }
 
@@ -578,28 +566,28 @@ public final class SyncDtos {
         BrewRecordDto r = new BrewRecordDto();
         r.shotId = s(o, "shotId");
         r.linkId = s(o, "linkId");
-        r.reverted = o.optBoolean("reverted", false);
+        r.reverted = o.optBoolean("reverted");
         r.deductEventId = ns(o, "deductEventId");
-        r.startedAtMs = o.optLong("startedAtMs", 0L);
-        r.endedAtMs = o.optLong("endedAtMs", 0L);
+        r.startedAtMs = o.optLong("startedAtMs");
+        r.endedAtMs = o.optLong("endedAtMs");
         String m = s(o, "mode");
         r.mode = m.isEmpty() ? SyncProtocol.BREW_MODE_ESPRESSO : m;
         r.curveId = s(o, "curveId");
         r.curveName = s(o, "curveName");
         r.recipeShareUrl = s(o, "recipeShareUrl");
-        r.doseMg = o.optLong("doseMg", 0L);
+        r.doseMg = o.optLong("doseMg");
         r.deductedDoseMg = nl(o, "deductedDoseMg");
-        r.stockAlreadySettled = o.optBoolean("stockAlreadySettled", false);
-        r.historicalBackfill = o.optBoolean("historicalBackfill", false);
+        r.stockAlreadySettled = o.optBoolean("stockAlreadySettled");
+        r.historicalBackfill = o.optBoolean("historicalBackfill");
         r.yieldHundredthsGram = ni(o, "yieldHundredthsGram");
         r.totalWaterTenthsMl = ni(o, "totalWaterTenthsMl");
-        r.durationSeconds = o.optInt("durationSeconds", 0);
+        r.durationSeconds = o.optInt("durationSeconds");
         String ds = s(o, "durationSource");
         r.durationSource = ds.isEmpty() ? SyncProtocol.DURATION_SOURCE_MACHINE : ds;
         r.targetTempC = ni(o, "targetTempC");
         r.measuredTempAvgHundredthsC = ni(o, "measuredTempAvgHundredthsC");
         r.measuredTempEndHundredthsC = ni(o, "measuredTempEndHundredthsC");
-        r.tempCompensated = o.optBoolean("tempCompensated", false);
+        r.tempCompensated = o.optBoolean("tempCompensated");
         r.peakPressureTenthsBar = ni(o, "peakPressureTenthsBar");
         r.avgPressureTenthsBar = ni(o, "avgPressureTenthsBar");
         r.avgMachineFlowTenthsMlPerSec = ni(o, "avgMachineFlowTenthsMlPerSec");
@@ -619,13 +607,14 @@ public final class SyncDtos {
     }
 
     public static RevertedShotDto revertedShotFromJson(JSONObject o) {
-        return new RevertedShotDto(s(o, "shotId"), s(o, "revertEventId"), o.optLong("revertedAtMs", 0L));
+        return new RevertedShotDto(s(o, "shotId"), s(o, "revertEventId"), o.optLong("revertedAtMs"));
     }
 
     public static JSONObject toJson(SyncBrewsRequest r) throws JSONException {
-        JSONArray a = new JSONArray();
-        for (BrewNoteUpdateDto u : r.clientNoteUpdates) a.put(toJson(u));
-        JSONObject o = new JSONObject().put("peerId", r.peerId).put("sinceBrewSeq", r.sinceBrewSeq).put("clientNoteUpdates", a);
+        JSONObject o = new JSONObject().put("peerId", r.peerId).put("sinceBrewSeq", r.sinceBrewSeq).put("clientNoteUpdates", jl(r.clientNoteUpdates, 2));
+        if (r.clientRevertedShots != null && !r.clientRevertedShots.isEmpty()) {
+            o.put("clientRevertedShots", jl(r.clientRevertedShots, 3));
+        }
         pne(o, "sessionId", r.sessionId);
         return o;
     }
@@ -634,43 +623,28 @@ public final class SyncDtos {
         SyncBrewsRequest r = new SyncBrewsRequest();
         r.peerId = s(o, "peerId");
         r.sessionId = s(o, "sessionId");
-        r.sinceBrewSeq = o.optLong("sinceBrewSeq", 0L);
-        JSONArray a = o.optJSONArray("clientNoteUpdates");
-        if (a != null) for (int i = 0; i < a.length(); i++) {
-            JSONObject it = a.optJSONObject(i);
-            if (it != null) r.clientNoteUpdates.add(noteUpdateFromJson(it));
-        }
+        r.sinceBrewSeq = o.optLong("sinceBrewSeq");
+        r.clientNoteUpdates = rl(o, "clientNoteUpdates", 2);
+        r.clientRevertedShots = rl(o, "clientRevertedShots", 3);
         return r;
     }
 
     public static JSONObject toJson(SyncBrewsResponse r) throws JSONException {
-        JSONArray b = new JSONArray();
-        for (BrewRecordDto it : r.brews) b.put(toJson(it));
-        JSONArray rv = new JSONArray();
-        for (RevertedShotDto it : r.revertedShots) rv.put(toJson(it));
-        JSONArray nu = new JSONArray();
-        for (BrewNoteUpdateDto it : r.noteUpdatesFromServer) nu.put(toJson(it));
-        return new JSONObject().put("brewSeq", r.brewSeq).put("brews", b).put("revertedShots", rv).put("noteUpdatesFromServer", nu);
+        return new JSONObject()
+            .put("brewSeq", r.brewSeq)
+            .put("brews", jl(r.brews, 4))
+            .put("revertedShots", jl(r.revertedShots, 3))
+            .put("noteUpdatesFromServer", jl(r.noteUpdatesFromServer, 2))
+            .put("appliedClientRevertShotIds", ja(r.appliedClientRevertShotIds));
     }
 
     public static SyncBrewsResponse syncBrewsRespFromJson(JSONObject o) {
         SyncBrewsResponse r = new SyncBrewsResponse();
-        r.brewSeq = o.optLong("brewSeq", 0L);
-        JSONArray b = o.optJSONArray("brews");
-        if (b != null) for (int i = 0; i < b.length(); i++) {
-            JSONObject it = b.optJSONObject(i);
-            if (it != null) r.brews.add(brewFromJson(it));
-        }
-        JSONArray rv = o.optJSONArray("revertedShots");
-        if (rv != null) for (int i = 0; i < rv.length(); i++) {
-            JSONObject it = rv.optJSONObject(i);
-            if (it != null) r.revertedShots.add(revertedShotFromJson(it));
-        }
-        JSONArray nu = o.optJSONArray("noteUpdatesFromServer");
-        if (nu != null) for (int i = 0; i < nu.length(); i++) {
-            JSONObject it = nu.optJSONObject(i);
-            if (it != null) r.noteUpdatesFromServer.add(noteUpdateFromJson(it));
-        }
+        r.brewSeq = o.optLong("brewSeq");
+        r.brews = rl(o, "brews", 4);
+        r.revertedShots = rl(o, "revertedShots", 3);
+        r.noteUpdatesFromServer = rl(o, "noteUpdatesFromServer", 2);
+        r.appliedClientRevertShotIds = sl(o, "appliedClientRevertShotIds");
         return r;
     }
 
@@ -690,9 +664,9 @@ public final class SyncDtos {
         SessionCommitRequest r = new SessionCommitRequest();
         r.peerId = s(o, "peerId");
         r.sessionId = s(o, "sessionId");
-        r.ackedServerEventSeq = o.optLong("ackedServerEventSeq", 0L);
-        r.ackedServerBrewSeq = o.optLong("ackedServerBrewSeq", 0L);
-        r.clientSyncMs = o.optLong("clientSyncMs", 0L);
+        r.ackedServerEventSeq = o.optLong("ackedServerEventSeq");
+        r.ackedServerBrewSeq = o.optLong("ackedServerBrewSeq");
+        r.clientSyncMs = o.optLong("clientSyncMs");
         r.ackedShotIds = sl(o, "ackedShotIds");
         r.ackedRevertShotIds = sl(o, "ackedRevertShotIds");
         return r;
@@ -708,10 +682,10 @@ public final class SyncDtos {
 
     public static SessionCommitResponse commitRespFromJson(JSONObject o) {
         SessionCommitResponse r = new SessionCommitResponse();
-        r.committed = o.optBoolean("committed", false);
-        r.serverTimeMs = o.optLong("serverTimeMs", 0L);
-        r.committedEventSeq = o.optLong("committedEventSeq", 0L);
-        r.committedBrewSeq = o.optLong("committedBrewSeq", 0L);
+        r.committed = o.optBoolean("committed");
+        r.serverTimeMs = o.optLong("serverTimeMs");
+        r.committedEventSeq = o.optLong("committedEventSeq");
+        r.committedBrewSeq = o.optLong("committedBrewSeq");
         return r;
     }
 
@@ -858,6 +832,7 @@ public final class SyncDtos {
         public String peerId = "", sessionId = "";
         public long sinceBrewSeq;
         public List<BrewNoteUpdateDto> clientNoteUpdates = new ArrayList<BrewNoteUpdateDto>();
+        public List<RevertedShotDto> clientRevertedShots = new ArrayList<RevertedShotDto>();
     }
 
     public static final class SyncBrewsResponse {
@@ -865,6 +840,7 @@ public final class SyncDtos {
         public List<BrewRecordDto> brews = new ArrayList<BrewRecordDto>();
         public List<RevertedShotDto> revertedShots = new ArrayList<RevertedShotDto>();
         public List<BrewNoteUpdateDto> noteUpdatesFromServer = new ArrayList<BrewNoteUpdateDto>();
+        public List<String> appliedClientRevertShotIds = new ArrayList<String>();
     }
 
     public static final class SessionCommitRequest {
