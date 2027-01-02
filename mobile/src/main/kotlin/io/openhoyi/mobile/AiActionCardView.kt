@@ -103,6 +103,8 @@ internal class AiActionCardView(
             setTextColor(if (isDanger) context.getColor(R.color.mobile_danger) else style.accent)
             background = style.shape(style.selected, radius = 20)
             setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
+            gravity = Gravity.CENTER
+            OpticalTextCentering.refineExistingPillPadding(this)
         }
         val header = object : LinearLayout(context) {
             init { gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false }
@@ -402,6 +404,17 @@ internal class AiActionCardView(
                 }
             }
             AiActionCard.Kind.CURVE_META -> card.curveMetaProposal()?.let { p ->
+                val isAdvanced = runCatching {
+                    CustomCurveDocument.decode(p.expectedDocumentJson).isAdvancedMode
+                }.getOrDefault(false)
+                if (isAdvanced) {
+                    addRow(
+                        context.getString(R.string.ai_card_advanced_custom_curve),
+                        TaskProductVisualStyle.auxiliary,
+                        secondary = true,
+                        topDp = 4,
+                    )
+                }
                 if (p.beforeName != p.afterName) {
                     addRow(words("Name: ", "名称：") + "${p.beforeName} → ${p.afterName}", TaskProductVisualStyle.body, topDp = 6)
                 }
@@ -412,7 +425,14 @@ internal class AiActionCardView(
                 }
             }
             AiActionCard.Kind.CURVE_DELETE -> card.curveDeleteProposal()?.let { p ->
-                val typeLabel = if (p.isSequence) words("User sequence", "自定义编排") else words("Custom curve", "自定义曲线")
+                val isAdvanced = !p.isSequence && runCatching {
+                    CustomCurveDocument.decode(p.expectedDocumentJson).isAdvancedMode
+                }.getOrDefault(false)
+                val typeLabel = when {
+                    p.isSequence -> words("User sequence", "自定义编排")
+                    isAdvanced -> context.getString(R.string.ai_card_advanced_custom_curve)
+                    else -> words("Custom curve", "自定义曲线")
+                }
                 addRow("$typeLabel · ${p.name}", TaskProductVisualStyle.body, topDp = 6)
                 if (p.affectedSlots.isNotEmpty()) {
                     val slotsText = p.affectedSlots.joinToString(", ") { PresetSlots.label(it) }
@@ -567,6 +587,10 @@ internal class AiActionCardView(
                         intArrayOf(style.onDisabled, context.getColor(R.color.mobile_danger)),
                     ),
                 )
+            }
+            if (card.kind == AiActionCard.Kind.CURVE_META) {
+                minHeight = style.dp(48)
+                minimumHeight = style.dp(48)
             }
             isEnabled = active
             setOnClickListener {

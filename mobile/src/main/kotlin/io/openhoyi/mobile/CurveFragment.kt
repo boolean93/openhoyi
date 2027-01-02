@@ -983,7 +983,6 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             ) == true
             renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
         }
-
         revealSavedCurve = reveal@{ id, useAfterSave ->
             val item = library.find(id)?.takeIf { it.customDocument != null || it.sequenceDocument != null } ?: return@reveal
             revealItemAndShow(item)
@@ -1700,7 +1699,11 @@ class CurveFragment : androidx.fragment.app.Fragment() {
             return
         }
         // Clear any conflicting group/filter/query so tablet two-pane onResume never wipes detail.
-        revealItemAndShow(item)
+        if (::search.isInitialized && ::curveList.isInitialized) {
+            revealItemAndShow(item)
+        } else {
+            show(item)
+        }
     }
 
     private fun revealItemAndShow(item: CurveLibraryItem) {
