@@ -35,7 +35,7 @@
     <string name="ai_limit">消息过长或当前会话已达上限，请缩短消息或开始新会话。</string>
     <string name="ai_error_network">连接失败或请求超时，请稍后重试。</string>
     <string name="ai_error_auth">API Key 无效或无访问权限，请重新设置。</string>
-    <string name="ai_error_rate">请求受限或额度不足，请稍后重试或检查 DeepSeek 账户。</string>
+    <string name="ai_error_rate">请求受限或额度不足，请稍后重试或检查当前服务商账户。</string>
     <string name="ai_error_refused">这次请求无法回答，请换一种问法。</string>
     <string name="ai_error_empty">没有收到有效回复，请重试。</string>
     <string name="ai_error_diagnostic">诊断码：%1$s</string>
@@ -66,7 +66,7 @@
     <string name="ai_model_choose_title">选择模型</string>
     <string name="ai_model_option_flash">DeepSeek Flash（推荐 · 支持图文 · 独立会话）</string>
     <string name="ai_model_option_pro">DeepSeek V4 Pro（仅文字 · 费用较高 · 独立会话）</string>
-    <string name="ai_model_image_unavailable">V4 Pro 仅支持文字。图片请切换至 Flash；原会话和草稿保留。</string>
+    <string name="ai_model_image_unavailable">当前模型不支持识图。请切换支持识图的模型；原会话和草稿保留。</string>
     <string name="ai_model_incompatible">模型或附件与当前会话不兼容，已停止。未降低安全设置、切换模型或自动重发。</string>
     <string name="ai_ocr_selected">文档已加密保存在本地；点击发送后将提取文字并发送。</string>
     <string name="ai_ocr_waiting">正在提取文档文字，完成后自动发送；离开页面可停止等待。</string>

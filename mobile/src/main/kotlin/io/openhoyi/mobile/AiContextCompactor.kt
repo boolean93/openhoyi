@@ -67,8 +67,16 @@ internal object AiContextCompactor {
         loadAttachment: (AiAttachment) -> AiPreparedAttachment = { throw AiAttachmentFailure(AiAttachmentProblem.UNAVAILABLE) },
         schemaTokens: Long = AiContextPolicy.DEFAULT_SCHEMA_TOKENS,
         diagnostics: AiDiagnostics = AiDiagnostics(),
+        protocol: AiWireProtocol = AiWireProtocol.DEEPSEEK_NATIVE,
+        budget: AiContextBudget = AiContextBudget.DEFAULT,
+        systemPrompt: String = AiChatPolicy.SYSTEM,
+        useMaxCompletionTokens: Boolean = false,
+        imageDetail: String = if (protocol == AiWireProtocol.DEEPSEEK_NATIVE) "original" else "auto",
+        allowCustomModel: Boolean = !AiModelPolicy.isBuiltInDeepSeek(history.modelId),
+        modelSpec: AiModelSpec? = null,
         checkpoint: (AiProtocolHistory) -> Boolean): AiProtocolHistory {
-        val next = compact(history, lines, input, transport, attachments, loadAttachment, schemaTokens, diagnostics)
+        val next = compact(history, lines, input, transport, attachments, loadAttachment, schemaTokens, diagnostics,
+            protocol, budget, systemPrompt, useMaxCompletionTokens, imageDetail, allowCustomModel, modelSpec)
         if (next !== history && !checkpoint(next)) throw AiFailure(AiProblem.STORAGE_LIMIT)
         return next
     }
@@ -90,34 +98,44 @@ internal object AiContextCompactor {
         diagnostics: AiDiagnostics = AiDiagnostics(),
         cooldown: AiCompactionCooldown? = null,
         onCompactionStarted: () -> Unit = {},
+        protocol: AiWireProtocol = AiWireProtocol.DEEPSEEK_NATIVE,
+        budget: AiContextBudget = AiContextBudget.DEFAULT,
+        systemPrompt: String = AiChatPolicy.SYSTEM,
+        cooldownKey: String = history.modelId,
+        useMaxCompletionTokens: Boolean = false,
+        imageDetail: String = if (protocol == AiWireProtocol.DEEPSEEK_NATIVE) "original" else "auto",
+        allowCustomModel: Boolean = !AiModelPolicy.isBuiltInDeepSeek(history.modelId),
+        modelSpec: AiModelSpec? = null,
         checkpoint: (AiProtocolHistory) -> Boolean = { true },
     ): AiCompactionOutcome {
         val additional = listOf(AiAttachmentConversation.message(input, attachments))
         val extraTokens = AiAttachmentConversation.tokens(additional)
         val imageBytes = AiAttachmentConversation.imageBytes(additional)
         if (!AiContextPolicy.matches(history, lines)) throw AiFailure(AiProblem.CONTEXT_LIMIT)
-        if (!AiContextPolicy.needsCompact(history, input, extraTokens, imageBytes, schemaTokens)) {
+        AiContextPolicy.checkMinimumWindow(budget, systemPrompt, schemaTokens)
+        if (!AiContextPolicy.needsCompact(history, input, extraTokens, imageBytes, schemaTokens, budget, systemPrompt)) {
             return AiCompactionOutcome(history)
         }
-        val projected = AiContextPolicy.projected(history, input, extraTokens, schemaTokens)
-        val fitsHard = AiContextPolicy.withinHardLimits(history, input, extraTokens, imageBytes, schemaTokens)
-        if (fitsHard && cooldown?.shouldSkipSoftCompaction(history.modelId, lines.size, projected) == true) {
+        val projected = AiContextPolicy.projected(history, input, extraTokens, schemaTokens, systemPrompt)
+        val fitsHard = AiContextPolicy.withinHardLimits(history, input, extraTokens, imageBytes, schemaTokens, budget, systemPrompt)
+        if (fitsHard && cooldown?.shouldSkipSoftCompaction(cooldownKey, lines.size, projected) == true) {
             return AiCompactionOutcome(history, degraded = AiCompactionDegradation.SKIPPED_SOFT)
         }
         onCompactionStarted()
         return try {
-            val compacted = prepare(history, lines, input, transport, attachments, loadAttachment, schemaTokens, diagnostics, checkpoint)
+            val compacted = prepare(history, lines, input, transport, attachments, loadAttachment, schemaTokens, diagnostics,
+                protocol, budget, systemPrompt, useMaxCompletionTokens, imageDetail, allowCustomModel, modelSpec, checkpoint)
             cooldown?.clear()
             AiCompactionOutcome(compacted)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: AiFailure) {
-            if (failure.problem in setOf(AiProblem.KEY, AiProblem.AUTH, AiProblem.RATE_LIMIT)) throw failure
+            if (failure.problem in setOf(AiProblem.KEY, AiProblem.AUTH, AiProblem.RATE_LIMIT, AiProblem.MODEL_NOT_FOUND, AiProblem.CONTEXT_WINDOW_TOO_SMALL)) throw failure
             if (fitsHard) {
-                cooldown?.recordFailure(history.modelId, lines.size, projected)
+                cooldown?.recordFailure(cooldownKey, lines.size, projected)
                 AiCompactionOutcome(history, degraded = AiCompactionDegradation.SKIPPED_SOFT, diagnostic = failure.diagnostic)
             } else {
-                val trimmed = localTrim(history, lines, input, extraTokens, imageBytes, schemaTokens)
+                val trimmed = localTrim(history, lines, input, extraTokens, imageBytes, schemaTokens, budget, systemPrompt, allowCustomModel, modelSpec)
                 // Best-effort checkpoint of trimmed protocol; key revision failure inside checkpoint still throws KEY.
                 checkpoint(trimmed)
                 cooldown?.clear()
@@ -133,10 +151,14 @@ internal object AiContextCompactor {
         extraTokens: Long = 0,
         imageBytes: Long = 0,
         schemaTokens: Long = AiContextPolicy.DEFAULT_SCHEMA_TOKENS,
+        budget: AiContextBudget = AiContextBudget.DEFAULT,
+        systemPrompt: String = AiChatPolicy.SYSTEM,
+        allowCustomModel: Boolean = !AiModelPolicy.isBuiltInDeepSeek(history.modelId),
+        modelSpec: AiModelSpec? = null,
     ): AiProtocolHistory {
         if (!AiContextPolicy.matches(history, lines)) throw AiFailure(AiProblem.CONTEXT_LIMIT)
-        val emptyBase = AiProtocolHistory.empty(history.modelId)
-        if (!AiContextPolicy.withinHardLimits(emptyBase, input, extraTokens, imageBytes, schemaTokens)) {
+        val emptyBase = AiProtocolHistory.empty(history.modelId, allowCustomModel = allowCustomModel)
+        if (!AiContextPolicy.withinHardLimits(emptyBase, input, extraTokens, imageBytes, schemaTokens, budget, systemPrompt)) {
             throw AiFailure(AiProblem.CONTEXT_LIMIT) // The new input alone exceeds hard working limits.
         }
         if (history.messages.isEmpty()) throw AiFailure(AiProblem.CONTEXT_LIMIT)
@@ -154,10 +176,11 @@ internal object AiContextCompactor {
                 val covered = history.coveredLines + AiContextPolicy.visible(old).size
                 if (covered <= 0 || covered % 2 != 0) continue
                 val candidate = runCatching {
-                    AiProtocolHistory.checked(retained, summary = summaryOption, coveredLines = covered, modelId = history.modelId)
+                    AiProtocolHistory.checked(retained, summary = summaryOption, coveredLines = covered,
+                        modelId = history.modelId, allowCustomModel = allowCustomModel, modelSpec = modelSpec)
                 }.getOrNull() ?: continue
                 if (AiContextPolicy.matches(candidate, lines) &&
-                    AiContextPolicy.withinHardLimits(candidate, input, extraTokens, imageBytes, schemaTokens)) {
+                    AiContextPolicy.withinHardLimits(candidate, input, extraTokens, imageBytes, schemaTokens, budget, systemPrompt)) {
                     return candidate
                 }
             }
@@ -169,14 +192,22 @@ internal object AiContextCompactor {
         transport: KoogHttpClient, attachments: List<AiAttachment> = emptyList(),
         loadAttachment: (AiAttachment) -> AiPreparedAttachment = { throw AiAttachmentFailure(AiAttachmentProblem.UNAVAILABLE) },
         schemaTokens: Long = AiContextPolicy.DEFAULT_SCHEMA_TOKENS,
-        diagnostics: AiDiagnostics = AiDiagnostics()): AiProtocolHistory {
+        diagnostics: AiDiagnostics = AiDiagnostics(),
+        protocol: AiWireProtocol = AiWireProtocol.DEEPSEEK_NATIVE,
+        budget: AiContextBudget = AiContextBudget.DEFAULT,
+        systemPrompt: String = AiChatPolicy.SYSTEM,
+        useMaxCompletionTokens: Boolean = false,
+        imageDetail: String = if (protocol == AiWireProtocol.DEEPSEEK_NATIVE) "original" else "auto",
+        allowCustomModel: Boolean = !AiModelPolicy.isBuiltInDeepSeek(history.modelId),
+        modelSpec: AiModelSpec? = null): AiProtocolHistory {
         val additional = listOf(AiAttachmentConversation.message(input, attachments))
         val extraTokens = AiAttachmentConversation.tokens(additional)
         val imageBytes = AiAttachmentConversation.imageBytes(additional)
         if (!AiContextPolicy.matches(history, lines)) throw AiFailure(AiProblem.CONTEXT_LIMIT)
-        if (!AiContextPolicy.needsCompact(history, input, extraTokens, imageBytes, schemaTokens)) return history
-        if (AiContextPolicy.projected(AiProtocolHistory.empty(history.modelId), input, extraTokens, schemaTokens) >= AiContextPolicy.COMPACT_AT) {
-            if (AiContextPolicy.projected(history, input, extraTokens, schemaTokens) <= AiContextPolicy.INPUT_TOKENS) return history
+        AiContextPolicy.checkMinimumWindow(budget, systemPrompt, schemaTokens)
+        if (!AiContextPolicy.needsCompact(history, input, extraTokens, imageBytes, schemaTokens, budget, systemPrompt)) return history
+        if (AiContextPolicy.projected(AiProtocolHistory.empty(history.modelId, allowCustomModel = allowCustomModel), input, extraTokens, schemaTokens, systemPrompt) >= budget.compactAt) {
+            if (AiContextPolicy.projected(history, input, extraTokens, schemaTokens, systemPrompt) <= budget.inputTokens) return history
             throw AiFailure(AiProblem.CONTEXT_LIMIT) // A summary cannot make this new input smaller.
         }
         val starts = history.messages.indices.filter { history.messages[it]["role"] == JsonPrimitive("user") }
@@ -184,16 +215,16 @@ internal object AiContextCompactor {
         val preferredCut = starts.lastOrNull()?.takeIf { it > 0 }
         val preferredRetained = preferredCut?.let { history.messages.drop(it) }
         val preferredFits = preferredRetained != null &&
-            AiContextPolicy.projected(AiProtocolHistory.checked(preferredRetained, modelId = history.modelId), input, extraTokens, schemaTokens) < AiContextPolicy.COMPACT_AT &&
+            AiContextPolicy.projected(AiProtocolHistory.checked(preferredRetained, modelId = history.modelId, allowCustomModel = allowCustomModel, modelSpec = modelSpec), input, extraTokens, schemaTokens, systemPrompt) < budget.compactAt &&
             AiAttachmentConversation.imageBytes(preferredRetained) + imageBytes < AiAttachmentConversation.COMPACT_IMAGE_BYTES
         val cut = if (preferredFits) preferredCut!! else {
-            val mustCompactAll = AiContextPolicy.projected(history, input, extraTokens, schemaTokens) > AiContextPolicy.INPUT_TOKENS ||
+            val mustCompactAll = AiContextPolicy.projected(history, input, extraTokens, schemaTokens, systemPrompt) > budget.inputTokens ||
                 JsonArray(history.messages).toString().toByteArray(Charsets.UTF_8).size >= AiProtocolHistory.MAX_BYTES * 3 / 4 ||
                 history.messages.size >= AiProtocolHistory.MAX_MESSAGES * 3 / 4 ||
                 AiAttachmentConversation.imageBytes(history.messages) + imageBytes >= AiAttachmentConversation.COMPACT_IMAGE_BYTES ||
                 history.messages.any { it["role"] == JsonPrimitive("tool") }
             if (!mustCompactAll || history.messages.isEmpty()) {
-                if (AiContextPolicy.projected(history, input, extraTokens, schemaTokens) <= AiContextPolicy.INPUT_TOKENS) return history
+                if (AiContextPolicy.projected(history, input, extraTokens, schemaTokens, systemPrompt) <= budget.inputTokens) return history
                 throw AiFailure(AiProblem.CONTEXT_LIMIT) // No useful compaction possible; do not bill a futile summary.
             }
             history.messages.size
@@ -202,7 +233,7 @@ internal object AiContextCompactor {
         val retained = history.messages.drop(cut)
         val covered = history.coveredLines + AiContextPolicy.visible(old).size
         if (covered <= 0 || covered % 2 != 0) throw AiFailure(AiProblem.CONTEXT_LIMIT)
-        val oldWire = try { withContext(Dispatchers.IO) { AiAttachmentConversation.wire(old.map { JsonObject(it - "reasoning_content") }, loadAttachment) } }
+        val oldWire = try { withContext(Dispatchers.IO) { AiAttachmentConversation.wire(old.map { JsonObject(it - "reasoning_content") }, imageDetail = imageDetail, load = loadAttachment) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: AiFailure) {
                 throw AiFailure(AiProblem.COMPACT_FAILED, failure.diagnostic ?: diagnostics.failure(AiFailureKind.IO).copy(stage = AiStage.PROTOCOL))
@@ -223,9 +254,13 @@ internal object AiContextCompactor {
                 put("historical_data", JsonArray(messagesForSummary))
             }.toString()
             return buildJsonObject {
-                put("model", history.modelId); put("max_tokens", AiContextPolicy.SUMMARY_TOKENS)
-                put("thinking", buildJsonObject { put("type", "disabled") })
-                put("safety_check", buildJsonObject { put("level", "high") })
+                put("model", history.modelId)
+                if (useMaxCompletionTokens) put("max_completion_tokens", budget.summaryTokens)
+                else put("max_tokens", budget.summaryTokens)
+                if (protocol == AiWireProtocol.DEEPSEEK_NATIVE) {
+                    put("thinking", buildJsonObject { put("type", "disabled") })
+                    put("safety_check", buildJsonObject { put("level", "high") })
+                }
                 put("messages", buildJsonArray {
                     add(buildJsonObject {
                         put("role", "system")
@@ -241,7 +276,7 @@ internal object AiContextCompactor {
                 })
             }
         }
-        val summaryInputBudget = AiContextPolicy.WORKING_TOKENS - AiContextPolicy.SUMMARY_TOKENS - AiContextPolicy.TOOL_RESERVE_TOKENS
+        val summaryInputBudget = (budget.workingTokens - budget.summaryTokens - budget.toolReserveTokens).coerceAtLeast(1024)
         fun fitsSummaryBudget(root: JsonObject): Boolean =
             AiAttachmentConversation.requestTokens(root) <= summaryInputBudget &&
                 root.toString().toByteArray(Charsets.UTF_8).size <= AiContextPolicy.REQUEST_BYTES
@@ -282,23 +317,25 @@ internal object AiContextCompactor {
             val response = withTimeout(AiContextPolicy.SUMMARY_TOTAL_TIMEOUT_MS) {
                 transport.post("chat/completions", request, String::class, String::class)
             }
-            AiResponsePolicy.validate(response, diagnostics)
+            AiResponsePolicy.validate(response, diagnostics, protocol)
             val choice = Json.parseToJsonElement(response).jsonObject.getValue("choices").jsonArray.first().jsonObject
             val message = choice.getValue("message").jsonObject
             val finishReason = (choice["finish_reason"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             val rawSummary = (message["content"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            if ((finishReason != "stop" && finishReason != "length") || message["role"] != JsonPrimitive("assistant") ||
+            if ((finishReason != "stop" && finishReason != "length" && finishReason != "end_turn" && finishReason != "max_tokens") ||
+                message["role"] != JsonPrimitive("assistant") ||
                 !(message["tool_calls"] as? JsonArray).isNullOrEmpty() || rawSummary.isNullOrBlank()) {
                 throw AiFailure(AiProblem.COMPACT_FAILED, diagnostics.failure(AiFailureKind.RESPONSE_POLICY).copy(stage = AiStage.VALIDATE))
             }
-            val summary = if (finishReason == "length" || rawSummary.length > AiContextPolicy.SUMMARY_CHARS) {
+            val summary = if (finishReason == "length" || finishReason == "max_tokens" || rawSummary.length > AiContextPolicy.SUMMARY_CHARS) {
                 trimSummaryAtBoundary(rawSummary, AiContextPolicy.SUMMARY_CHARS)
             } else rawSummary
             if (summary.isBlank() || summary.length > AiContextPolicy.SUMMARY_CHARS) {
                 throw AiFailure(AiProblem.COMPACT_FAILED, diagnostics.failure(AiFailureKind.RESPONSE_POLICY).copy(stage = AiStage.VALIDATE))
             }
-            val next = AiProtocolHistory.checked(retained, diagnostics, summary = summary, coveredLines = covered, modelId = history.modelId)
-            if (!AiContextPolicy.matches(next, lines) || AiContextPolicy.projected(next, input, extraTokens, schemaTokens) > AiContextPolicy.INPUT_TOKENS) {
+            val next = AiProtocolHistory.checked(retained, diagnostics, summary = summary, coveredLines = covered,
+                modelId = history.modelId, allowCustomModel = allowCustomModel, modelSpec = modelSpec)
+            if (!AiContextPolicy.matches(next, lines) || AiContextPolicy.projected(next, input, extraTokens, schemaTokens, systemPrompt) > budget.inputTokens) {
                 throw AiFailure(AiProblem.COMPACT_FAILED, diagnostics.failure(AiFailureKind.PROTOCOL_HISTORY).copy(stage = AiStage.PROTOCOL))
             }
             next
@@ -308,7 +345,7 @@ internal object AiContextCompactor {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: AiFailure) {
-            if (failure.problem in setOf(AiProblem.KEY, AiProblem.AUTH, AiProblem.RATE_LIMIT)) throw failure
+            if (failure.problem in setOf(AiProblem.KEY, AiProblem.AUTH, AiProblem.RATE_LIMIT, AiProblem.MODEL_NOT_FOUND)) throw failure
             throw AiFailure(AiProblem.COMPACT_FAILED, failure.diagnostic ?: diagnostics.failure(AiFailureKind.SDK))
         } catch (_: Exception) {
             throw AiFailure(AiProblem.COMPACT_FAILED, diagnostics.failure(AiFailureKind.SDK))

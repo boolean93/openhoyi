@@ -16,7 +16,16 @@ internal object AiSseCompletion {
     fun request(raw: String): String = JsonObject(Json.parseToJsonElement(raw).jsonObject +
         ("stream" to JsonPrimitive(true))).toString()
 
-    fun read(input: InputStream, maxBytes: Int, check: () -> Unit, emit: (AiStreamDelta) -> Unit, diagnostics: AiDiagnostics? = null, onUsage: (AiReportedUsage) -> Unit = {}): String {
+    fun read(
+        input: InputStream,
+        maxBytes: Int,
+        check: () -> Unit,
+        emit: (AiStreamDelta) -> Unit,
+        diagnostics: AiDiagnostics? = null,
+        onUsage: (AiReportedUsage) -> Unit = {},
+        protocol: AiWireProtocol = AiWireProtocol.DEEPSEEK_NATIVE,
+    ): String {
+        val compat = protocol == AiWireProtocol.OPENAI_COMPATIBLE
         val line = ByteArrayOutputStream()
         val data = StringBuilder()
         var bytes = 0L
@@ -41,6 +50,19 @@ internal object AiSseCompletion {
             val previous = target[key]?.jsonPrimitive?.content.orEmpty()
             target[key] = JsonPrimitive(previous + text)
         }
+        fun normalizeFinishReason(rawReason: JsonElement): JsonElement {
+            val text = (rawReason as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return rawReason
+            if (text == "content_filter" || (compat && text == "sensitive")) {
+                throw AiFailure(AiProblem.REFUSED, diagnostics?.failure(AiFailureKind.RESPONSE_POLICY))
+            }
+            if (!compat) return rawReason
+            return when (text) {
+                "function_call" -> JsonPrimitive("tool_calls")
+                "end_turn" -> JsonPrimitive("stop")
+                "max_tokens" -> JsonPrimitive("length")
+                else -> rawReason
+            }
+        }
         fun event() {
             if (data.isEmpty()) return
             val raw = data.toString().removeSuffix("\n")
@@ -49,29 +71,65 @@ internal object AiSseCompletion {
             if (done) fail()
             val root = try { Json.parseToJsonElement(raw).jsonObject } catch (_: Exception) { fail() }
             val nextMetadata = root.filterKeys { it in setOf("id", "created", "model", "system_fingerprint") }
-            nextMetadata.forEach { (key, value) -> if (metadata[key] != null && metadata[key] != value) fail() }
-            metadata = metadata + nextMetadata
+            if (!compat) {
+                nextMetadata.forEach { (key, value) -> if (metadata[key] != null && metadata[key] != value) fail() }
+                metadata = metadata + nextMetadata
+            } else {
+                // OpenAI-compatible proxies may drift model aliases, timestamps, or omit id on usage chunks.
+                val merged = metadata.toMutableMap()
+                nextMetadata.forEach { (key, value) ->
+                    if (value != JsonNull && (value as? JsonPrimitive)?.contentOrNull?.isNotEmpty() != false) {
+                        if (key !in merged || key == "model") merged[key] = value
+                    }
+                }
+                metadata = merged
+            }
             root["usage"]?.takeIf { it != JsonNull }?.let {
                 usage = it
-                AiUsagePolicy.reported(JsonObject(metadata + ("usage" to it)).toString())?.let(onUsage)
+                // In compat mode, intermediate chunks may carry partial usage; defer onUsage until stream end so final usage wins.
+                if (!compat) {
+                    AiUsagePolicy.reported(JsonObject(metadata + ("usage" to it)).toString(), strictTotal = true)?.let(onUsage)
+                }
             }
             if (root["error"] != null && root["error"] != JsonNull) fail()
-            val choices = root["choices"] as? JsonArray ?: fail()
+            val choicesElement = root["choices"]
+            if (compat && (choicesElement == null || choicesElement == JsonNull)) {
+                if (root["usage"] != null && root["usage"] != JsonNull) return
+                fail()
+            }
+            val choices = choicesElement as? JsonArray ?: fail()
             if (choices.isEmpty()) return
             if (choices.size != 1) fail()
             val choice = choices.single() as? JsonObject ?: fail()
-            if ((choice["index"] as? JsonPrimitive)?.intOrNull != 0) fail()
-            if (terminal != null) fail()
+            val choiceIndex = (choice["index"] as? JsonPrimitive)?.intOrNull
+            if (choiceIndex != null && choiceIndex != 0) fail()
+            if (!compat && choiceIndex == null) fail()
             val delta = choice["delta"] as? JsonObject ?: fail()
             // Refusal must win before emitting content, even if the stream later loses [DONE].
             val refusal = delta["refusal"]
-            if (choice["finish_reason"] == JsonPrimitive("content_filter") ||
-                (refusal != null && refusal != JsonNull &&
-                    ((refusal as? JsonPrimitive)?.takeIf { it.isString }?.content?.isNotBlank() != false))) {
+            val rawFinish = choice["finish_reason"]?.takeIf { it != JsonNull }
+            val finishReason = rawFinish?.let(::normalizeFinishReason)
+            if (terminal != null) {
+                if (compat) {
+                    val hasPayload = listOf("content", "reasoning_content", "reasoning", "refusal").any { k ->
+                        val v = delta[k]
+                        v != null && v != JsonNull && ((v as? JsonPrimitive)?.contentOrNull?.isNotEmpty() != false)
+                    } || ((delta["tool_calls"] as? JsonArray)?.isNotEmpty() == true)
+                    val compatibleFinish = finishReason == null || finishReason == terminal
+                    if (!hasPayload && compatibleFinish) return
+                }
+                fail()
+            }
+            if (refusal != null && refusal != JsonNull &&
+                ((refusal as? JsonPrimitive)?.takeIf { it.isString }?.content?.isNotBlank() != false)) {
                 throw AiFailure(AiProblem.REFUSED, diagnostics?.failure(AiFailureKind.RESPONSE_POLICY))
             }
-            if (delta.keys.any { it !in setOf("role", "content", "reasoning_content", "refusal", "tool_calls") }) fail()
-            delta["role"]?.let { if (it != JsonPrimitive("assistant")) fail() }
+            if (!compat && delta.keys.any { it !in setOf("role", "content", "reasoning_content", "refusal", "tool_calls") }) fail()
+            delta["role"]?.let { roleVal ->
+                val allowedRole = roleVal == JsonPrimitive("assistant") ||
+                    (compat && (roleVal == JsonNull || roleVal == JsonPrimitive("")))
+                if (!allowedRole) fail()
+            }
             for (key in listOf("content", "reasoning_content", "refusal")) delta[key]?.let { value ->
                 if (key == "refusal" && value != JsonNull && ((value as? JsonPrimitive)?.isString != true)) {
                     throw AiFailure(AiProblem.REFUSED, diagnostics?.failure(AiFailureKind.RESPONSE_POLICY))
@@ -88,28 +146,55 @@ internal object AiSseCompletion {
                     if (text.isNotEmpty() && key != "refusal") { check(); emit(if (key == "content") AiStreamDelta.Content(text) else AiStreamDelta.Reasoning(text)) }
                 }
             }
-            delta["tool_calls"]?.let { value ->
+            if (compat && (delta["reasoning_content"] == null || delta["reasoning_content"] == JsonNull ||
+                    (delta["reasoning_content"] as? JsonPrimitive)?.contentOrNull.isNullOrEmpty())) {
+                delta["reasoning"]?.takeIf { it != JsonNull }?.let { value ->
+                    val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    if (text != null) {
+                        account(text)
+                        texts.getOrPut("reasoning_content") { StringBuilder() }.append(text)
+                        if (text.isNotEmpty()) { check(); emit(AiStreamDelta.Reasoning(text)) }
+                    }
+                }
+            }
+            delta["tool_calls"]?.takeIf { it != JsonNull }?.let { value ->
                 (value as? JsonArray ?: fail()).forEach { item ->
                     val part = item as? JsonObject ?: fail()
-                    val index = (part["index"] as? JsonPrimitive)?.intOrNull ?: fail()
+                    val explicitIndex = (part["index"] as? JsonPrimitive)?.intOrNull
+                    val index = explicitIndex ?: if (compat) {
+                        val partId = (part["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }
+                        if (partId != null) {
+                            tools.entries.firstOrNull { (it.value["id"] as? JsonPrimitive)?.contentOrNull == partId }?.key ?: tools.size
+                        } else if (tools.isNotEmpty()) tools.lastKey() else 0
+                    } else fail()
                     if (index !in 0 until AiChatPolicy.TOOL_CALLS) fail()
                     val tool = tools.getOrPut(index) { mutableMapOf() }
-                    for (key in listOf("id", "type")) part[key]?.let { field ->
-                        if ((field as? JsonPrimitive)?.isString != true || field.content.isEmpty()) fail()
+                    for (key in listOf("id", "type")) part[key]?.takeIf { it != JsonNull }?.let { field ->
+                        if ((field as? JsonPrimitive)?.isString != true) fail()
+                        if (field.content.isEmpty()) {
+                            if (!compat) fail()
+                            return@let
+                        }
                         if (key == "type" && field != JsonPrimitive("function")) fail()
                         if (key in tool && tool[key] != field) fail()
                         tool[key] = field
                     }
-                    part["function"]?.let { function ->
+                    part["function"]?.takeIf { it != JsonNull }?.let { function ->
                         val fields = (function as? JsonObject) ?: fail()
                         val merged = (tool["function"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
-                        fields["name"]?.let { append(merged, "name", it) }
-                        fields["arguments"]?.let { append(merged, "arguments", it) }
+                        fields["name"]?.takeIf { it != JsonNull }?.let { append(merged, "name", it) }
+                        fields["arguments"]?.takeIf { it != JsonNull }?.let { append(merged, "arguments", it) }
                         tool["function"] = JsonObject(merged)
+                    }
+                    if (compat) {
+                        // Preserve provider-specific tool metadata such as Gemini extra_content.google.thought_signature.
+                        part["extra_content"]?.takeIf { it != JsonNull }?.let { extra ->
+                            tool["extra_content"] = extra
+                        }
                     }
                 }
             }
-            choice["finish_reason"]?.takeIf { it != JsonNull }?.let { terminal = it }
+            finishReason?.let { terminal = it }
         }
         fun endLine() {
             val raw = line.toByteArray(); line.reset()
@@ -122,23 +207,41 @@ internal object AiSseCompletion {
             }
         }
         var wasCr = false
-        while (!done) {
-            check()
-            val byte = input.read()
-            check()
-            if (byte < 0) fail() // A partial frame or missing [DONE] is never a completed response.
-            // Per-token envelopes can dwarf the final JSON. Keep a separate finite wire budget;
-            // payload and final assembled JSON retain a separate bounded memory ceiling.
-            if (++bytes > minOf(AiContextPolicy.STREAM_WIRE_BYTES, maxBytes.toLong() * 128)) limited(AiFailureKind.STREAM_WIRE_LIMIT)
-            if (wasCr) { wasCr = false; if (byte == 10) continue }
-            when (byte) {
-                13 -> { endLine(); wasCr = true }
-                10 -> endLine()
-                else -> {
-                    if (line.size() >= maxBytes || data.length >= maxBytes) limited()
-                    line.write(byte)
+        var compatUsageEmitted = false
+        fun emitFinalCompatUsage() {
+            if (!compat || compatUsageEmitted) return
+            val finalUsage = usage ?: return
+            compatUsageEmitted = true
+            AiUsagePolicy.reported(JsonObject(metadata + ("usage" to finalUsage)).toString(), strictTotal = false)?.let(onUsage)
+        }
+        try {
+            while (!done) {
+                check()
+                val byte = input.read()
+                check()
+                if (byte < 0) {
+                    if (compat) {
+                        if (line.size() > 0) endLine()
+                        if (data.isNotEmpty()) event()
+                        if (done || terminal != null) { done = true; break }
+                    }
+                    fail() // A partial frame or missing [DONE] (without terminal finish_reason in compat) is never complete.
+                }
+                // Per-token envelopes can dwarf the final JSON. Keep a separate finite wire budget;
+                // payload and final assembled JSON retain a separate bounded memory ceiling.
+                if (++bytes > minOf(AiContextPolicy.STREAM_WIRE_BYTES, maxBytes.toLong() * 128)) limited(AiFailureKind.STREAM_WIRE_LIMIT)
+                if (wasCr) { wasCr = false; if (byte == 10) continue }
+                when (byte) {
+                    13 -> { endLine(); wasCr = true }
+                    10 -> endLine()
+                    else -> {
+                        if (line.size() >= maxBytes || data.length >= maxBytes) limited()
+                        line.write(byte)
+                    }
                 }
             }
+        } finally {
+            emitFinalCompatUsage()
         }
         check()
         texts.forEach { (key, value) -> message[key] = JsonPrimitive(value.toString()) }
@@ -146,19 +249,22 @@ internal object AiSseCompletion {
             if (tools.keys.toList() != (0 until tools.size).toList()) fail()
             val ids = mutableSetOf<String>()
             if (terminal in listOf(JsonPrimitive("stop"), JsonPrimitive("tool_calls"))) tools.values.forEach { tool ->
+                if (compat && "type" !in tool) tool["type"] = JsonPrimitive("function")
                 val id = (tool["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: fail()
                 if (!ids.add(id) || tool["type"] != JsonPrimitive("function")) fail()
                 val function = tool["function"] as? JsonObject ?: fail()
-                for (key in listOf("name", "arguments")) {
-                    val value = (function[key] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: fail()
-                    if (value.isEmpty()) fail()
-                    if (key == "arguments") {
-                        val parsed = try { Json.parseToJsonElement(value) } catch (_: Exception) { fail() }
-                        if (parsed !is JsonObject) fail()
-                    }
+                val name = (function["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: fail()
+                if (name.isEmpty()) fail()
+                val rawArgs = (function["arguments"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                val normalizedArgs = if (compat && rawArgs.isNullOrBlank()) "{}" else rawArgs ?: fail()
+                if (normalizedArgs.isEmpty()) fail()
+                val parsed = try { Json.parseToJsonElement(normalizedArgs) } catch (_: Exception) { fail() }
+                if (parsed !is JsonObject) fail()
+                if (compat && normalizedArgs != rawArgs) {
+                    tool["function"] = JsonObject(function + ("arguments" to JsonPrimitive(normalizedArgs)))
                 }
             }
-            // index locates streaming fragments; complete tool calls use id/type/function only.
+            // index locates streaming fragments; complete tool calls use id/type/function (+ extra_content) only.
             message["tool_calls"] = JsonArray(tools.values.map { JsonObject(it) })
         }
         val result = JsonObject(metadata + mapOf("object" to JsonPrimitive("chat.completion"),

@@ -75,7 +75,12 @@ internal class AiAndroidUiChecks(private val test: Instrumentation, private val 
             }
             ownsAlias = true // Alias was absent above; even a failed save may have generated this fixture's alias.
             expect(keyStore.save("fake-sentinel-ui-$id"))
-            val keyActivity = launch(AiKeyActivity::class.java)
+            val keyActivity = test.startActivitySync(
+                Intent(context, AiKeyActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(AiKeyActivity.EXTRA_PROVIDER_ID, AiProviderCatalog.DEEPSEEK_ID)
+            ) as AiKeyActivity
+            SystemClock.sleep(200)
             onMain {
                 val input = field<EditText>(keyActivity, "input")
                 expect(input.text.isEmpty())

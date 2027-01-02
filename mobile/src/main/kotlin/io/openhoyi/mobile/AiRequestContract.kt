@@ -6,6 +6,19 @@ import kotlinx.serialization.json.*
 internal object AiRequestContract {
     fun forDeepSeek(raw: String): String = withoutEmptyRequired(withAssistantContent(raw))
 
+    fun forProtocol(raw: String, protocol: AiWireProtocol, sendStreamOptions: Boolean = false): String {
+        if (protocol == AiWireProtocol.DEEPSEEK_NATIVE) return forDeepSeek(raw)
+        var result = withoutEmptyRequired(withAssistantContent(raw))
+        val root = try { Json.parseToJsonElement(result) as? JsonObject } catch (_: Exception) { null } ?: return result
+        val updated = root.toMutableMap()
+        // Never leak DeepSeek-exclusive safety_check to third-party OpenAI-compatible endpoints.
+        updated.remove("safety_check")
+        if (sendStreamOptions && (updated["stream"] as? JsonPrimitive)?.booleanOrNull == true && "stream_options" !in updated) {
+            updated["stream_options"] = buildJsonObject { put("include_usage", true) }
+        }
+        return JsonObject(updated).toString()
+    }
+
     /** Empty required is redundant for optional arguments, but invalid in JSON Schema draft-04. */
     internal fun withoutEmptyRequired(raw: String): String {
         if (!raw.contains("\"tools\"")) return raw

@@ -2,7 +2,7 @@ package io.openhoyi.mobile
 
 /** UI vocabulary only. Resource mapping belongs to the Android host, never provider error text. */
 internal object AiErrorPresentation {
-    enum class Semantic { KEY, ACCESS, RATE, REFUSED, INPUT, CONTEXT, RESPONSE, TOOL, MODEL_BUDGET, SEARCH_BUDGET, TOOL_BUDGET, TOOL_RESULT_BUDGET, AGENT_BUDGET, REPLY_TIMEOUT, REQUEST, STORAGE, MODEL, ATTACHMENT, COMPACT, PROTOCOL, EMPTY, CONNECTION, CONNECT_TIMEOUT, READ_TIMEOUT, TIMEOUT, SERVICE, LOCAL_PROCESSING, UNKNOWN }
+    enum class Semantic { KEY, ACCESS, RATE, REFUSED, INPUT, CONTEXT, CONTEXT_WINDOW_TOO_SMALL, RESPONSE, TOOL, MODEL_BUDGET, SEARCH_BUDGET, TOOL_BUDGET, TOOL_RESULT_BUDGET, AGENT_BUDGET, REPLY_TIMEOUT, REQUEST, STORAGE, MODEL, MODEL_NOT_FOUND, ATTACHMENT, COMPACT, PROTOCOL, EMPTY, CONNECTION, CONNECT_TIMEOUT, READ_TIMEOUT, TIMEOUT, SERVICE, LOCAL_PROCESSING, UNKNOWN }
 
     fun semantic(problem: AiProblem, diagnostic: AiDiagnostic?): Semantic = when (problem) {
         AiProblem.KEY -> Semantic.KEY
@@ -11,6 +11,7 @@ internal object AiErrorPresentation {
         AiProblem.REFUSED -> Semantic.REFUSED
         AiProblem.LIMIT, AiProblem.INPUT_LIMIT -> Semantic.INPUT
         AiProblem.CONTEXT_LIMIT -> Semantic.CONTEXT
+        AiProblem.CONTEXT_WINDOW_TOO_SMALL -> Semantic.CONTEXT_WINDOW_TOO_SMALL
         AiProblem.RESPONSE_LIMIT -> Semantic.RESPONSE
         AiProblem.TOOL_LIMIT -> when (diagnostic?.kind) {
             AiFailureKind.MODEL_REQUEST_BUDGET -> Semantic.MODEL_BUDGET
@@ -23,6 +24,7 @@ internal object AiErrorPresentation {
         AiProblem.REQUEST_LIMIT -> Semantic.REQUEST
         AiProblem.STORAGE_LIMIT -> Semantic.STORAGE
         AiProblem.MODEL -> Semantic.MODEL
+        AiProblem.MODEL_NOT_FOUND -> Semantic.MODEL_NOT_FOUND
         AiProblem.ATTACHMENT -> Semantic.ATTACHMENT
         AiProblem.COMPACT_FAILED -> Semantic.COMPACT
         AiProblem.PROTOCOL -> Semantic.PROTOCOL
@@ -37,6 +39,7 @@ internal object AiErrorPresentation {
         d?.kind == AiFailureKind.RESPONSE_POLICY -> Semantic.SERVICE
         d?.httpStatus == 401 || d?.httpStatus == 403 -> Semantic.ACCESS
         d?.httpStatus == 402 || d?.httpStatus == 429 -> Semantic.RATE
+        d?.httpStatus == 404 -> Semantic.MODEL_NOT_FOUND
         d?.httpStatus in 500..599 -> Semantic.SERVICE
         d?.kind == AiFailureKind.CONNECT_TIMEOUT -> Semantic.CONNECT_TIMEOUT
         d?.kind == AiFailureKind.READ_TIMEOUT -> Semantic.READ_TIMEOUT
@@ -52,11 +55,20 @@ internal object AiErrorPresentation {
     private val connectionKinds = setOf(AiFailureKind.DNS, AiFailureKind.TLS, AiFailureKind.CONNECT, AiFailureKind.IO)
     private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
+    private val knownPresetModelIds: Set<String> by lazy {
+        AiProviderCatalog.presets.flatMap { preset -> preset.models.map { it.id } }.toSet()
+    }
+
     /** Mock-only host call. Each value is closed or bounded, never a Throwable or provider payload. */
     fun mockDetails(buildCode: Int, modelId: String, diagnostic: AiDiagnostic?, attemptId: String? = null,
         previousUnsuccessfulAttemptId: String? = null): String {
         fun id(value: String?) = value?.takeIf { it.length == 36 && uuid.matches(it) } ?: "unknown"
-        val model = when (modelId) { AiModelPolicy.FLASH -> "flash"; AiModelPolicy.PRO -> "pro"; else -> "unknown" }
+        val model = when {
+            modelId == AiModelPolicy.FLASH -> "flash"
+            modelId == AiModelPolicy.PRO -> "pro"
+            modelId in knownPresetModelIds -> modelId
+            else -> "unknown"
+        }
         return listOfNotNull("Build: ${buildCode.takeIf { it >= 0 } ?: "unknown"}", "Model: $model · reply",
             "Stage: ${diagnostic?.stage?.name ?: "unknown"} / ${diagnostic?.kind?.name ?: "unknown"}",
             "HTTP: ${diagnostic?.httpStatus?.takeIf { it in 100..599 } ?: "unknown"}",

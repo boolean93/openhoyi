@@ -23,13 +23,16 @@ internal fun ThemedActivity.historyAiReviewButton(
     setOnClickListener {
         if (reading) return@setOnClickListener
         if (!access.hasConfiguredKey()) {
-            val message = if (AiKeyStore(activity).status() == AiKeyStatus.MISSING)
-                R.string.ai_key_missing else R.string.ai_key_unavailable
+            val registry = AiProviderRegistry.get(activity)
+            val providerKeys = AiProviderKeyStore(activity)
+            val active = registry.activeProvider(providerKeys)
+            val message = if (providerKeys.status(active.id) == AiKeyStatus.UNAVAILABLE)
+                R.string.ai_key_unavailable else R.string.ai_key_missing
             beanShowDialog(AlertDialog.Builder(activity)
                 .setTitle(R.string.completion_card_review)
                 .setMessage(message)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.ai_key_title) { _, _ ->
+                .setPositiveButton(R.string.ai_providers_title) { _, _ ->
                     startActivity(Intent(activity, AiKeyActivity::class.java))
                 }.create())
             return@setOnClickListener

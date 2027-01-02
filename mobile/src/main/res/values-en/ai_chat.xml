@@ -35,7 +35,7 @@
     <string name="ai_limit">The message or chat limit was reached. Shorten your message or start a new chat.</string>
     <string name="ai_error_network">Connection failed or timed out. Try again later.</string>
     <string name="ai_error_auth">Invalid API Key or access denied. Please set your key again.</string>
-    <string name="ai_error_rate">Rate limit or insufficient balance. Try later or check your DeepSeek account.</string>
+    <string name="ai_error_rate">Rate limit or insufficient balance. Try later or check your provider account.</string>
     <string name="ai_error_refused">This request could not be answered. Try rephrasing it.</string>
     <string name="ai_error_empty">No valid reply received. Try again.</string>
     <string name="ai_error_diagnostic">Diagnostic: %1$s</string>
@@ -66,7 +66,7 @@
     <string name="ai_model_choose_title">Choose model</string>
     <string name="ai_model_option_flash">DeepSeek Flash (Recommended · Text &amp; images · Separate chat)</string>
     <string name="ai_model_option_pro">DeepSeek V4 Pro (Text only · Higher cost · Separate chat)</string>
-    <string name="ai_model_image_unavailable">V4 Pro accepts text only. Switch to Flash for images; conversations and drafts are retained.</string>
+    <string name="ai_model_image_unavailable">The current model does not support images. Switch to a vision-capable model; chats and drafts are retained.</string>
     <string name="ai_model_incompatible">Model or attachment incompatible with this conversation. Stopped without lowering safety, changing models or resending.</string>
     <string name="ai_ocr_selected">Document encrypted locally; tapping Send extracts text and sends your message.</string>
     <string name="ai_ocr_waiting">Extracting document text; sending automatically when ready. Leaving stops waiting.</string>

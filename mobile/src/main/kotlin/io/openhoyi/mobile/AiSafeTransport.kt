@@ -18,6 +18,8 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.URL
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -26,10 +28,45 @@ import javax.net.ssl.SSLException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.reflect.KClass
+
+internal data class AiTransportEndpoint(
+    val chatEndpoint: String = AiSafeTransport.ENDPOINT,
+    val searchEndpoint: String? = AiSafeTransport.SEARCH_ENDPOINT,
+    val protocol: AiWireProtocol = AiWireProtocol.DEEPSEEK_NATIVE,
+    val allowOptionalKey: Boolean = false,
+    val allowInsecureLanHttp: Boolean = false,
+    val sendStreamOptions: Boolean = false,
+    val extraHeaders: Map<String, String> = emptyMap(),
+    val dnsResolver: ((String) -> Array<InetAddress>)? = null,
+) {
+    companion object {
+        val DEEPSEEK = AiTransportEndpoint()
+
+        fun fromProvider(provider: AiProviderConfig, dnsResolver: ((String) -> Array<InetAddress>)? = null): AiTransportEndpoint =
+            AiTransportEndpoint(
+                chatEndpoint = provider.chatCompletionsUrl(),
+                searchEndpoint = if (provider.supportsWebSearch) AiSafeTransport.SEARCH_ENDPOINT else null,
+                protocol = provider.protocol,
+                allowOptionalKey = provider.authMode == AiAuthMode.OPTIONAL_BEARER,
+                allowInsecureLanHttp = provider.allowInsecureLanHttp,
+                sendStreamOptions = provider.sendStreamOptions,
+                extraHeaders = provider.extraHeaders,
+                dnsResolver = dnsResolver,
+            )
+    }
+}
+
+internal sealed class AiConnectionTestResult {
+    data class Success(val latencyMillis: Long) : AiConnectionTestResult()
+    data class Failure(
+        val problem: AiProblem,
+        val httpStatus: Int? = null,
+        val endpointReason: AiEndpointRejectReason? = null,
+    ) : AiConnectionTestResult()
+}
 
 internal class AiRequestBudget {
     private val requests = AtomicInteger()
@@ -82,7 +119,7 @@ internal class AiSafeTransport(
     private val key: () -> String,
     private val keyStillCurrent: () -> Boolean,
     private val budget: AiRequestBudget,
-    private val connection: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
+    private val connection: ((URL) -> HttpURLConnection)? = null,
     private val maxResponseBytes: Int = AiContextPolicy.RESPONSE_BYTES,
     private val diagnostics: AiDiagnostics = AiDiagnostics(),
     private val errorReadTimeoutMillis: Long = 2000,
@@ -93,12 +130,13 @@ internal class AiSafeTransport(
     private val sendPermit: () -> Boolean = { true },
     private val beforeChatWrite: () -> Unit = {},
     private val readTimeoutMillis: Int = 30_000,
+    private val endpointConfig: AiTransportEndpoint = AiTransportEndpoint.DEEPSEEK,
 ) : KoogHttpClient {
     init { require(errorReadTimeoutMillis in 1..2000); require(readTimeoutMillis in 1..120_000) }
-    override val clientName = "OpenHOYI-DeepSeek"
+    override val clientName = if (endpointConfig.protocol == AiWireProtocol.DEEPSEEK_NATIVE) "OpenHOYI-DeepSeek" else "OpenHOYI-OpenAICompat"
     private val closed = AtomicBoolean()
     private val closeSignal = CompletableDeferred<Unit>()
-    private val active = AtomicReference<HttpsURLConnection?>()
+    private val active = AtomicReference<HttpURLConnection?>()
 
     override suspend fun <T : Any, R : Any> post(path: String, requestBody: T, requestBodyType: KClass<T>,
         responseType: KClass<R>, parameters: Map<String, String>, headers: Map<String, String>): R {
@@ -110,6 +148,9 @@ internal class AiSafeTransport(
     }
 
     suspend fun search(query: String): String {
+        if (endpointConfig.protocol != AiWireProtocol.DEEPSEEK_NATIVE || endpointConfig.searchEndpoint == null) {
+            throw AiFailure(AiProblem.TOOL_LIMIT)
+        }
         val body = AiWebSearch.request(query) ?: throw AiFailure(AiProblem.TOOL_LIMIT)
         return send(body, true)
     }
@@ -118,13 +159,34 @@ internal class AiSafeTransport(
         val model = Json.parseToJsonElement(raw).jsonObject["model"]?.jsonPrimitive?.content
         AiUsagePolicy.model(model) ?: "unknown"
     } catch (_: Exception) { "unknown" }
+
+    private fun openCheckedConnection(endpoint: String, allowLanHttp: Boolean): HttpURLConnection {
+        val customFactory = connection
+        if (customFactory != null) {
+            val validated = AiEndpointPolicy.validateUrl(endpoint, allowLanHttp)
+            endpointConfig.dnsResolver?.let { resolver ->
+                AiEndpointPolicy.validateAndResolve(endpoint, allowLanHttp, resolver)
+            }
+            val socket = customFactory(validated.url)
+            if (socket.url.toString() != endpoint) throw AiFailure(AiProblem.NETWORK)
+            return socket
+        }
+        val resolver = endpointConfig.dnsResolver ?: sandboxDnsResolver ?: { host -> InetAddress.getAllByName(host) }
+        val resolved = AiEndpointPolicy.validateAndResolve(endpoint, allowLanHttp, resolver)
+        return AiEndpointPolicy.openPinnedConnection(resolved, connectTimeoutMs = 15_000, allowInsecureLanHttp = allowLanHttp)
+    }
+
     private suspend fun send(requestBody: String, search: Boolean): String {
         diagnostics.httpStatus = null
         diagnostics.stage = AiStage.TRANSPORT
-        val endpoint = if (search) SEARCH_ENDPOINT else ENDPOINT
+        val endpoint = if (search) requireNotNull(endpointConfig.searchEndpoint) else endpointConfig.chatEndpoint
+        val allowLan = if (search) false else endpointConfig.allowInsecureLanHttp
+        val protocol = endpointConfig.protocol
         var bytes = requestBody.toByteArray(Charsets.UTF_8)
         if (bytes.size > AiContextPolicy.REQUEST_BYTES) { bytes.fill(0); throw AiFailure(AiProblem.REQUEST_LIMIT) }
-        val corrected = if (search) requestBody else AiSseCompletion.request(AiRequestContract.forDeepSeek(requestBody))
+        val corrected = if (search) requestBody else AiRequestContract.forProtocol(
+            AiSseCompletion.request(requestBody), protocol, endpointConfig.sendStreamOptions
+        )
         if (corrected != requestBody) { bytes.fill(0); bytes = corrected.toByteArray(Charsets.UTF_8) }
         if (bytes.size > AiContextPolicy.REQUEST_BYTES) { bytes.fill(0); throw AiFailure(AiProblem.REQUEST_LIMIT) }
         try { if (search) budget.search() else budget.request() } catch (failure: AiFailure) { bytes.fill(0); throw failure }
@@ -138,15 +200,16 @@ internal class AiSafeTransport(
                 try {
                     return withContext(Dispatchers.IO) {
             suspendCancellableCoroutine<String> { pending ->
-                var owner: HttpsURLConnection? = null
+                var owner: HttpURLConnection? = null
                 val cancelled = AtomicBoolean()
                 val writeBoundary = AtomicBoolean()
                 var localStage = AiStage.TRANSPORT
                 fun stage(next: AiStage) { localStage = next; diagnostics.stage = next }
                 val answer: Result<String> = try {
                     checkAvailable { pending.isActive && !cancelled.get() }
-                    val socket = connection(URL(endpoint)).also { owner = it }
-                    if (socket.url.toString() != endpoint || !active.compareAndSet(null, socket)) throw AiFailure(AiProblem.NETWORK)
+                    AiEndpointPolicy.validateHeaders(endpointConfig.extraHeaders)
+                    val socket = openCheckedConnection(endpoint, allowLan).also { owner = it }
+                    if (!active.compareAndSet(null, socket)) throw AiFailure(AiProblem.NETWORK)
                     pending.invokeOnCancellation { cancelled.set(true); close() }
                     checkAvailable { pending.isActive && !cancelled.get() }
                     socket.instanceFollowRedirects = false
@@ -159,15 +222,22 @@ internal class AiSafeTransport(
                     socket.setRequestProperty("Content-Type", "application/json")
                     socket.setRequestProperty("Accept", if (search) "application/json" else "text/event-stream")
                     socket.setRequestProperty("Connection", "close")
+                    if (!search) {
+                        endpointConfig.extraHeaders.forEach { (k, v) -> socket.setRequestProperty(k, v) }
+                    }
                     // A fresh short-lived value is obtained only at the final send boundary.
                     val credential = key()
-                    if (!AiKeyCodec.valid(credential)) throw AiFailure(AiProblem.KEY)
+                    val useAuthHeader = when {
+                        credential.isEmpty() && endpointConfig.allowOptionalKey -> false
+                        !AiKeyCodec.valid(credential) -> throw AiFailure(AiProblem.KEY)
+                        else -> true
+                    }
                     checkAvailable { pending.isActive && !cancelled.get() }
                     // Linearize optional background consent before adding credentials or
                     // contacting the provider. Do not hold any caller lock across socket I/O.
                     if (!sendPermit()) throw AiFailure(AiProblem.KEY)
                     checkAvailable { pending.isActive && !cancelled.get() }
-                    socket.setRequestProperty("Authorization", "Bearer $credential")
+                    if (useAuthHeader) socket.setRequestProperty("Authorization", "Bearer $credential")
                     stage(AiStage.CONNECT)
                     if (usageId == null) usageId = usage.begin(if (search) AiUsageKind.SEARCH else AiUsageKind.CHAT, if (search) "unknown" else requestedModel(corrected))
                     checkAvailable { pending.isActive && !cancelled.get() }
@@ -205,7 +275,12 @@ internal class AiSafeTransport(
                             } finally { watchdog.cancel() }
                         } else { runCatching { socket.errorStream?.close() }; null }
                         checkAvailable { pending.isActive && !cancelled.get() }
-                        throw AiFailure(when (status) { 401, 403 -> AiProblem.AUTH; 402, 429 -> AiProblem.RATE_LIMIT; else -> AiProblem.NETWORK }, diagnostics.failure(AiFailureKind.HTTP, status, provider))
+                        throw AiFailure(when (status) {
+                            401, 403 -> AiProblem.AUTH
+                            402, 429 -> AiProblem.RATE_LIMIT
+                            404 -> AiProblem.MODEL_NOT_FOUND
+                            else -> AiProblem.NETWORK
+                        }, diagnostics.failure(AiFailureKind.HTTP, status, provider))
                     }
                     stage(AiStage.RESPONSE_BODY)
                     val rawResponse = socket.inputStream.use { input ->
@@ -216,7 +291,8 @@ internal class AiSafeTransport(
                                 try { onProgress(delta) }
                                 catch (cancelled: CancellationException) { throw cancelled }
                                 catch (_: Exception) { }
-                            }, diagnostics = diagnostics, onUsage = { reported -> usageId?.let { usage.finish(it, reported = reported) } })
+                            }, diagnostics = diagnostics, onUsage = { reported -> usageId?.let { usage.finish(it, reported = reported) } },
+                            protocol = protocol)
                         else {
                             val output = ByteArrayOutputStream()
                             val buffer = ByteArray(4096)
@@ -230,17 +306,24 @@ internal class AiSafeTransport(
                             output.toString(Charsets.UTF_8.name())
                         }
                     }
-                    usageId?.let { usage.finish(it, reported = if (search) null else AiUsagePolicy.reported(rawResponse),
+                    usageId?.let { usage.finish(it, reported = if (search) null else AiUsagePolicy.reported(rawResponse, strictTotal = protocol == AiWireProtocol.DEEPSEEK_NATIVE),
                         search = if (search) AiUsagePolicy.searchOutcome(rawResponse) else AiSearchOutcome.UNKNOWN) }
                     checkAvailable { pending.isActive && !cancelled.get() }
                     if (rawResponse.isEmpty()) throw AiFailure(AiProblem.EMPTY)
                     stage(AiStage.VALIDATE)
-                    val response = rawResponse.also { if (!search) AiResponsePolicy.validate(it, diagnostics) }
+                    val response = rawResponse.also { if (!search) AiResponsePolicy.validate(it, diagnostics, protocol) }
                     stage(AiStage.SDK_RESPONSE)
                     Result.success(response)
                 } catch (failure: AiFailure) { Result.failure(if (failure.diagnostic == null && diagnostics.stage == AiStage.VALIDATE)
                     AiFailure(failure.problem, diagnostics.failure(AiFailureKind.RESPONSE_POLICY)) else failure) }
                 catch (cancelled: CancellationException) { throw cancelled }
+                catch (rejected: AiEndpointRejectedException) {
+                    val kind = when (rejected.reason) {
+                        AiEndpointRejectReason.DNS_FAILED -> AiFailureKind.DNS
+                        else -> AiFailureKind.TRANSPORT_CONTRACT
+                    }
+                    Result.failure(AiFailure(AiProblem.NETWORK, diagnostics.failure(kind)))
+                }
                 catch (failure: Exception) {
                     val kind = when (failure) {
                         is UnknownHostException -> AiFailureKind.DNS
@@ -294,7 +377,7 @@ internal class AiSafeTransport(
     private class UnsentConnectionFailure(val retryKind: AiFailureKind, diagnostic: AiDiagnostic) : AiFailure(AiProblem.NETWORK, diagnostic)
     private fun notifyRetry(progress: AiRetryProgress?) { try { onRetry(progress) } catch (_: Exception) { } }
 
-    private fun readBadRequest(socket: HttpsURLConnection, check: () -> Unit): AiProviderDiagnostic {
+    private fun readBadRequest(socket: HttpURLConnection, check: () -> Unit): AiProviderDiagnostic {
         val deadline = System.nanoTime() + errorReadTimeoutMillis * 1_000_000L
         return try {
             check()
@@ -326,5 +409,133 @@ internal class AiSafeTransport(
         flow { throw AiFailure(AiProblem.NETWORK) }
     internal companion object {
         const val SEARCH_ENDPOINT = "https://api.deepseek.com/v1/tools/search"
-        const val ENDPOINT = "https://api.deepseek.com/chat/completions" }
+        const val ENDPOINT = "https://api.deepseek.com/chat/completions"
+        @Volatile internal var sandboxDnsResolver: ((String) -> Array<InetAddress>)? = null
+            private set
+
+        internal fun installSandboxDnsResolver(resolver: ((String) -> Array<InetAddress>)?) {
+            check(BuildConfig.DEBUG || BuildConfig.MOCK_MODE) { "Sandbox DNS override is forbidden in Release" }
+            sandboxDnsResolver = resolver
+        }
+    }
+}
+
+/** Lightweight max_tokens=1 connection test without relying on GET /models. Never leaks keys or raw provider bodies. */
+internal object AiConnectionTester {
+    private const val MAX_TEST_BODY_BYTES = 32 * 1024
+
+    suspend fun test(
+        endpoint: AiTransportEndpoint,
+        modelId: String,
+        credential: String,
+        useMaxCompletionTokens: Boolean = false,
+        connection: ((URL) -> HttpURLConnection)? = null,
+    ): AiConnectionTestResult = test(
+        endpoint = endpoint,
+        modelId = modelId,
+        credentialProvider = { credential },
+        useMaxCompletionTokens = useMaxCompletionTokens,
+        connection = connection,
+    )
+
+    suspend fun test(
+        endpoint: AiTransportEndpoint,
+        modelId: String,
+        credentialProvider: () -> String,
+        useMaxCompletionTokens: Boolean = false,
+        connection: ((URL) -> HttpURLConnection)? = null,
+    ): AiConnectionTestResult = withContext(Dispatchers.IO) {
+        val started = System.nanoTime()
+        var socket: HttpURLConnection? = null
+        try {
+            if (!AiProviderCatalog.validModelId(modelId)) {
+                return@withContext AiConnectionTestResult.Failure(AiProblem.MODEL)
+            }
+            AiEndpointPolicy.validateHeaders(endpoint.extraHeaders)
+            val credential = try { credentialProvider() } catch (_: Exception) {
+                return@withContext AiConnectionTestResult.Failure(AiProblem.KEY)
+            }
+            val useAuth = when {
+                credential.isEmpty() && endpoint.allowOptionalKey -> false
+                !AiKeyCodec.valid(credential) -> return@withContext AiConnectionTestResult.Failure(AiProblem.KEY)
+                else -> true
+            }
+            val body = buildJsonObject {
+                put("model", modelId)
+                if (useMaxCompletionTokens) put("max_completion_tokens", 1) else put("max_tokens", 1)
+                put("stream", false)
+                put("messages", buildJsonArray {
+                    add(buildJsonObject { put("role", "user"); put("content", "ping") })
+                })
+            }.toString().toByteArray(Charsets.UTF_8)
+            socket = if (connection != null) {
+                val validated = AiEndpointPolicy.validateUrl(endpoint.chatEndpoint, endpoint.allowInsecureLanHttp)
+                endpoint.dnsResolver?.let { AiEndpointPolicy.validateAndResolve(endpoint.chatEndpoint, endpoint.allowInsecureLanHttp, it) }
+                connection(validated.url)
+            } else {
+                val resolver = endpoint.dnsResolver ?: AiSafeTransport.sandboxDnsResolver ?: { InetAddress.getAllByName(it) }
+                val resolved = AiEndpointPolicy.validateAndResolve(endpoint.chatEndpoint, endpoint.allowInsecureLanHttp, resolver)
+                AiEndpointPolicy.openPinnedConnection(resolved, 10_000, allowInsecureLanHttp = endpoint.allowInsecureLanHttp)
+            }
+            socket.instanceFollowRedirects = false
+            socket.useCaches = false
+            socket.requestMethod = "POST"
+            socket.connectTimeout = 10_000
+            socket.readTimeout = 15_000
+            socket.doOutput = true
+            socket.setFixedLengthStreamingMode(body.size)
+            socket.setRequestProperty("Content-Type", "application/json")
+            socket.setRequestProperty("Accept", "application/json")
+            socket.setRequestProperty("Connection", "close")
+            endpoint.extraHeaders.forEach { (k, v) -> socket.setRequestProperty(k, v) }
+            if (useAuth) socket.setRequestProperty("Authorization", "Bearer $credential")
+            socket.connect()
+            socket.outputStream.use { it.write(body) }
+            val status = socket.responseCode
+            val elapsed = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+            if (status in 200..299) {
+                val raw = try {
+                    socket.inputStream?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(2048)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (out.size() + n > MAX_TEST_BODY_BYTES) return@withContext AiConnectionTestResult.Failure(AiProblem.PROTOCOL, httpStatus = status)
+                            out.write(buf, 0, n)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    }.orEmpty()
+                } catch (_: Exception) {
+                    return@withContext AiConnectionTestResult.Failure(AiProblem.PROTOCOL, httpStatus = status)
+                }
+                val parsed = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                    ?: return@withContext AiConnectionTestResult.Failure(AiProblem.PROTOCOL, httpStatus = status)
+                if (parsed["error"] != null && parsed["error"] != JsonNull) {
+                    return@withContext AiConnectionTestResult.Failure(AiProblem.PROTOCOL, httpStatus = status)
+                }
+                if (parsed["choices"] !is JsonArray) {
+                    return@withContext AiConnectionTestResult.Failure(AiProblem.PROTOCOL, httpStatus = status)
+                }
+                AiConnectionTestResult.Success(elapsed)
+            } else {
+                runCatching { socket.errorStream?.close() }
+                val problem = when (status) {
+                    401, 403 -> AiProblem.AUTH
+                    402, 429 -> AiProblem.RATE_LIMIT
+                    404 -> AiProblem.MODEL_NOT_FOUND
+                    else -> AiProblem.NETWORK
+                }
+                AiConnectionTestResult.Failure(problem, httpStatus = status)
+            }
+        } catch (rejected: AiEndpointRejectedException) {
+            AiConnectionTestResult.Failure(AiProblem.NETWORK, endpointReason = rejected.reason)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            AiConnectionTestResult.Failure(AiProblem.NETWORK)
+        } finally {
+            runCatching { socket?.disconnect() }
+        }
+    }
 }

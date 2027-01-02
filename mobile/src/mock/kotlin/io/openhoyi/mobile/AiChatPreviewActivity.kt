@@ -17,6 +17,7 @@ open class AiChatPreviewActivity : Activity() {
     private var navigationFixture: AiNavigationPreviewFixtureHost? = null
     private var imageFixture: AiImagePreviewFixtureHost? = null
     private var streamFixture: AiStreamPreviewFixtureHost? = null
+    private var multiProviderFixture: AiProviderPreviewHost? = null
     private lateinit var presentation: AiChatPresentation
     private var usageDialog: android.app.AlertDialog? = null
     private val lines = mutableListOf<AiChatLine>()
@@ -75,8 +76,20 @@ open class AiChatPreviewActivity : Activity() {
                 setContentView(storageProbe!!.root)
                 return
             }
+            val multiProviderScene = intent.getStringExtra(AiProviderPreviewHost.EXTRA_SCENE)
+            if (!multiProviderScene.isNullOrBlank()) {
+                multiProviderFixture = AiProviderPreviewHost(this, previewContext, multiProviderScene)
+                setContentView(multiProviderFixture!!.root)
+                return
+            }
             offlineHost = AiOfflinePreviewHost(this, previewContext, savedInstanceState)
             setContentView(offlineHost!!.root)
+            return
+        }
+        val directMultiProviderScene = intent.getStringExtra(AiProviderPreviewHost.EXTRA_SCENE)
+        if (!directMultiProviderScene.isNullOrBlank()) {
+            multiProviderFixture = AiProviderPreviewHost(this, previewContext, directMultiProviderScene)
+            setContentView(multiProviderFixture!!.root)
             return
         }
         val question = if (language == AppLanguage.CHINESE) "这杯咖啡为什么偏酸？" else "Why does this coffee taste sour?"
@@ -88,7 +101,11 @@ open class AiChatPreviewActivity : Activity() {
         presentation = AiChatPresentation(previewContext, SettingsVisualStyle(previewContext), "", 0, 0,
             onBack = { finish() },
             onNewChat = { lines.clear(); presentation.input.text.clear(); render() },
-            onKey = {},
+            onKey = {
+                presentation.dismissOptions()
+                multiProviderFixture = AiProviderPreviewHost(this, previewContext, AiProviderPreviewHost.SCENE_OVERVIEW)
+                setContentView(multiProviderFixture!!.root)
+            },
             onSendOrStop = {
                 // Typed text never leaves this view or enters the sample transcript.
                 presentation.input.text.clear()
@@ -96,7 +113,12 @@ open class AiChatPreviewActivity : Activity() {
                 lines += AiChatLine(false, answer)
                 render()
             },
-            keyEnabled = false,
+            keyEnabled = true,
+            onModel = {
+                presentation.dismissOptions()
+                multiProviderFixture = AiProviderPreviewHost(this, previewContext, AiProviderPreviewHost.SCENE_CHAT_SWITCHER)
+                setContentView(multiProviderFixture!!.root)
+            },
             onUsage = {
                 usageDialog?.dismiss()
                 val sample = AiUsageSnapshot(since = 1794700800000L,
@@ -125,7 +147,7 @@ open class AiChatPreviewActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         navigationFixture?.result(requestCode, resultCode, data)
     }
-    private fun render() = presentation.render(lines, "", false, "")
+    private fun render() = presentation.render(lines, "", false, "", headerSubtitle = "DeepSeek · Flash ▾")
     internal fun optionsForCheck(): PopupWindow? = presentation.options
     internal fun busyForCheck(value: Boolean) = presentation.render(lines, "pending", value, "")
     override fun onSaveInstanceState(outState: Bundle) {
@@ -139,6 +161,7 @@ open class AiChatPreviewActivity : Activity() {
         if (navigationFixture != null) { navigationFixture?.pause(); super.onPause(); return }
         if (imageFixture != null) { imageFixture?.pause(); super.onPause(); return }
         if (storageProbe != null) { super.onPause(); return }
+        if (multiProviderFixture != null) { super.onPause(); return }
         if (offlineHost != null) { offlineHost?.pause(); super.onPause(); return }
         presentation.dismissOptions()
         usageDialog?.dismiss(); usageDialog = null
@@ -151,6 +174,7 @@ open class AiChatPreviewActivity : Activity() {
         if (navigationFixture != null) { navigationFixture?.destroy(); navigationFixture = null; super.onDestroy(); return }
         if (imageFixture != null) { imageFixture?.destroy(); imageFixture = null; super.onDestroy(); return }
         if (storageProbe != null) { storageProbe?.destroy(); storageProbe = null; super.onDestroy(); return }
+        if (multiProviderFixture != null) { multiProviderFixture?.destroy(); multiProviderFixture = null; super.onDestroy(); return }
         if (offlineHost != null) { offlineHost?.destroy(); offlineHost = null; super.onDestroy(); return }
         presentation.dismissOptions()
         usageDialog?.dismiss(); usageDialog = null

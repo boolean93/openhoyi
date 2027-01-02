@@ -4,14 +4,16 @@ import android.content.Context
 
 /** User-triggered review uses ordinary Chat consent, never the background review switch/ledger. */
 internal class CompletionShotReviewAccess(
-    context: Context,
+    private val context: Context,
     private val route: CompletionShotReview,
 ) {
-    private val key = AiKeyStore(context)
+    private val providerKeys = AiProviderKeyStore(context)
+    private val registry get() = AiProviderRegistry.get(context)
 
     private fun savedRevision(): Long? {
-        val before = key.revision()
-        return before.takeIf { key.status() == AiKeyStatus.SAVED && key.revision() == before }
+        val provider = registry.activeProvider(providerKeys)
+        val before = providerKeys.revision(provider.id)
+        return before.takeIf { registry.isConfigured(provider, providerKeys) && providerKeys.revision(provider.id) == before }
     }
 
     fun hasConfiguredKey(): Boolean = savedRevision() != null
