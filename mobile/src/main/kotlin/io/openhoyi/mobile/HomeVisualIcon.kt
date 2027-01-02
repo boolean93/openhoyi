@@ -202,6 +202,16 @@ internal class HomeVisualIcon(context: Context, private val kind: String, privat
             "progress" -> { canvas.drawArc(RectF(4f,4f,20f,20f),-90f,230f,false,paint)
                 line(19f,14f,20f,19f); line(20f,19f,15f,19f) }
             "more" -> { canvas.drawCircle(5f,12f,1.5f,paint); canvas.drawCircle(12f,12f,1.5f,paint); canvas.drawCircle(19f,12f,1.5f,paint) }
+            "filter" -> { line(3f,6f,21f,6f); line(6f,12f,18f,12f); line(10f,18f,14f,18f) }
+            "group" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(3f, 7f); lineTo(3f, 18f); quadTo(3f, 20f, 5f, 20f); lineTo(19f, 20f)
+                    quadTo(21f, 20f, 21f, 18f); lineTo(21f, 9f); quadTo(21f, 7f, 19f, 7f)
+                    lineTo(12f, 7f); lineTo(10f, 5f); lineTo(5f, 5f); quadTo(3f, 5f, 3f, 7f); close()
+                }, paint)
+            }
+            "dragHandle" -> { line(4f, 8f, 20f, 8f); line(4f, 12f, 20f, 12f); line(4f, 16f, 20f, 16f) }
+            "close" -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
             "search" -> { canvas.drawCircle(10f,10f,7f,paint); line(15f,15f,22f,22f) }
             "statusDot" -> { paint.style = Paint.Style.FILL; canvas.drawCircle(12f, 12f, 11f, paint) }
             "temperature" -> { canvas.drawRoundRect(RectF(8f, 2f, 14f, 16f), 3f, 3f, paint); canvas.drawCircle(11f, 18f, 4f, paint); line(11f, 7f, 11f, 18f); line(17f, 6f, 21f, 6f); line(17f, 10f, 20f, 10f) }

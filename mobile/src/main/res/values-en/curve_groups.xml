@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 2-char system rail shortcuts -->
+    <string name="curve_rail_advanced_short">Adv</string>
+    <string name="curve_rail_sequence_short">Pour</string>
+    <string name="curve_rail_add_group_desc">New group</string>
+
+    <!-- Top search & unified menus -->
+    <string name="curve_search_hint_extended">Search name, notes, or group</string>
+    <string name="curve_search_clear_desc">Clear search</string>
+    <string name="curve_create_menu_title">Create &amp; Import</string>
+    <string name="curve_create_group_action">New group</string>
+    <string name="curve_manage_groups_action">Manage groups</string>
+    <string name="curve_batch_organize_action">Batch organize</string>
+    <string name="curve_manage_menu_title">Library management</string>
+
+    <!-- Filter trigger & live Filter + Sort sheet -->
+    <string name="curve_filter_trigger">Filter</string>
+    <string name="curve_filter_trigger_count">Filter · %1$d</string>
+    <string name="curve_filter_sheet_title">Filter &amp; Sort</string>
+    <string name="curve_filter_live_hits">%1$d matching · Instant update</string>
+    <string name="curve_filter_reset">Reset</string>
+    <string name="curve_filter_close_desc">Close filters</string>
+    <string name="curve_filter_section_source">Source</string>
+    <string name="curve_filter_section_type">Curve type</string>
+    <string name="curve_filter_section_roast">Roast style</string>
+    <string name="curve_filter_section_sort">Sort by</string>
+    <string name="curve_filter_hint_single">Single</string>
+    <string name="curve_filter_hint_multi">Multi</string>
+    <string name="curve_filter_hint_group_manual">Manual order by default in group</string>
+    <string name="curve_filter_hint_unbrewed_custom_first">Unbrewed custom curves first</string>
+    <string name="curve_filter_instant_footer">Updates immediately · Tap outside to dismiss</string>
+
+    <string name="curve_filter_source_all">All</string>
+    <string name="curve_filter_source_custom">Custom only</string>
+    <string name="curve_filter_source_builtin">Built-in only</string>
+
+    <string name="curve_filter_type_all">All</string>
+    <string name="curve_filter_type_classic">Classic</string>
+    <string name="curve_filter_type_advanced">Advanced</string>
+    <string name="curve_filter_type_sequence">Pour-over</string>
+
+    <string name="curve_filter_roast_uncategorized">Uncategorized</string>
+
+    <string name="curve_sort_name">Name</string>
+    <string name="curve_sort_manual">Manual order</string>
+
+    <!-- Row & detail real labels (replacing Local drafts) -->
+    <string name="curve_label_custom_only">Custom</string>
+    <string name="curve_label_roast_custom">%1$s · Custom</string>
+    <string name="curve_label_roast_sequence">%1$s · Pour</string>
+    <string name="curve_label_sequence_custom">Pour · Custom</string>
+    <string name="curve_slot_badge_desc">Shortcut slot %1$s</string>
+
+    <!-- Empty states -->
+    <string name="curve_empty_scope_title">No matching curves in this scope</string>
+    <string name="curve_empty_scope_global_hint">Found %1$d curves across All</string>
+    <string name="curve_empty_scope_view_all">View all %1$d results</string>
+    <string name="curve_empty_reset_filters">Reset filters</string>
+    <string name="curve_empty_group_title">No curves in this group yet</string>
+    <string name="curve_empty_group_hint">Add built-in or custom curves to organize your favorites</string>
+    <string name="curve_empty_group_add_cta">Add curves to group</string>
+
+    <!-- Detail & row group actions -->
+    <string name="curve_add_to_group_action">Add to group</string>
+    <string name="curve_add_to_group_count">Groups · %1$d</string>
+    <string name="curve_manage_curve_groups_action">Add / Manage groups</string>
+    <string name="curve_remove_from_group_action">Remove from group</string>
+    <string name="curve_row_menu_title">Curve actions</string>
+
+    <!-- Playlist multi-select sheet -->
+    <string name="curve_group_sheet_title">Add to groups</string>
+    <string name="curve_group_sheet_subtitle">%1$s · Can belong to multiple groups</string>
+    <string name="curve_group_sheet_batch_subtitle">%1$d selected · Can belong to multiple groups</string>
+    <string name="curve_group_sheet_curve_count">%1$d curves</string>
+    <string name="curve_group_sheet_joined">Added</string>
+    <string name="curve_group_sheet_create_and_add">+ New group and add</string>
+    <string name="curve_group_sheet_footer_instant">Instant save (%1$d groups selected) · Tap outside to close</string>
+    <string name="curve_group_sheet_empty_hint">No custom groups yet. Create your first group below.</string>
+    <string name="curve_group_sheet_apply_batch">Add to selected groups</string>
+    <string name="curve_group_import_select">Groups</string>
+    <string name="curve_group_import_selected_summary">Save to: %1$s</string>
+    <string name="curve_group_import_none">None</string>
+
+    <!-- Create / Rename / Delete / Manage Groups -->
+    <string name="curve_group_create_title">New group</string>
+    <string name="curve_group_rename_title">Rename group</string>
+    <string name="curve_group_name_hint">Group name (1–20 chars)</string>
+    <string name="curve_group_name_counter">%1$d / %2$d</string>
+    <string name="curve_group_err_empty">Group name cannot be empty</string>
+    <string name="curve_group_err_too_long">Group name must be at most %1$d characters</string>
+    <string name="curve_group_err_duplicate">A group with this name already exists</string>
+    <string name="curve_group_err_max_groups">At most %1$d custom groups are allowed</string>
+    <string name="curve_group_err_generic">Failed to save group. Please try again.</string>
+
+    <string name="curve_group_delete_title">Delete group?</string>
+    <string name="curve_group_delete_message">Delete group \"%1$s\"? Only the group is removed; curves inside will remain in your library.</string>
+    <string name="curve_group_delete_confirm">Delete group</string>
+
+    <string name="curve_group_manage_title">Manage groups</string>
+    <string name="curve_group_manage_empty">No custom groups yet</string>
+    <string name="curve_group_manage_move_up">Move up</string>
+    <string name="curve_group_manage_move_down">Move down</string>
+    <string name="curve_group_manage_rename">Rename</string>
+    <string name="curve_group_manage_delete">Delete</string>
+    <string name="curve_group_chip_menu_title">Group \"%1$s\"</string>
+
+    <!-- Batch organize & drag reorder -->
+    <string name="curve_batch_header_group">Organize \"%1$s\"</string>
+    <string name="curve_batch_header_all">Batch organize</string>
+    <string name="curve_batch_hint_group">Select to move · Drag handle to reorder</string>
+    <string name="curve_batch_hint_all">Select curves to add to groups</string>
+    <string name="curve_batch_done">Done</string>
+    <string name="curve_batch_selected_count">%1$d selected</string>
+    <string name="curve_batch_remove_from_group">Remove</string>
+    <string name="curve_batch_drag_handle_desc">Drag to reorder</string>
+    <string name="curve_add_curves_dialog_title">Add curves to \"%1$s\"</string>
+    <string name="curve_add_curves_confirm">Add (%1$d)</string>
+
+    <!-- Bean curve picker search -->
+    <string name="beans_curve_picker_search_hint">Search curve name or group</string>
+    <string name="beans_curve_picker_empty">No matching curves</string>
+</resources>

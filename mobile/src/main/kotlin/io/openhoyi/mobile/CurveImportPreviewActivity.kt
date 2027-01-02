@@ -15,8 +15,18 @@ class CurveImportPreviewActivity : ThemedActivity() {
     }
     private fun analyticsImportSource(): String =
         intent.getStringExtra(IMPORT_SOURCE)?.takeIf { it.isNotBlank() } ?: "paste_link"
+    private var selectedImportGroupIds: Set<String> = emptySet()
+
     private fun finishImported(id: String, useAfterSave: Boolean, alreadyExists: Boolean = false) {
         finishedSave = true
+        if (selectedImportGroupIds.isNotEmpty()) {
+            val store = (application as MobileApplication).curveGroupsResult.getOrNull()
+            if (store != null) {
+                selectedImportGroupIds.forEach { gid ->
+                    runCatching { store.addCurvesToGroup(gid, listOf(id)) }
+                }
+            }
+        }
         if (!alreadyExists) {
             val recipeKind = when {
                 sequenceDocument != null -> "pour_over"
@@ -145,6 +155,39 @@ class CurveImportPreviewActivity : ThemedActivity() {
             }
             val save = HoyiUi.button(this, dock, getString(R.string.profiles_import_save), primary = false) {}.apply {
                 style.button(this, outline = true); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
+            }
+            val groupStore = (application as MobileApplication).curveGroupsResult.getOrNull()
+            if (groupStore != null) {
+                lateinit var groupBtn: android.widget.Button
+                fun updateGroupButton() {
+                    val names = groupStore.groups().filter { it.id in selectedImportGroupIds }.map { it.name }
+                    groupBtn.text = if (names.isEmpty()) {
+                        "${getString(R.string.curve_group_import_select)}：${getString(R.string.curve_group_import_none)}"
+                    } else {
+                        getString(R.string.curve_group_import_selected_summary, names.joinToString("、"))
+                    }
+                }
+                groupBtn = HoyiUi.button(this, dock, getString(R.string.curve_group_import_select)) {
+                    val existingIds = (application as MobileApplication).curves.items.mapTo(hashSetOf()) { it.id }
+                    CurveGroupDialogs.showAddToGroupsSheet(
+                        activity = this,
+                        subtitle = getString(R.string.curve_group_sheet_subtitle, seq.name),
+                        groupStore = groupStore,
+                        existingCurveIds = existingIds,
+                        singleCurveId = null,
+                        initialSelectedIds = selectedImportGroupIds,
+                        instantCommit = false,
+                        confirmLabel = getString(android.R.string.ok),
+                    ) { chosen ->
+                        selectedImportGroupIds = chosen
+                        updateGroupButton()
+                    }
+                }.apply {
+                    style.button(this, outline = true)
+                    tag = "product/import-preview/groups"
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
+                }
+                updateGroupButton()
             }
             fun runImport(useAfterSave: Boolean) {
                 if (finishedSave) return
@@ -358,6 +401,39 @@ class CurveImportPreviewActivity : ThemedActivity() {
             }
             val save = HoyiUi.button(this, dock, getString(R.string.profiles_import_save), primary = false) {}.apply {
                 style.button(this, outline = true); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
+            }
+            val groupStore = (application as MobileApplication).curveGroupsResult.getOrNull()
+            if (groupStore != null) {
+                lateinit var groupBtn: android.widget.Button
+                fun updateGroupButton() {
+                    val names = groupStore.groups().filter { it.id in selectedImportGroupIds }.map { it.name }
+                    groupBtn.text = if (names.isEmpty()) {
+                        "${getString(R.string.curve_group_import_select)}：${getString(R.string.curve_group_import_none)}"
+                    } else {
+                        getString(R.string.curve_group_import_selected_summary, names.joinToString("、"))
+                    }
+                }
+                groupBtn = HoyiUi.button(this, dock, getString(R.string.curve_group_import_select)) {
+                    val existingIds = (application as MobileApplication).curves.items.mapTo(hashSetOf()) { it.id }
+                    CurveGroupDialogs.showAddToGroupsSheet(
+                        activity = this,
+                        subtitle = getString(R.string.curve_group_sheet_subtitle, doc.name),
+                        groupStore = groupStore,
+                        existingCurveIds = existingIds,
+                        singleCurveId = null,
+                        initialSelectedIds = selectedImportGroupIds,
+                        instantCommit = false,
+                        confirmLabel = getString(android.R.string.ok),
+                    ) { chosen ->
+                        selectedImportGroupIds = chosen
+                        updateGroupButton()
+                    }
+                }.apply {
+                    style.button(this, outline = true)
+                    tag = "product/import-preview/groups"
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) }
+                }
+                updateGroupButton()
             }
             fun runImport(useAfterSave: Boolean) {
                 if (finishedSave) return

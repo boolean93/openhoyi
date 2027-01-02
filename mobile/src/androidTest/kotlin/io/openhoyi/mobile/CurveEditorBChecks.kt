@@ -153,10 +153,10 @@ internal class CurveEditorBChecks(private val test: Instrumentation) {
             val libraryHost = page.activity.also { opened += it }
             val fragment = page.active("root:CURVES") as CurveFragment
             val search = page.viewField<EditText>(fragment, "search")
-            val list = page.viewField<android.widget.ListView>(fragment, "curveList")
+            val list = page.viewField<androidx.recyclerview.widget.RecyclerView>(fragment, "curveList")
             main { search.setText(factory.id) }
-            await("factory-only result") { list.adapter.count == 1 && list.getChildAt(0)?.isShown == true }
-            main { check(list.performItemClick(list.getChildAt(0), 0, list.adapter.getItemId(0))) }
+            await("factory-only result") { list.adapter?.itemCount == 1 && list.getChildAt(0)?.isShown == true }
+            main { check(requireNotNull(list.getChildAt(0)).performClick()) }
             val monitor = test.addMonitor(CurveEditorActivity::class.java.name, null, false)
             val copyEditor = try {
                 main { check(page.viewField<View>(fragment, "directEdit").performClick()) }

@@ -369,4 +369,47 @@ class AppBackupEngineTest {
         assertEquals(true, targetStore.prefs["appearance"]?.get("dark"))
         assertTrue(targetStore.prefs[TodayMenuPreferences.PREFS_NAME].orEmpty().isEmpty())
     }
+
+    @Test
+    fun backupAndRestorePreservesCurveGroupsAndRemainsCompatibleWithZeroGroupsAndLegacyArchives() {
+        val sourceStore = FakeBackupStoreAccess()
+        var groupRaw: String? = null
+        val groupStore = CurveGroupStore(object : CurveGroupStore.Storage {
+            override fun read(): String? = groupRaw
+            override fun write(value: String) { groupRaw = value }
+            override fun delete() { groupRaw = null }
+        }, clock = { 1_733_970_000_000L })
+        val g1 = groupStore.createGroup("早八奶咖", listOf("factory-v3-001", "adv-preset-classic-9to6"))
+        sourceStore.coreFiles[CurveGroupStore.FILE_NAME] = requireNotNull(groupRaw).toByteArray(Charsets.UTF_8)
+
+        assertTrue(AppBackupSpec.isAllowedArchivePath("files/${CurveGroupStore.FILE_NAME}"))
+
+        val engine = AppBackupEngine(sourceStore, now = { 1_733_970_010_000L })
+        val archiveBytes = ByteArrayOutputStream()
+        val manifest = engine.createBackup(archiveBytes, AppBackupKind.MANUAL)
+        assertTrue(manifest.entries.any { it.path == "files/${CurveGroupStore.FILE_NAME}" })
+
+        val targetStore = FakeBackupStoreAccess()
+        val verified = engine.inspectBackup(ByteArrayInputStream(archiveBytes.toByteArray()))
+        AppBackupEngine(targetStore, now = { 1_733_970_020_000L }).restoreBackup(verified)
+
+        val restoredBytes = targetStore.coreFiles[CurveGroupStore.FILE_NAME]
+        assertTrue(restoredBytes != null)
+        val reopened = CurveGroupStore(object : CurveGroupStore.Storage {
+            override fun read(): String? = restoredBytes?.toString(Charsets.UTF_8)
+            override fun write(value: String) = Unit
+            override fun delete() = Unit
+        })
+        assertEquals(listOf(g1), reopened.groups())
+
+        // Legacy / zero-group backup omits files/curve_groups_v1.json and clears local groups on restore.
+        val zeroGroupSource = FakeBackupStoreAccess()
+        zeroGroupSource.prefs["appearance"] = mutableMapOf("dark" to false)
+        val zeroArchive = ByteArrayOutputStream()
+        val zeroManifest = AppBackupEngine(zeroGroupSource, now = { 1_733_980_000_000L }).createBackup(zeroArchive, AppBackupKind.MANUAL)
+        assertFalse(zeroManifest.entries.any { it.path == "files/${CurveGroupStore.FILE_NAME}" })
+        val zeroVerified = engine.inspectBackup(ByteArrayInputStream(zeroArchive.toByteArray()))
+        AppBackupEngine(targetStore, now = { 1_733_980_010_000L }).restoreBackup(zeroVerified)
+        assertNull(targetStore.coreFiles[CurveGroupStore.FILE_NAME])
+    }
 }

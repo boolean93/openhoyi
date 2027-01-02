@@ -120,9 +120,8 @@ internal fun Context.curveParameterSections(
     val draft = item.customDocument
     val sequence = item.sequenceDocument
     val category = when {
-        sequence != null -> CurveSequencePresentation.modeLabel(this, sequence)
-        draft != null -> getString(R.string.profiles_category)
-        else -> CurveCategoryFilter.display(this, item.category)
+        sequence != null -> "${CurveTaxonomy.displayLabel(this, item)} · ${CurveSequencePresentation.modeLabel(this, sequence)}"
+        else -> CurveTaxonomy.displayLabel(this, item)
     }
     val compatibility = when {
         sequence != null -> CurveSequencePresentation.decompressionNotice(this, sequence)

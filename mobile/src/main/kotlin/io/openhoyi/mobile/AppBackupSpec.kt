@@ -70,6 +70,7 @@ internal object AppBackupSpec {
     val CORE_FILES: List<String> = listOf(
         "custom_curves_v1.json",
         "curve_sequences_v1.json",
+        CurveGroupStore.FILE_NAME,
         "curve_usage_v1.tsv",
         "bean_inventory_v1.bin",
         "bean_metadata_v1.json",

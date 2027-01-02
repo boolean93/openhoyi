@@ -24,29 +24,28 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
         CurveStageParameters.Unit.RAW_UNKNOWN -> stage.target.toString() to context.getString(R.string.curve_control_mode_raw)
     }
 
-    fun present(item: CurveLibraryItem) {
+    fun present(item: CurveLibraryItem, groupNames: List<String> = emptyList()) {
         removeAllViews()
         item.sequenceDocument?.let { sequence ->
-            presentSequence(item, sequence)
+            presentSequence(item, sequence, groupNames)
             return
         }
         item.advancedProfile?.let { advanced ->
-            presentAdvanced(item, advanced)
+            presentAdvanced(item, advanced, groupNames)
             return
         }
         val plan = CurveRecipePlan.from(item)
         val stages = plan.preview.stages
         if (style.studio) {
             val subtitleParts = buildList {
-                add(if (item.customDocument != null) context.getString(R.string.profiles_category)
-                    else CurveCategoryFilter.display(context, item.category))
+                add(CurveTaxonomy.displayLabel(context, item))
                 if (plan.assignedWaterTenthsMl > 0) add(amount(plan.assignedWaterTenthsMl))
                 plan.targetWeightHundredthsGram?.takeIf { it > 0 }?.let {
                     add(String.format(Locale.ROOT, "%.1f g", it / 100.0))
                 }
             }
             addView(MorandiRecipeHeroView(context, style).apply {
-                present(item, subtitleParts.joinToString(" · "))
+                present(item, subtitleParts.joinToString(" · "), groupNames)
             }, LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
             val tempText = (item.customDocument?.temperatureC
@@ -237,7 +236,7 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
         return body
     }
 
-    private fun presentSequence(item: CurveLibraryItem, sequence: CurveSequenceDocument) {
+    private fun presentSequence(item: CurveLibraryItem, sequence: CurveSequenceDocument, groupNames: List<String>) {
         val runs = sequence.buildRuns()
         if (style.studio) {
             val totalWater = runs.sumOf { it.plannedWaterMl }
@@ -246,7 +245,7 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                 else if (temps.min() == temps.max()) "${temps.first()} °C"
                 else "${temps.min()}–${temps.max()} °C"
             addView(MorandiRecipeHeroView(context, style).apply {
-                present(item, "${CurveSequencePresentation.modeLabel(context, sequence)} · ${runs.size} · ${totalWater} mL")
+                present(item, "${CurveTaxonomy.displayLabel(context, item)} · ${CurveSequencePresentation.modeLabel(context, sequence)} · ${totalWater} mL", groupNames)
             }, LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
             addView(StudioSpecStripView(context, style).apply {
                 present(listOf(
@@ -338,7 +337,7 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
         }, LayoutParams(-1, -2).apply { topMargin = dp(10) })
     }
 
-    private fun presentAdvanced(item: CurveLibraryItem, advanced: AdvancedCurveProfile) {
+    private fun presentAdvanced(item: CurveLibraryItem, advanced: AdvancedCurveProfile, groupNames: List<String>) {
         val tempC = item.customDocument?.temperatureC ?: 93
         val finalWeightHg = advanced.finalTargetWeightHundredthsGram
         val targetWeightText = if (finalWeightHg > 0) {
@@ -349,12 +348,12 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
         else context.getString(R.string.advanced_cut_mode_time_water)
         if (style.studio) {
             val subtitleParts = buildList {
+                add(CurveTaxonomy.displayLabel(context, item))
                 add(context.getString(R.string.advanced_mode_label))
-                add(context.getString(R.string.advanced_app_only_badge))
                 if (finalWeightHg > 0) add(targetWeightText)
             }
             addView(MorandiRecipeHeroView(context, style).apply {
-                present(item, subtitleParts.joinToString(" · "))
+                present(item, subtitleParts.joinToString(" · "), groupNames)
             }, LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
             addView(StudioSpecStripView(context, style).apply {
                 present(listOf(

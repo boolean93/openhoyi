@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 2-char system rail shortcuts -->
+    <string name="curve_rail_advanced_short">高级</string>
+    <string name="curve_rail_sequence_short">手冲</string>
+    <string name="curve_rail_add_group_desc">新建分组</string>
+
+    <!-- Top search & unified menus -->
+    <string name="curve_search_hint_extended">搜名称、备注或分组</string>
+    <string name="curve_search_clear_desc">清空搜索</string>
+    <string name="curve_create_menu_title">新建与导入</string>
+    <string name="curve_create_group_action">新建分组</string>
+    <string name="curve_manage_groups_action">管理分组</string>
+    <string name="curve_batch_organize_action">批量整理</string>
+    <string name="curve_manage_menu_title">曲线库管理</string>
+
+    <!-- Filter trigger & live Filter + Sort sheet -->
+    <string name="curve_filter_trigger">筛选</string>
+    <string name="curve_filter_trigger_count">筛选 · %1$d</string>
+    <string name="curve_filter_sheet_title">筛选与排序</string>
+    <string name="curve_filter_live_hits">实时命中 %1$d 条 · 即点即生效</string>
+    <string name="curve_filter_reset">重置</string>
+    <string name="curve_filter_close_desc">收起筛选</string>
+    <string name="curve_filter_section_source">来源</string>
+    <string name="curve_filter_section_type">曲线类型</string>
+    <string name="curve_filter_section_roast">烘焙风格</string>
+    <string name="curve_filter_section_sort">排序方式</string>
+    <string name="curve_filter_hint_single">单选</string>
+    <string name="curve_filter_hint_multi">可多选</string>
+    <string name="curve_filter_hint_group_manual">组内默认手动排序</string>
+    <string name="curve_filter_hint_unbrewed_custom_first">未冲煮自建优先</string>
+    <string name="curve_filter_instant_footer">即点即刷新，点空白或返回收起</string>
+
+    <string name="curve_filter_source_all">全部</string>
+    <string name="curve_filter_source_custom">仅自建</string>
+    <string name="curve_filter_source_builtin">仅内置</string>
+
+    <string name="curve_filter_type_all">全部</string>
+    <string name="curve_filter_type_classic">传统曲线</string>
+    <string name="curve_filter_type_advanced">高级曲线</string>
+    <string name="curve_filter_type_sequence">手冲编排</string>
+
+    <string name="curve_filter_roast_uncategorized">未分类</string>
+
+    <string name="curve_sort_name">按名称</string>
+    <string name="curve_sort_manual">组内手动</string>
+
+    <!-- Row & detail real labels (replacing 本地草稿) -->
+    <string name="curve_label_custom_only">自建曲线</string>
+    <string name="curve_label_roast_custom">%1$s · 自建</string>
+    <string name="curve_label_roast_sequence">%1$s · 手冲</string>
+    <string name="curve_label_sequence_custom">手冲 · 自建</string>
+    <string name="curve_slot_badge_desc">快捷槽位 %1$s</string>
+
+    <!-- Empty states -->
+    <string name="curve_empty_scope_title">当前范围没有匹配的曲线</string>
+    <string name="curve_empty_scope_global_hint">在「全部」曲线库中找到 %1$d 条曲线</string>
+    <string name="curve_empty_scope_view_all">查看全部中的 %1$d 条结果</string>
+    <string name="curve_empty_reset_filters">重置筛选</string>
+    <string name="curve_empty_group_title">该分组还没有曲线</string>
+    <string name="curve_empty_group_hint">可以把常用的内置曲线或自建曲线加入此分组</string>
+    <string name="curve_empty_group_add_cta">添加曲线到此分组</string>
+
+    <!-- Detail & row group actions -->
+    <string name="curve_add_to_group_action">加入分组</string>
+    <string name="curve_add_to_group_count">分组 · %1$d</string>
+    <string name="curve_manage_curve_groups_action">加入 / 管理分组</string>
+    <string name="curve_remove_from_group_action">移出当前分组</string>
+    <string name="curve_row_menu_title">曲线操作</string>
+
+    <!-- Playlist multi-select sheet -->
+    <string name="curve_group_sheet_title">加入分组</string>
+    <string name="curve_group_sheet_subtitle">%1$s · 可同时加入多个分组</string>
+    <string name="curve_group_sheet_batch_subtitle">已选 %1$d 条曲线 · 可同时加入多个分组</string>
+    <string name="curve_group_sheet_curve_count">%1$d 条曲线</string>
+    <string name="curve_group_sheet_joined">已加入</string>
+    <string name="curve_group_sheet_create_and_add">+ 新建分组并直接加入</string>
+    <string name="curve_group_sheet_footer_instant">勾选即生效（已归属 %1$d 个分组），点空白收起</string>
+    <string name="curve_group_sheet_empty_hint">还没有自定义分组，先建一个吧</string>
+    <string name="curve_group_sheet_apply_batch">加入已选分组</string>
+    <string name="curve_group_import_select">归入分组</string>
+    <string name="curve_group_import_selected_summary">保存后归入：%1$s</string>
+    <string name="curve_group_import_none">暂不归组</string>
+
+    <!-- Create / Rename / Delete / Manage Groups -->
+    <string name="curve_group_create_title">新建分组</string>
+    <string name="curve_group_rename_title">重命名分组</string>
+    <string name="curve_group_name_hint">输入分组名称（1–20 字）</string>
+    <string name="curve_group_name_counter">%1$d / %2$d</string>
+    <string name="curve_group_err_empty">分组名称不能为空</string>
+    <string name="curve_group_err_too_long">分组名称最多 %1$d 个字</string>
+    <string name="curve_group_err_duplicate">已存在同名分组</string>
+    <string name="curve_group_err_max_groups">最多创建 %1$d 个自定义分组</string>
+    <string name="curve_group_err_generic">保存分组失败，请重试</string>
+
+    <string name="curve_group_delete_title">删除分组？</string>
+    <string name="curve_group_delete_message">将删除分组「%1$s」。仅删除分组本身，不会删除组内的任何曲线。</string>
+    <string name="curve_group_delete_confirm">删除分组</string>
+
+    <string name="curve_group_manage_title">管理分组</string>
+    <string name="curve_group_manage_empty">暂无自定义分组</string>
+    <string name="curve_group_manage_move_up">上移</string>
+    <string name="curve_group_manage_move_down">下移</string>
+    <string name="curve_group_manage_rename">重命名</string>
+    <string name="curve_group_manage_delete">删除</string>
+    <string name="curve_group_chip_menu_title">分组「%1$s」</string>
+
+    <!-- Batch organize & drag reorder -->
+    <string name="curve_batch_header_group">整理「%1$s」</string>
+    <string name="curve_batch_header_all">批量整理曲线</string>
+    <string name="curve_batch_hint_group">勾选批量移组 · 拖拽右侧把手调序</string>
+    <string name="curve_batch_hint_all">勾选多条曲线批量加入分组</string>
+    <string name="curve_batch_done">完成</string>
+    <string name="curve_batch_selected_count">已选 %1$d 条</string>
+    <string name="curve_batch_remove_from_group">移出此组</string>
+    <string name="curve_batch_drag_handle_desc">拖动调整顺序</string>
+    <string name="curve_add_curves_dialog_title">添加曲线到「%1$s」</string>
+    <string name="curve_add_curves_confirm">添加（%1$d）</string>
+
+    <!-- Bean curve picker search -->
+    <string name="beans_curve_picker_search_hint">搜曲线名称或分组</string>
+    <string name="beans_curve_picker_empty">没有匹配的曲线</string>
+</resources>

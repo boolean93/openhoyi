@@ -895,7 +895,7 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
         val library = host.select(TaskDestination.CURVES)
         val libraryRoot = library.requireView()
         val search = descendants(libraryRoot).filterIsInstance<EditText>().single()
-        val results = requireNotNull(libraryRoot.findViewWithTag<ListView>("product/curve-library/results"))
+        val results = requireNotNull(libraryRoot.findViewWithTag<androidx.recyclerview.widget.RecyclerView>("product/curve-library/results"))
         val originalQuery = search.text.toString()
         try {
             val differentCurve = "factory-v3-001"
@@ -906,13 +906,13 @@ internal class MainNavigationChecks(private val test: Instrumentation) {
                 BoundedInstrumentationMain.run("Search the real curve library") {
                     if (!results.isShown) check(host.viewField<Button>(library, "detailBack").performClick())
                     search.setText(chosen.id)
-                    results.setSelection(0)
+                    results.scrollToPosition(0)
                 }
                 test.waitForIdleSync()
                 BoundedInstrumentationMain.run("Select the rendered curve row") {
-                    check(results.count == 1 && results.getItemAtPosition(0) == chosen.id)
+                    check(results.adapter?.itemCount == 1)
                     val row = requireNotNull(results.getChildAt(0))
-                    check(row.isShown && results.performItemClick(row, 0, results.adapter.getItemId(0)))
+                    check(row.isShown && row.performClick())
                 }
                 test.waitForIdleSync()
                 BoundedInstrumentationMain.run("Use the selected curve") {

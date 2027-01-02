@@ -1,32 +1,30 @@
 package io.openhoyi.mobile
 
 import android.app.AlertDialog
-import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorFilter
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.PixelFormat
-import android.graphics.drawable.Drawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 
 /**
- * Studio v2.1 curve picker dialog used across Bean Inventory, Bean Preparation, and Bean Entry.
+ * Studio curve picker dialog used across Bean Inventory, Bean Preparation, and Bean Entry.
  *
- * Each row pairs a [MorandiCoverBadgeView] (nocturnal-aware in OLED dark mode), curve name +
- * [CurveListRowSummary] metadata, a compact [CurveLibrarySparklineView] pressure/flow outline,
- * and a high-contrast monochrome circular check mark.
+ * Upgraded to [RecyclerView] with keyword search + custom group rail while strictly maintaining
+ * minimalist rows with NO mini sparklines (Morandi adaptive badge + title + real roast/summary + check circle).
  */
 internal object BeanCurvePickerDialog {
     fun show(
@@ -38,14 +36,20 @@ internal object BeanCurvePickerDialog {
         val app = activity.application as MobileApplication
         val style = TaskProductVisualStyle(activity)
         val dark = DefaultBeanUi.isDarkTheme(activity)
+        val groupStore = app.curveGroupsResult.getOrNull()
+        val ledger = app.curveUsageResult.getOrNull()
         val startable = app.curves.items.filter { app.curves.canStart(it) }
-        val items = app.curveUsageResult.getOrNull()?.let { ledger ->
-            CurveOrdering.sort(startable, CurveSortMode.RECENT, ledger)
-        } ?: startable
-        val sharedScale = CurveStageParameters.SharedScale.from(items)
 
-        var selectedId: String? = currentCurveId?.takeIf { id -> items.any { it.id == id } }
-        val rowContainers = linkedMapOf<String, Pair<LinearLayout, View>>()
+        val customInsertion = HashMap<String, Int>().apply {
+            var idx = 0
+            app.customCurvesResult.getOrNull()?.list()?.forEach { put(it.id, idx++) }
+            app.curveSequencesResult.getOrNull()?.list()?.forEach { put(it.id, idx++) }
+        }
+
+        var activeGroupId: String? = null
+        var searchQuery = ""
+        var selectedId: String? = currentCurveId?.takeIf { id -> startable.any { it.id == id } }
+        var visibleItems: List<CurveLibraryItem> = emptyList()
 
         val warmRowSelected = if (style.studio) {
             if (dark) Color.parseColor("#242428") else Color.parseColor("#F6F6F3")
@@ -71,170 +75,275 @@ internal object BeanCurvePickerDialog {
         ).apply {
             setSingleLine(false)
             maxLines = Int.MAX_VALUE
-            setPadding(style.dp(20), style.dp(18), style.dp(20), style.dp(12))
+            setPadding(style.dp(20), style.dp(18), style.dp(20), style.dp(10))
         }
         shell.addView(titleView, LinearLayout.LayoutParams(-1, -2))
 
-        val listColumn = style.column("product/bean/curve-picker-list").apply {
-            setPadding(style.dp(16), style.dp(2), style.dp(16), style.dp(8))
+        // Compact search bar with one-tap clear
+        val searchBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            minimumHeight = style.dp(44)
+            background = if (style.studio) {
+                style.shape(style.page, outline = true, radius = 999)
+            } else {
+                style.shape(style.surface, outline = true, radius = 10)
+            }
+            setPaddingRelative(style.dp(12), 0, style.dp(4), 0)
+        }
+        val searchInput = EditText(activity).apply {
+            hint = activity.getString(R.string.beans_curve_picker_search_hint)
+            setSingleLine(true)
+            TaskProductFormStyle(activity).input(this, "bean-curve-picker", "search")
+            background = null
+            minHeight = style.dp(44)
+            minimumHeight = style.dp(44)
+            setPaddingRelative(0, style.dp(4), style.dp(4), style.dp(4))
+            setCompoundDrawablesRelativeWithIntrinsicBounds(
+                HomeVisualIcon.drawable(activity, "search", style.muted, sizeDp = 16),
+                null,
+                null,
+                null,
+            )
+            compoundDrawablePadding = style.dp(6)
+        }
+        val searchClear = TextView(activity).apply {
+            text = "×"
+            contentDescription = activity.getString(R.string.curve_search_clear_desc)
+            style.apply(this, TaskProductVisualStyle.Type(15, 500, 18), true)
+            gravity = Gravity.CENTER
+            minWidth = style.dp(40)
+            minimumWidth = style.dp(40)
+            minHeight = style.dp(44)
+            minimumHeight = style.dp(44)
+            OpticalTextCentering.refineExistingPillPadding(this)
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            setOnClickListener { searchInput.setText("") }
+        }
+        searchBox.addView(searchInput, LinearLayout.LayoutParams(0, -2, 1f))
+        searchBox.addView(searchClear, LinearLayout.LayoutParams(-2, style.dp(44)))
+        shell.addView(
+            searchBox,
+            LinearLayout.LayoutParams(-1, -2).apply {
+                marginStart = style.dp(16)
+                marginEnd = style.dp(16)
+                bottomMargin = style.dp(8)
+            },
+        )
+
+        // Horizontal custom group rail (shown whenever user has >= 1 custom group)
+        val groupRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val groupScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            tag = "product/bean/curve-picker-groups"
+            addView(groupRow)
+        }
+        val groups = groupStore?.groups().orEmpty()
+        if (groups.isNotEmpty()) {
+            shell.addView(
+                groupScroll,
+                LinearLayout.LayoutParams(-1, -2).apply {
+                    marginStart = style.dp(16)
+                    marginEnd = style.dp(16)
+                    bottomMargin = style.dp(8)
+                },
+            )
         }
 
-        fun checkCircleDrawable(checked: Boolean): Drawable {
-            val density = activity.resources.displayMetrics.density
-            val fill = style.accent
-            val checkInk = style.onAccent
-            val ring = style.border
-            return object : Drawable() {
-                private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-                private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = checkInk
-                    this.style = Paint.Style.STROKE
-                    strokeWidth = 2.0f * density
-                    strokeCap = Paint.Cap.ROUND
-                    strokeJoin = Paint.Join.ROUND
-                }
-                private val path = Path()
-
-                override fun draw(canvas: Canvas) {
-                    val cx = bounds.exactCenterX()
-                    val cy = bounds.exactCenterY()
-                    val r = (minOf(bounds.width(), bounds.height()) / 2f) - 1f * density
-                    if (checked) {
-                        bgPaint.style = Paint.Style.FILL
-                        bgPaint.color = fill
-                        canvas.drawCircle(cx, cy, r, bgPaint)
-                        val s = r
-                        path.reset()
-                        path.moveTo(cx - s * 0.44f, cy + s * 0.02f)
-                        path.lineTo(cx - s * 0.12f, cy + s * 0.34f)
-                        path.lineTo(cx + s * 0.46f, cy - s * 0.28f)
-                        canvas.drawPath(path, strokePaint)
-                    } else {
-                        bgPaint.style = Paint.Style.STROKE
-                        bgPaint.strokeWidth = 1.5f * density
-                        bgPaint.color = ring
-                        canvas.drawCircle(cx, cy, r, bgPaint)
-                    }
-                }
-
-                override fun setAlpha(alpha: Int) {
-                    bgPaint.alpha = alpha
-                    strokePaint.alpha = alpha
-                }
-
-                override fun setColorFilter(colorFilter: ColorFilter?) {
-                    bgPaint.colorFilter = colorFilter
-                    strokePaint.colorFilter = colorFilter
-                }
-
-                @Deprecated("Drawable opacity")
-                override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-            }
+        val emptyText = style.text(
+            activity.getString(R.string.beans_curve_picker_empty),
+            TaskProductVisualStyle.auxiliary,
+            secondary = true,
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(style.dp(16), style.dp(24), style.dp(16), style.dp(24))
+            visibility = View.GONE
         }
 
         var confirmBtn: Button? = null
-        fun refreshRowStates() {
-            rowContainers.forEach { (id, pair) ->
-                val (row, checkView) = pair
-                val isSelected = id == selectedId
-                row.isSelected = isSelected
-                val shape = GradientDrawable().apply {
-                    cornerRadius = style.dp(14).toFloat()
-                    setColor(if (isSelected) warmRowSelected else Color.TRANSPARENT)
-                    if (isSelected) {
-                        setStroke(style.dp(1).coerceAtLeast(1), rowStrokeSelected)
-                    } else {
-                        setStroke(style.dp(1).coerceAtLeast(1), style.border)
+
+        class PickerHolder(
+            val row: LinearLayout,
+            val badge: MorandiCoverBadgeView,
+            val title: TextView,
+            val subtitle: TextView,
+            val checkView: View,
+        ) : RecyclerView.ViewHolder(row)
+
+        val adapter = object : RecyclerView.Adapter<PickerHolder>() {
+            override fun getItemCount(): Int = visibleItems.size
+
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PickerHolder {
+                val row = style.row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = style.dp(60)
+                    setPadding(style.dp(12), style.dp(8), style.dp(12), style.dp(8))
+                    isClickable = true
+                    isFocusable = true
+                    layoutParams = RecyclerView.LayoutParams(-1, -2).apply {
+                        bottomMargin = style.dp(6)
                     }
                 }
-                val mask = style.shape(Color.WHITE, radius = 14)
-                row.background = RippleDrawable(ColorStateList.valueOf(style.selected), shape, mask)
-                checkView.background = checkCircleDrawable(isSelected)
-            }
-            confirmBtn?.isEnabled = selectedId != null || allowClear
-        }
-
-        items.forEachIndexed { idx, item ->
-            val preview = CurveStageParameters.preview(item)
-            val subtitle = CurveListRowSummary.format(activity, item, null, preview).subtitle
-            val row = style.row("product/bean/curve-picker/row/${item.id}").apply {
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = style.dp(64)
-                setPadding(style.dp(12), style.dp(10), style.dp(12), style.dp(10))
-                isClickable = true
-                isFocusable = true
-                contentDescription = listOfNotNull(item.name, subtitle.takeIf { it.isNotBlank() }).joinToString(" · ")
-            }
-
-            val badge = MorandiCoverBadgeView(activity).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                bindCurveAdaptive(item, dark = dark, cornerRadiusDp = 10f)
-            }
-            row.addView(
-                badge,
-                LinearLayout.LayoutParams(style.dp(40), style.dp(40)).apply {
-                    marginEnd = style.dp(12)
-                },
-            )
-
-            val words = style.column()
-            words.addView(
-                style.text(item.name, TaskProductVisualStyle.Type(14, 500, 20)).apply {
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                },
-                LinearLayout.LayoutParams(-1, -2),
-            )
-            if (subtitle.isNotBlank()) {
-                words.addView(
-                    style.text(subtitle, TaskProductVisualStyle.Type(12, 400, 17), secondary = true).apply {
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                    },
-                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) },
-                )
-            }
-            row.addView(words, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(10) })
-
-            if (preview.renderable) {
-                val spark = CurveLibrarySparklineView(activity, style, compact = true, stageBars = false).apply {
-                    this.preview = preview
-                    this.scale = sharedScale
+                val badge = MorandiCoverBadgeView(activity).apply {
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
                 row.addView(
-                    spark,
-                    LinearLayout.LayoutParams(style.dp(54), style.dp(26)).apply {
-                        marginEnd = style.dp(10)
+                    badge,
+                    LinearLayout.LayoutParams(style.dp(40), style.dp(40)).apply {
+                        marginEnd = style.dp(12)
                     },
                 )
+
+                val words = style.column()
+                val title = style.text("", TaskProductVisualStyle.Type(14, 500, 20)).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                val subtitle = style.text("", TaskProductVisualStyle.Type(12, 400, 17), secondary = true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    fontFeatureSettings = "tnum"
+                }
+                words.addView(title, LinearLayout.LayoutParams(-1, -2))
+                words.addView(subtitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(2) })
+                row.addView(words, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = style.dp(10) })
+
+                val checkView = View(activity).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                row.addView(checkView, LinearLayout.LayoutParams(style.dp(22), style.dp(22)))
+
+                return PickerHolder(row, badge, title, subtitle, checkView)
             }
 
-            val checkView = View(activity).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            row.addView(checkView, LinearLayout.LayoutParams(style.dp(22), style.dp(22)))
+            override fun onBindViewHolder(holder: PickerHolder, position: Int) {
+                val item = visibleItems[position]
+                val isSelected = item.id == selectedId
+                holder.row.tag = "product/bean/curve-picker/row/${item.id}"
+                holder.row.isSelected = isSelected
+                holder.badge.bindCurveAdaptive(item, dark = dark, cornerRadiusDp = 10f)
+                holder.title.text = item.name
 
-            row.setOnClickListener {
-                selectedId = item.id
-                refreshRowStates()
-            }
+                val realLabel = CurveTaxonomy.displayLabel(activity, item)
+                val summary = CurveListRowSummary.format(activity, item, null).subtitle
+                val subText = listOf(realLabel, summary).filter { it.isNotBlank() }.joinToString(" · ")
+                holder.subtitle.text = subText
+                holder.subtitle.visibility = if (subText.isEmpty()) View.GONE else View.VISIBLE
+                holder.row.contentDescription = listOfNotNull(item.name, subText.takeIf { it.isNotBlank() }).joinToString(" · ")
 
-            listColumn.addView(
-                row,
-                LinearLayout.LayoutParams(-1, -2).apply {
-                    if (idx > 0) topMargin = style.dp(8)
-                },
+                val shape = GradientDrawable().apply {
+                    cornerRadius = style.dp(14).toFloat()
+                    setColor(if (isSelected) warmRowSelected else Color.TRANSPARENT)
+                    setStroke(style.dp(1).coerceAtLeast(1), if (isSelected) rowStrokeSelected else style.border)
+                }
+                holder.row.background = RippleDrawable(
+                    ColorStateList.valueOf(style.selected),
+                    shape,
+                    style.shape(Color.WHITE, radius = 14),
+                )
+                holder.checkView.background = CurveGroupDialogs.checkCircleDrawable(activity, style, isSelected)
+                holder.row.setOnClickListener {
+                    selectedId = item.id
+                    notifyDataSetChanged()
+                    confirmBtn?.isEnabled = selectedId != null || allowClear
+                }
+            }
+        }
+
+        val recycler = RecyclerView(activity).apply {
+            tag = "product/bean/curve-picker-list"
+            layoutManager = LinearLayoutManager(activity)
+            this.adapter = adapter
+            itemAnimator = null
+            clipToPadding = false
+            setPadding(style.dp(16), style.dp(2), style.dp(16), style.dp(8))
+        }
+
+        fun refreshList() {
+            val state = CurveLibraryFilterState(
+                activeGroupId = activeGroupId,
+                globalSort = CurveSortMode.RECENT,
+                groupSort = CurveSortMode.MANUAL,
             )
-            rowContainers[item.id] = row to checkView
+            val filtered = CurveSearch.filter(startable, state, searchQuery, groupStore) { it.label(activity) }
+            val manualOrder = activeGroupId?.let { groupStore?.findGroup(it)?.curveIds }
+            visibleItems = CurveOrdering.sortLibrary(
+                items = filtered,
+                mode = state.effectiveSort,
+                ledger = ledger,
+                manualOrder = manualOrder,
+                customInsertionOrder = customInsertion,
+                locale = activity.resources.configuration.locales[0],
+            )
+            adapter.notifyDataSetChanged()
+            recycler.visibility = if (visibleItems.isEmpty()) View.GONE else View.VISIBLE
+            emptyText.visibility = if (visibleItems.isEmpty()) View.VISIBLE else View.GONE
+            confirmBtn?.isEnabled = selectedId != null || allowClear
         }
 
-        val scroll = ScrollView(activity).apply {
-            tag = "app-dialog-body"
-            isFillViewport = false
-            addView(listColumn, ViewGroup.LayoutParams(-1, -2))
+        fun rebuildGroupPills() {
+            if (groups.isEmpty()) return
+            groupRow.removeAllViews()
+            fun addPill(label: String, groupId: String?) {
+                val active = activeGroupId == groupId
+                val pill = TextView(activity).apply {
+                    text = label
+                    style.apply(this, TaskProductVisualStyle.Type(12, 500, 18))
+                    gravity = Gravity.CENTER
+                    setSingleLine(true)
+                    minHeight = style.dp(34)
+                    minimumHeight = style.dp(34)
+                    minWidth = style.dp(44)
+                    setPadding(style.dp(12), style.dp(4), style.dp(12), style.dp(4))
+                    OpticalTextCentering.refineExistingPillPadding(this)
+                    isClickable = true
+                    isFocusable = true
+                    isSelected = active
+                    setTextColor(
+                        if (active) (if (style.studio) style.onPrimary else style.accent) else style.ink,
+                    )
+                    val shape = GradientDrawable().apply {
+                        cornerRadius = style.dp(999).toFloat()
+                        setColor(if (active) (if (style.studio) style.primary else style.selected) else style.surface)
+                        if (!active) setStroke(style.dp(1).coerceAtLeast(1), style.border)
+                    }
+                    background = RippleDrawable(ColorStateList.valueOf(style.selected), shape, style.shape(Color.WHITE, radius = 999))
+                    setOnClickListener {
+                        activeGroupId = groupId
+                        rebuildGroupPills()
+                        refreshList()
+                    }
+                }
+                groupRow.addView(pill, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = style.dp(6) })
+            }
+            addPill(activity.getString(R.string.curve_category_all), null)
+            groups.forEach { g -> addPill(g.name, g.id) }
         }
-        shell.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        rebuildGroupPills()
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                searchQuery = s?.toString().orEmpty()
+                searchClear.visibility = if (searchQuery.isEmpty()) View.GONE else View.VISIBLE
+                refreshList()
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        val bodyHost = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "app-dialog-body"
+        }
+        bodyHost.addView(recycler, LinearLayout.LayoutParams(-1, style.dp(340), 1f))
+        bodyHost.addView(emptyText, LinearLayout.LayoutParams(-1, -2))
+        shell.addView(bodyHost, LinearLayout.LayoutParams(-1, 0, 1f))
 
         shell.addView(
             View(activity).apply { setBackgroundColor(style.border) },
@@ -258,6 +367,7 @@ internal object BeanCurvePickerDialog {
                 minHeight = style.dp(48)
                 minimumHeight = style.dp(48)
                 setPadding(style.dp(8), style.dp(8), style.dp(10), style.dp(8))
+                OpticalTextCentering.refineExistingPillPadding(this)
                 isClickable = true
                 isFocusable = true
                 background = RippleDrawable(
@@ -282,6 +392,7 @@ internal object BeanCurvePickerDialog {
             minHeight = btnHeight
             minimumHeight = btnHeight
             setPadding(style.dp(16), style.dp(8), style.dp(16), style.dp(8))
+            OpticalTextCentering.refineExistingPillPadding(this)
             setOnClickListener { dialog.dismiss() }
         }
         val confirm = Button(activity).apply {
@@ -291,6 +402,7 @@ internal object BeanCurvePickerDialog {
             minHeight = btnHeight
             minimumHeight = btnHeight
             setPadding(style.dp(18), style.dp(8), style.dp(18), style.dp(8))
+            OpticalTextCentering.refineExistingPillPadding(this)
             setOnClickListener {
                 dialog.dismiss()
                 onSelected(selectedId)
@@ -302,8 +414,11 @@ internal object BeanCurvePickerDialog {
         footer.addView(confirm, LinearLayout.LayoutParams(-2, btnHeight))
         shell.addView(footer, LinearLayout.LayoutParams(-1, -2))
 
-        refreshRowStates()
-        dialog.setOnShowListener { AppDialog.size(dialog, activity, style, maxWidthDp = 500) }
+        refreshList()
+        dialog.setOnShowListener {
+            AppDialog.size(dialog, activity, style, maxWidthDp = 500)
+            dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
         dialog.show()
         if (activity is MainActivity) activity.trackDialog(dialog)
         return dialog

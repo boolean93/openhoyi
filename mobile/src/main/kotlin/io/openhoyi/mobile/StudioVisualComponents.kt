@@ -627,29 +627,35 @@ internal class MorandiCoverBadgeView(context: Context) : View(context) {
 
 /** Oversized Morandi recipe hero card for Curve Library detail view in Studio mode. */
 internal class MorandiRecipeHeroView(context: Context, private val style: TaskProductVisualStyle) : FrameLayout(context) {
+    private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val density = resources.displayMetrics.density
     private val wmLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x3A101214
+        color = if (dark) 0x42FFFFFF else 0x3A101214
         typeface = TaskTypography.face(context, 700)
         textAlign = Paint.Align.RIGHT
         textSize = AppTextUnits.pixels(resources, 11f)
     }
     private val wmNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x26101214
+        color = if (dark) 0x26FFFFFF else 0x26101214
         typeface = TaskTypography.face(context, 700)
         textAlign = Paint.Align.RIGHT
         textSize = AppTextUnits.pixels(resources, 72f)
     }
     private val bg = GradientDrawable().apply { cornerRadius = style.dp(18).toFloat() }
     private val eyebrow = style.text("", TaskProductVisualStyle.Type(12, 700, 18)).apply {
-        setTextColor(0xB8101214.toInt())
+        setTextColor(if (dark) 0xCCF2F2F5.toInt() else 0xB8101214.toInt())
     }
     private val title = style.text("", TaskProductVisualStyle.title).apply {
-        setTextColor(0xE8101214.toInt())
+        setTextColor(if (dark) 0xF2F6F6FA.toInt() else 0xE8101214.toInt())
         typeface = TaskTypography.face(context, 700)
     }
     private val summary = style.text("", TaskProductVisualStyle.auxiliary).apply {
-        setTextColor(0xC8101214.toInt())
+        setTextColor(if (dark) 0xCCE0E0E6.toInt() else 0xC8101214.toInt())
+    }
+    private val groupChipsRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
     }
     private var stageCountText = "3"
 
@@ -662,16 +668,45 @@ internal class MorandiRecipeHeroView(context: Context, private val style: TaskPr
         col.addView(eyebrow, LinearLayout.LayoutParams(-1, -2))
         col.addView(title, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
         col.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(4) })
+        col.addView(groupChipsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(8) })
         addView(col, LayoutParams(-1, -2))
         keepOwnBackdropTreatment()
     }
 
-    fun present(item: CurveLibraryItem, subtitleText: String) {
-        bg.setColor(StudioMorandiPalette.forCurve(item))
+    fun present(item: CurveLibraryItem, subtitleText: String, groupNames: List<String> = emptyList()) {
+        bg.setColor(if (dark) StudioMorandiPalette.forCurveNocturnal(item) else StudioMorandiPalette.forCurve(item))
         eyebrow.text = StudioMorandiPalette.tagForCurve(item)
         title.text = item.name
         summary.text = subtitleText
         stageCountText = StudioMorandiPalette.stagesForCurve(item).toString()
+        groupChipsRow.removeAllViews()
+        if (groupNames.isEmpty()) {
+            groupChipsRow.visibility = View.GONE
+        } else {
+            groupChipsRow.visibility = View.VISIBLE
+            groupNames.take(4).forEachIndexed { idx, gName ->
+                val chip = style.text(gName, TaskProductVisualStyle.Type(11, 500, 16)).apply {
+                    setTextColor(if (dark) 0xF0F4F4F8.toInt() else 0xDE101214.toInt())
+                    background = GradientDrawable().apply {
+                        cornerRadius = style.dp(999).toFloat()
+                        setColor(if (dark) 0x33FFFFFF else 0x26101214)
+                    }
+                    setSingleLine(true)
+                    setPadding(style.dp(9), style.dp(3), style.dp(9), style.dp(3))
+                    OpticalTextCentering.refineExistingPillPadding(this)
+                }
+                groupChipsRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply {
+                    if (idx > 0) marginStart = style.dp(6)
+                })
+            }
+            if (groupNames.size > 4) {
+                val more = style.text("+${groupNames.size - 4}", TaskProductVisualStyle.Type(11, 500, 16)).apply {
+                    setTextColor(if (dark) 0xCCF2F2F5.toInt() else 0xB8101214.toInt())
+                    setPadding(style.dp(4), style.dp(3), style.dp(4), style.dp(3))
+                }
+                groupChipsRow.addView(more, LinearLayout.LayoutParams(-2, -2).apply { marginStart = style.dp(4) })
+            }
+        }
         invalidate()
     }
 

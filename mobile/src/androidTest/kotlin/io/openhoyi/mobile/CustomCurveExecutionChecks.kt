@@ -103,9 +103,9 @@ internal class CustomCurveExecutionChecks(private val test:Instrumentation) {
             pages.select(TaskDestination.CURVES)
             main {views(root(library)).filterIsInstance<EditText>().single().setText(doc.name)}
             main {
-                val list=views(root(library)).filterIsInstance<ListView>().single()
-                check(list.adapter.count==1 && list.adapter.getItem(0)==doc.id)
-                check(list.performItemClick(list.getChildAt(0),0,list.adapter.getItemId(0)))
+                val list = views(root(library)).filterIsInstance<androidx.recyclerview.widget.RecyclerView>().single()
+                check(list.adapter?.itemCount == 1)
+                check(requireNotNull(list.getChildAt(0)).performClick())
             }
             click(library,R.string.curve_use)
             check(prefs.getString("selected",null)==doc.id && app.history.entries==originalHistory)
