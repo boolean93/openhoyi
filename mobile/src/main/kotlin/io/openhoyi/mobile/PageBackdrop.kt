@@ -360,7 +360,8 @@ internal class PageBackdropBinding(
                 if (view is AbsListView ||
                     view is BoilerTemperatureDial || view is CurveStageView || view is CurveLibrarySparklineView ||
                     view is ShotChartView || view is LegacyShotChartView || view is TwoCupChartView ||
-                    view is ExtractionTrendView || view is ScaleTrendView || view is AiCurveRecipeDiagramView) {
+                    view is ExtractionTrendView || view is ScaleTrendView ||
+                    view is AiCurveRecipeDiagramView || view is AiAdvancedCurveDiagramView) {
                     relative(view)?.let(exact::add)
                     return
                 }
