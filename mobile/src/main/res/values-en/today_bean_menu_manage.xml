@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="home_today_menu_short">Menu</string>
+    <string name="today_menu_card_grind_label">Grind</string>
+    <string name="today_menu_detail_reference_grind">Reference Grind</string>
+    <string name="today_menu_detail_next_adjustment">Next cup: %1$s</string>
+    <string name="today_menu_grind_source_frequent">Frequent · %1$dx</string>
+    <string name="today_menu_grind_source_satisfied">Recent liked</string>
+    <string name="today_menu_grind_source_recent">Last logged</string>
+    <string name="today_menu_grind_source_initial">Initial ref</string>
+    <string name="today_menu_manage_show_grind">Show grind on cards</string>
+    <string name="today_menu_manage_show_grind_hint">When off, grind stays visible in bean details</string>
+    <string name="bean_v3_initial_grind">Initial reference grind</string>
+    <string name="bean_v3_initial_grind_hint">e.g. 1.8 / 22 clicks</string>
+    <string name="bean_v3_initial_grind_helper">Optional. Note a recommended starting grind; brew logs take priority once recorded.</string>
     <string name="today_menu_manage_batch_number">Batch #%1$d</string>
     <string name="today_menu_manage_hold_section">In transit / Frozen (%1$d)</string>
     <string name="today_menu_manage_hold_section_shown">In transit / Frozen (%1$d · %2$d shown)</string>

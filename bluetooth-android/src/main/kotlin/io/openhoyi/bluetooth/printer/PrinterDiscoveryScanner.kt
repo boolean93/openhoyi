@@ -14,12 +14,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.openhoyi.bluetooth.ScanCoordinator
+import io.openhoyi.printer.LabelPrinterFamily
+import io.openhoyi.printer.LabelPrinterRegistry
 import io.openhoyi.printer.PrinterError
-import io.openhoyi.printer.supvan.SupvanMediaCatalog
+import io.openhoyi.printer.supvan.SupvanT50Protocol
 import java.util.LinkedHashMap
 
 /**
- * A discovered Supvan T50 Pro (or compatible bonded thermal printer) candidate.
+ * A discovered thermal label printer candidate (Supvan T50 series or Marklife / Ningyou P50S).
  */
 data class DiscoveredLabelPrinter(
     val address: String,
@@ -28,7 +30,49 @@ data class DiscoveredLabelPrinter(
     val rssi: Int?,
     val supportsBle: Boolean,
     val supportsClassicBonded: Boolean,
+    val protocolId: String = SupvanT50Protocol.PROTOCOL_ID,
 )
+
+/**
+ * Pure JVM advertisement & bonded-device classifier shared by [PrinterDiscoveryScanner] and unit tests.
+ */
+object PrinterDiscoveryClassifier {
+    fun classify(
+        address: String,
+        advertisedName: String?,
+        serviceUuids: List<String> = emptyList(),
+        rssi: Int? = null,
+        supportsBle: Boolean = true,
+        supportsClassicBonded: Boolean = false,
+        includeAllBonded: Boolean = false,
+        existing: DiscoveredLabelPrinter? = null,
+    ): DiscoveredLabelPrinter? {
+        val rawName = advertisedName?.trim().orEmpty()
+        val identified = LabelPrinterRegistry.identifyFromAdvertisement(
+            advertisedName = rawName,
+            address = address,
+            serviceUuids = serviceUuids,
+        )
+        if (identified == null && !includeAllBonded) return null
+
+        val family = identified?.family ?: LabelPrinterFamily.SUPVAN_T50
+        val model = identified?.modelHint
+            ?: existing?.modelHint
+            ?: if (includeAllBonded) "Bluetooth" else "T50 Pro"
+        val caps = LabelPrinterRegistry.capabilitiesFor(family)
+
+        return DiscoveredLabelPrinter(
+            address = address,
+            name = rawName.ifBlank { existing?.name ?: address },
+            modelHint = model,
+            rssi = rssi ?: existing?.rssi,
+            supportsBle = supportsBle || existing?.supportsBle == true,
+            supportsClassicBonded = caps.supportsClassicRfcomm &&
+                (supportsClassicBonded || existing?.supportsClassicBonded == true),
+            protocolId = family.protocolId,
+        )
+    }
+}
 
 /**
  * On-demand Supvan T50 Pro discovery scanner with strict coexistence safeguards:
@@ -79,18 +123,13 @@ class PrinterDiscoveryScanner(
         return adapter.bondedDevices.orEmpty()
             .mapNotNull { device ->
                 val rawName = runCatching { device.name }.getOrNull()?.trim().orEmpty()
-                val isSupvan = SupvanMediaCatalog.isCandidateSupvanPrinter(rawName, device.address)
-                if (!includeAllBonded && !isSupvan) return@mapNotNull null
-                val model = SupvanMediaCatalog.identifyModel(rawName)
-                    ?: if (isSupvan) "Supvan T50" else "Bluetooth"
-                DiscoveredLabelPrinter(
+                PrinterDiscoveryClassifier.classify(
                     address = device.address,
-                    name = rawName.ifBlank { device.address },
-                    modelHint = model,
-                    rssi = null,
+                    advertisedName = rawName,
                     supportsBle = device.type == BluetoothDevice.DEVICE_TYPE_LE ||
                         device.type == BluetoothDevice.DEVICE_TYPE_DUAL,
                     supportsClassicBonded = device.type != BluetoothDevice.DEVICE_TYPE_LE,
+                    includeAllBonded = includeAllBonded,
                 )
             }
             .sortedBy { it.name }
@@ -179,22 +218,19 @@ class PrinterDiscoveryScanner(
                         val devName = runCatching { result.device.name }.getOrNull()?.trim().orEmpty()
                         val bestName = localName.ifBlank { devName }
                         val uuids = result.scanRecord?.serviceUuids?.map { it.uuid.toString() }.orEmpty()
-                        if (!SupvanMediaCatalog.isCandidateSupvanPrinter(bestName, addr, uuids)) {
-                            return@post
-                        }
                         val key = addr.uppercase()
                         val existing = results[key]
-                        val model = SupvanMediaCatalog.identifyModel(bestName)
-                            ?: existing?.modelHint
-                            ?: "Supvan T50 Pro"
-                        results[key] = DiscoveredLabelPrinter(
+                        val classified = PrinterDiscoveryClassifier.classify(
                             address = addr,
-                            name = bestName.ifBlank { existing?.name ?: addr },
-                            modelHint = model,
+                            advertisedName = bestName,
+                            serviceUuids = uuids,
                             rssi = result.rssi,
                             supportsBle = true,
                             supportsClassicBonded = existing?.supportsClassicBonded == true,
-                        )
+                            includeAllBonded = false,
+                            existing = existing,
+                        ) ?: return@post
+                        results[key] = classified
                         onUpdated(results.values.sortedByDescending { it.rssi ?: Int.MIN_VALUE })
                     } catch (_: SecurityException) {
                         stopScan()

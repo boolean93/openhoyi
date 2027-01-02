@@ -109,11 +109,19 @@
     <string name="device_hub_cap_unsupported">Not supported</string>
 
     <string name="device_hub_label_hero_sub">Connects on print without holding Bluetooth</string>
+    <string name="device_hub_label_p50s_disconnect_note">Disconnects automatically after printing so other apps can connect.</string>
     <string name="device_hub_label_choose">Select Printer</string>
     <string name="device_hub_label_test_connect">Test Connection</string>
     <string name="device_hub_label_test_connect_desc">Check Bluetooth link and loaded paper roll</string>
+    <string name="device_hub_label_test_connect_desc_ephemeral">Verify Bluetooth link and disconnect immediately</string>
+    <string name="device_hub_label_test_connect_ok">Connected</string>
     <string name="device_hub_label_paper_label">Paper Roll</string>
     <string name="device_hub_label_density_desc">4 levels, 1 lightest to 4 darkest</string>
+    <string name="device_hub_label_offset_title">Horizontal Offset</string>
+    <string name="device_hub_label_offset_desc">Adjust if non-40 mm labels print off-center, then test print.</string>
+    <string name="device_hub_label_offset_reset">Reset</string>
+    <string name="device_hub_label_offset_decrease">Shift left 0.5 mm</string>
+    <string name="device_hub_label_offset_increase">Shift right 0.5 mm</string>
     <string name="device_hub_label_self_test_title">Print Self-Test</string>
     <string name="device_hub_label_self_test_desc">Verify alignment and print density</string>
     <string name="device_hub_label_sub_unbound">Label printing</string>

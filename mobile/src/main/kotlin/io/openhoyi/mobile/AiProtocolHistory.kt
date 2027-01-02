@@ -123,9 +123,11 @@ internal class AiProtocolTurn(
         val actualSchema = AiContextPolicy.estimateJson(root["tools"] ?: JsonArray(emptyList()))
         if (actualSchema > schemaTokens) throw AiFailure(AiProblem.CONTEXT_LIMIT)
         val fullLocal = AiAttachmentConversation.requestTokens(wireRoot)
+        // Provider reportedInput already includes system prompt and tool schemas from the prior turn;
+        // fullLocal still accounts for all local messages, system prompt, and current tool schemas.
         val usageFloor = base.reportedInput?.let { it + base.reportedOutput +
             AiContextPolicy.estimateJson(JsonArray(listOf(prefix.last()) + tail)) +
-            AiAttachmentConversation.tokens(listOf(current[base.messages.size])) + actualSchema } ?: 0
+            AiAttachmentConversation.tokens(listOf(current[base.messages.size])) } ?: 0
         val estimated = maxOf(fullLocal, usageFloor)
         if (estimated > AiContextPolicy.INPUT_TOKENS) throw AiFailure(AiProblem.CONTEXT_LIMIT)
         val response = delegate.post(path, wire, String::class, String::class, parameters, headers)

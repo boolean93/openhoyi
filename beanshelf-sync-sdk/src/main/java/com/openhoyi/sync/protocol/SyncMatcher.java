@@ -468,12 +468,13 @@ public final class SyncMatcher {
                     String.format(Locale.US, "并发扣减保底对齐 +%.1fg -> 0g", shortfall / 1000.0)
                 ));
             }
+            String normalizedReason = e.reason != null ? e.reason.trim() : "";
             steps.add(new ConvergenceStep(
                 e.eventId,
                 e.linkId,
                 e.deltaMg,
                 e.occurredAtMs,
-                e.reason != null && !e.reason.isEmpty() ? e.reason : "来自豆仓同步流水",
+                !normalizedReason.isEmpty() ? normalizedReason : "来自豆仓同步流水",
                 false,
                 e.eventId
             ));

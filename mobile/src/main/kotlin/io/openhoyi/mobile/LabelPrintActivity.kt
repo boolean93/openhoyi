@@ -23,9 +23,11 @@ import android.widget.TextView
 import io.openhoyi.printer.DetectedMedia
 import io.openhoyi.printer.LabelPaperSpec
 import io.openhoyi.printer.LabelPaperType
+import io.openhoyi.printer.LabelPrinterRegistry
 import io.openhoyi.printer.MonoBitmap
 import io.openhoyi.printer.PrintJobConfig
 import io.openhoyi.printer.PrintPhase
+import io.openhoyi.printer.PrinterConnectionPolicy
 import io.openhoyi.printer.PrinterError
 import io.openhoyi.printer.TransportKind
 import io.openhoyi.printer.supvan.SupvanMediaCatalog
@@ -205,8 +207,11 @@ class LabelPrintActivity : ThemedActivity() {
             applyPrinterSnapshot(snap)
         }
 
-        // Auto-connect on demand if a printer is already bound, permissions are granted, and no extraction is unsettled
-        if (settings.isBound && !latestSnapshot.isConnected && !manager.isExtractionActive() &&
+        // Auto-connect on demand only for keep-alive printers (Supvan T50); ephemeral printers
+        // (Marklife P50S) never pre-connect on preview entry to preserve exclusive Bluetooth access.
+        if (manager.shouldAutoConnectOnWorkbenchEntry() &&
+            !latestSnapshot.isConnected &&
+            !manager.isExtractionActive() &&
             manager.missingPermissions().isEmpty()
         ) {
             manager.connectBound()
@@ -907,7 +912,7 @@ class LabelPrintActivity : ThemedActivity() {
                         renderOpts,
                     )
                 } else {
-                    SelfTestLabelRenderer.renderToMono(this, Unit, activeSpec, renderOpts)
+                    SelfTestLabelRenderer.renderForModel(this, currentSelfTestModelName(), activeSpec, renderOpts)
                 }
             }
             LabelTemplateId.AI_CUP_STICKER -> {
@@ -915,14 +920,25 @@ class LabelPrintActivity : ThemedActivity() {
                 if (sticker != null) {
                     AiCupStickerRenderer.renderToMono(this, sticker, activeSpec, renderOpts)
                 } else {
-                    SelfTestLabelRenderer.renderToMono(this, Unit, activeSpec, renderOpts)
+                    SelfTestLabelRenderer.renderForModel(this, currentSelfTestModelName(), activeSpec, renderOpts)
                 }
             }
-            LabelTemplateId.SELF_TEST -> SelfTestLabelRenderer.renderToMono(this, Unit, activeSpec, renderOpts)
+            LabelTemplateId.SELF_TEST ->
+                SelfTestLabelRenderer.renderForModel(this, currentSelfTestModelName(), activeSpec, renderOpts)
         }
         currentMono = mono
         previewView?.present(mono)
         wideHeadNotice?.visibility = if (activeSpec.exceedsPrintheadWidth) View.VISIBLE else View.GONE
+    }
+
+    private fun currentSelfTestModelName(): String {
+        if (!settings.isBound) return getString(R.string.label_printer_settings_section)
+        return LabelPrinterPresentation.displayModelName(
+            context = this,
+            family = settings.resolvedFamily,
+            rawModelHint = latestSnapshot.deviceInfo?.modelHint ?: settings.boundModelHint,
+            rawDeviceName = settings.boundName,
+        )
     }
 
     private fun buildShotPrintModel(): ShotPrintModel? {
@@ -973,12 +989,24 @@ class LabelPrintActivity : ThemedActivity() {
     }
 
     private fun applyPrinterSnapshot(snap: LabelPrinterSnapshot) {
+        val prevBoundFamily = settings.resolvedFamily
+        val prevBound = settings.isBound
         settings = manager.preferences.current()
+        val caps = LabelPrinterRegistry.capabilitiesFor(settings.resolvedFamily)
+        val isEphemeralBound = settings.isBound &&
+            caps.connectionPolicy == PrinterConnectionPolicy.EPHEMERAL_PER_JOB
+
+        if (activeTemplate == LabelTemplateId.SELF_TEST &&
+            (prevBound != settings.isBound || prevBoundFamily != settings.resolvedFamily)
+        ) {
+            rebuildPreview()
+        }
+
         // Auto-adopt RFID detected dimensions when connected to a genuine Supvan roll and hide manual chips
         val detectedMedia = snap.detectedMedia
         paperChipScroll?.visibility =
             if (LabelCapabilities.shouldShowManualPaperPicker(detectedMedia)) View.VISIBLE else View.GONE
-        if (detectedMedia is DetectedMedia.RfidDetected) {
+        if (caps.supportsRfid && detectedMedia is DetectedMedia.RfidDetected) {
             val rfidSpec = detectedMedia.spec
             if (rfidSpec.widthMm != activeSpec.widthMm || rfidSpec.heightMm != activeSpec.heightMm || rfidSpec.type != activeSpec.type) {
                 activeSpec = rfidSpec
@@ -990,7 +1018,7 @@ class LabelPrintActivity : ThemedActivity() {
                 setTextColor(style.accent)
                 visibility = View.VISIBLE
             }
-        } else if (detectedMedia is DetectedMedia.NoChipFallback) {
+        } else if (caps.supportsRfid && detectedMedia is DetectedMedia.NoChipFallback) {
             mediaModeNotice?.apply {
                 text = getString(R.string.label_print_media_no_chip_notice)
                 setTextColor(style.muted)
@@ -1001,18 +1029,24 @@ class LabelPrintActivity : ThemedActivity() {
         }
 
         statusCapsule?.text = LabelPrinterPresentation.statusCapsuleText(this, snap, settings, activeSpec)
-        lowBatteryNotice?.visibility = if (snap.status?.hasLowBatteryWarning == true) View.VISIBLE else View.GONE
+        lowBatteryNotice?.visibility =
+            if (caps.supportsBatteryQuery && snap.status?.hasLowBatteryWarning == true) View.VISIBLE else View.GONE
 
         printProgressBar?.visibility = if (snap.isPrinting || snap.connectionState == LabelPrinterConnectionState.CONNECTING) {
             View.VISIBLE
         } else View.GONE
 
-        val prog = snap.progress
-        if (prog != null && (snap.isPrinting || prog.phase == PrintPhase.COMPLETED || prog.phase == PrintPhase.CANCELLED)) {
-            progressLabel?.text = LabelPrinterPresentation.progressText(this, prog)
+        if (isEphemeralBound) {
+            progressLabel?.text = LabelPrinterPresentation.ephemeralStatusLine(this, snap)
             progressLabel?.visibility = View.VISIBLE
         } else {
-            progressLabel?.visibility = View.GONE
+            val prog = snap.progress
+            if (prog != null && (snap.isPrinting || prog.phase == PrintPhase.COMPLETED || prog.phase == PrintPhase.CANCELLED)) {
+                progressLabel?.text = LabelPrinterPresentation.progressText(this, prog)
+                progressLabel?.visibility = View.VISIBLE
+            } else {
+                progressLabel?.visibility = View.GONE
+            }
         }
 
         val err = snap.lastError
@@ -1112,6 +1146,7 @@ class LabelPrintActivity : ThemedActivity() {
                     displayName = picked.name,
                     modelHint = picked.modelHint,
                     preferredKind = preferred,
+                    protocolId = picked.protocolId,
                 )
             }
         }
@@ -1129,12 +1164,14 @@ class LabelPrintActivity : ThemedActivity() {
         requestBluetoothPermissionsThen {
             val mono = currentMono ?: return@requestBluetoothPermissionsThen
             val effectiveCopies = latestSnapshot.pendingResumeCopies.takeIf { it > 0 } ?: copies
-            val noChip = latestSnapshot.detectedMedia !is DetectedMedia.RfidDetected
+            val caps = manager.boundCapabilities()
+            val noChip = caps.supportsRfid && latestSnapshot.detectedMedia !is DetectedMedia.RfidDetected
             val jobConfig = PrintJobConfig(
                 paperSpec = activeSpec,
                 density = settings.hardwareDensity,
                 copies = effectiveCopies,
                 noChipPaperMode = noChip,
+                horizontalOffsetDots = if (caps.supportsHorizontalOffset) settings.horizontalOffsetDots else 0,
             )
             manager.clearError()
             manager.printBitmap(mono, jobConfig)

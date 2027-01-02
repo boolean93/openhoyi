@@ -48,7 +48,7 @@ class AiContextPolicyTest {
         assertSame(result, again); assertEquals(1, calls.size)
     }
     @Test fun failedSummaryKeepsOriginalAndNeverRetries() = runBlocking {
-        for (response in listOf(aiAnswer("").replace("\"stop\"", "\"length\""), "{}", aiAnswer("partial").replace("\"stop\"", "\"length\""))) {
+        for (response in listOf(aiAnswer("").replace("\"stop\"", "\"length\""), "{}")) {
             var calls = 0
             val transport = AiSafeTransport({ "fake-summary-key" }, { true }, AiRequestBudget(), {
                 calls++; FakeAiConnection(answer = response)
@@ -56,8 +56,164 @@ class AiContextPolicyTest {
             val original = history(200000)
             val failure = runCatching { AiContextCompactor.compact(original, lines, "next", transport) }.exceptionOrNull() as AiFailure
             assertEquals(AiProblem.COMPACT_FAILED, failure.problem)
+            assertNotNull(failure.diagnostic)
             assertEquals(1, calls); assertNull(original.summary); assertEquals(4, original.messages.size)
         }
+    }
+    @Test fun lengthTruncatedNonBlankSummaryTrimsAtCleanBoundaryAndSucceeds() = runBlocking {
+        val calls = mutableListOf<FakeAiConnection>()
+        val raw = "第一轮确认用户偏爱浅烘耶加雪菲。第二轮对比了雪花酥曲线首段 8 秒时限。第三轮正在写但被截断到一半"
+        val response = aiAnswer(raw).replace("\"stop\"", "\"length\"")
+        val transport = AiSafeTransport({ "fake-summary-key" }, { true }, AiRequestBudget(), {
+            FakeAiConnection(answer = response).also(calls::add)
+        })
+        val original = history(200000)
+        val compacted = AiContextCompactor.compact(original, lines, "next", transport)
+        assertEquals(1, calls.size)
+        assertEquals(2, compacted.coveredLines)
+        val summary = requireNotNull(compacted.summary)
+        assertTrue(summary.startsWith("第一轮确认用户偏爱浅烘耶加雪菲。第二轮对比了雪花酥曲线首段 8 秒时限。"))
+        assertFalse(summary.contains("被截断到一半"))
+        assertTrue(summary.endsWith(AiContextCompactor.TRUNCATED_SUMMARY_MARKER))
+        assertTrue(AiContextPolicy.matches(compacted, lines))
+        val sent = Json.parseToJsonElement(calls.single().sent.toString("UTF-8")).jsonObject
+        assertEquals(4096, sent["max_tokens"]?.jsonPrimitive?.int)
+        assertEquals(4096, AiContextPolicy.SUMMARY_TOKENS)
+        assertTrue(sent["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonPrimitive.content.contains("at most 3000 characters"))
+    }
+    @Test fun reportedInputDoesNotDoubleCountSystemAndToolSchemas() {
+        val smallHistory = history(160000)
+        val projectedDefault = AiContextPolicy.projected(smallHistory, "next", schemaTokens = AiContextPolicy.DEFAULT_SCHEMA_TOKENS)
+        val projectedZeroSchema = AiContextPolicy.projected(smallHistory, "next", schemaTokens = 0)
+        // reportedInput already includes prior turn's system prompt and tool schemas.
+        assertEquals(projectedZeroSchema, projectedDefault)
+        assertTrue(projectedDefault < AiContextPolicy.COMPACT_AT)
+        assertFalse(AiContextPolicy.needsCompact(smallHistory, "next", schemaTokens = AiContextPolicy.DEFAULT_SCHEMA_TOKENS))
+    }
+    @Test fun softThresholdCompactionFailureSilentlySkipsAndCoolsDownAcrossFollowUpTurns() = runBlocking {
+        val cooldown = AiCompactionCooldown()
+        var summaryCalls = 0
+        val failingSummary = AiSafeTransport({ "fake-summary-key" }, { true }, AiRequestBudget(), {
+            summaryCalls++; FakeAiConnection(code = 500, answer = "server error")
+        })
+        val softHistory = history(205000) // Above COMPACT_AT (200k), below INPUT_TOKENS (249k).
+        assertTrue(AiContextPolicy.needsCompact(softHistory, "刚才的问题"))
+        assertTrue(AiContextPolicy.withinHardLimits(softHistory, "刚才的问题"))
+
+        val first = AiContextCompactor.prepareOrDegrade(softHistory, lines, "刚才的问题", failingSummary, cooldown = cooldown)
+        assertSame(softHistory, first.history)
+        assertEquals(AiCompactionDegradation.SKIPPED_SOFT, first.degraded)
+        assertNotNull(first.diagnostic)
+        assertEquals(1, summaryCalls)
+
+        // Follow-up turn ("啥意思 我刚问你的问题呢") must skip compaction via cooldown and still answer normally.
+        val followLines = lines + listOf(AiChatLine(true, "刚才的问题"), AiChatLine(false, "正常回答了"))
+        val followHistory = AiProtocolHistory.checked(AiContextPolicy.lines(followLines), reportedInput = 207000)
+        val second = AiContextCompactor.prepareOrDegrade(followHistory, followLines, "啥意思 我刚问你的问题呢", failingSummary, cooldown = cooldown)
+        assertSame(followHistory, second.history)
+        assertEquals(AiCompactionDegradation.SKIPPED_SOFT, second.degraded)
+        assertEquals(1, summaryCalls) // Did not re-bill during cooldown.
+
+        val answerCalls = mutableListOf<FakeAiConnection>()
+        val budget = AiRequestBudget()
+        val answerTransport = AiSafeTransport({ "fake-answer-key" }, { true }, budget, {
+            FakeAiConnection(answer = aiAnswer("这就接着回答你的问题")).also(answerCalls::add)
+        })
+        val turn = AiProtocolTurn(second.history, followLines, "啥意思 我刚问你的问题呢", answerTransport)
+        val answer = AiChatSession(data, turn, budget, Dispatchers.Unconfined).reply(followLines, "啥意思 我刚问你的问题呢")
+        assertEquals("这就接着回答你的问题", turn.complete(answer).text)
+        assertEquals(1, answerCalls.size)
+
+        // After 3 full turns (+6 lines), cooldown expires and compaction is retried once.
+        val laterLines = lines + List(6) { i -> AiChatLine(i % 2 == 0, "turn $i") }
+        val laterHistory = AiProtocolHistory.checked(AiContextPolicy.lines(laterLines), reportedInput = 210000)
+        val third = AiContextCompactor.prepareOrDegrade(laterHistory, laterLines, "later", failingSummary, cooldown = cooldown)
+        assertEquals(AiCompactionDegradation.SKIPPED_SOFT, third.degraded)
+        assertEquals(2, summaryCalls)
+    }
+    @Test fun hardLimitCompactionFailureSilentlyTrimsOldestTurnsLocallyAndAnswersWithoutDeadlock() = runBlocking {
+        val turnLines = listOf(
+            AiChatLine(true, "q1"), AiChatLine(false, "a1"),
+            AiChatLine(true, "q2"), AiChatLine(false, "a2"),
+            AiChatLine(true, "q3"), AiChatLine(false, "a3"),
+        )
+        val raw = AiContextPolicy.lines(turnLines).toMutableList()
+        // Make turn 1 oversized so total history exceeds INPUT_TOKENS (hard limit).
+        raw[1] = buildJsonObject { put("role", "assistant"); put("content", "a1"); put("reasoning_content", "r".repeat(450000)) }
+        val overHard = AiProtocolHistory.checked(raw)
+        assertFalse(AiContextPolicy.withinHardLimits(overHard, "next"))
+
+        var summaryCalls = 0
+        val failingSummary = AiSafeTransport({ "fake-summary-key" }, { true }, AiRequestBudget(), {
+            summaryCalls++; FakeAiConnection(code = 502, answer = "bad gateway")
+        })
+        var checkpointed: AiProtocolHistory? = null
+        val outcome = AiContextCompactor.prepareOrDegrade(overHard, turnLines, "next", failingSummary) {
+            checkpointed = it; true
+        }
+        assertEquals(1, summaryCalls)
+        assertEquals(AiCompactionDegradation.LOCAL_TRIM, outcome.degraded)
+        assertNotNull(outcome.diagnostic)
+        assertSame(outcome.history, checkpointed)
+        assertEquals(2, outcome.history.coveredLines) // Only dropped turn 1, preserved turns 2 & 3!
+        assertEquals(4, outcome.history.messages.size)
+        assertTrue(outcome.history.summary!!.contains(AiContextCompactor.LOCAL_TRIM_MARKER))
+        assertTrue(AiContextPolicy.matches(outcome.history, turnLines))
+        assertTrue(AiContextPolicy.withinHardLimits(outcome.history, "next"))
+
+        // Persisted session round-trips cleanly with full visible history intact.
+        val encoded = AiSessionCodec.encode(AiSession("00000000-0000-0000-0000-000000000000", turnLines, outcome.history, "", AiUsageSnapshot()))
+        val restored = AiSessionCodec.decode(encoded)
+        assertEquals(6, restored.lines.size)
+        assertEquals(2, restored.protocol.coveredLines)
+
+        // Main answer proceeds cleanly without deadlock.
+        val budget = AiRequestBudget()
+        val answerTransport = AiSafeTransport({ "fake-answer-key" }, { true }, budget, { FakeAiConnection(answer = aiAnswer("继续回答")) })
+        val turn = AiProtocolTurn(outcome.history, turnLines, "next", answerTransport)
+        val answer = AiChatSession(data, turn, budget, Dispatchers.Unconfined).reply(turnLines.drop(outcome.history.coveredLines), "next")
+        assertEquals("继续回答", turn.complete(answer).text)
+    }
+    @Test fun authAndRateLimitDuringCompactionPropagateInsteadOfSwallowing() = runBlocking {
+        val original = history(205000)
+        for ((status, expected) in listOf(401 to AiProblem.AUTH, 403 to AiProblem.AUTH, 402 to AiProblem.RATE_LIMIT, 429 to AiProblem.RATE_LIMIT)) {
+            val transport = AiSafeTransport({ "fake-summary-key" }, { true }, AiRequestBudget(), {
+                FakeAiConnection(code = status, answer = "provider error")
+            })
+            val failure = runCatching {
+                AiContextCompactor.prepareOrDegrade(original, lines, "next", transport)
+            }.exceptionOrNull() as AiFailure
+            assertEquals("HTTP $status must propagate $expected", expected, failure.problem)
+        }
+    }
+    @Test fun singleOversizedNewInputStillFailsWithContextLimitOnLocalTrim() = runBlocking {
+        val failingSummary = AiSafeTransport({ "fake-summary-key" }, { true }, AiRequestBudget(), {
+            FakeAiConnection(code = 500, answer = "error")
+        })
+        val failure = runCatching {
+            AiContextCompactor.prepareOrDegrade(history(), lines, "中".repeat(255000), failingSummary)
+        }.exceptionOrNull() as AiFailure
+        assertEquals(AiProblem.CONTEXT_LIMIT, failure.problem)
+    }
+    @Test fun progressiveSummarySlimmingDropsOldestTurnsWhenAllToolsStillExceedBudget() = runBlocking {
+        val bigLines = listOf(
+            AiChatLine(true, "中".repeat(150000)), AiChatLine(false, "old reply 1"),
+            AiChatLine(true, "中".repeat(120000)), AiChatLine(false, "old reply 2"),
+            AiChatLine(true, "recent q"), AiChatLine(false, "recent a"),
+        )
+        val original = AiProtocolHistory.checked(AiContextPolicy.lines(bigLines))
+        val calls = mutableListOf<FakeAiConnection>()
+        val transport = AiSafeTransport({ "fake-summary-key" }, { true }, AiRequestBudget(), {
+            FakeAiConnection(answer = aiAnswer("Compressed recent old turns.")).also(calls::add)
+        })
+        val compacted = AiContextCompactor.compact(original, bigLines, "next", transport)
+        assertEquals(1, calls.size)
+        assertEquals(4, compacted.coveredLines)
+        assertEquals(2, compacted.messages.size)
+        val sent = calls.single().sent.toString("UTF-8")
+        assertTrue(sent.contains("Oldest raw turns were omitted"))
+        assertTrue(sent.contains("old reply 2"))
+        assertTrue(AiContextPolicy.matches(compacted, bigLines))
     }
     @Test fun recentToolTransactionIsRetainedExactly() = runBlocking {
         val call = buildJsonObject { put("role", "assistant"); put("content", JsonNull); put("reasoning_content", "PRIVATE_REASON")

@@ -63,6 +63,7 @@ internal class AiChatViewState : ViewModel() {
     val lines = mutableListOf<AiChatLine>()
     var usage = AiUsageLedger()
     var protocol = AiProtocolHistory.empty()
+    val compactionCooldown = AiCompactionCooldown()
     var contextGeneration = 0L // Native pending approvals must bind this generation.
     var keyRevision: Long? = null
     var restored = false
@@ -90,7 +91,7 @@ internal class AiChatViewState : ViewModel() {
     val committedActionFingerprints = mutableSetOf<String>()
     val undoneActionFingerprints = mutableSetOf<String>()
     val actionUndoTokens = mutableMapOf<String, AiActionUndoToken>()
-    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); committedActionFingerprints.clear(); undoneActionFingerprints.clear(); actionUndoTokens.clear(); submission.clear(); unfinished = null; otherDraft = null; selectedTemplateId = null; selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
+    fun clearCurrent() { ocr.clear(); attachmentGeneration++; attachments.clear(); contextGeneration++; compactionCooldown.clear(); usage = AiUsageLedger(); protocol = AiProtocolHistory.empty(protocol.modelId); lines.clear(); committedActionFingerprints.clear(); undoneActionFingerprints.clear(); actionUndoTokens.clear(); submission.clear(); unfinished = null; otherDraft = null; selectedTemplateId = null; selectionStart = 0; selectionEnd = 0; notice = 0; diagnostic = null; failureAttemptId = null; failureNotice = 0 }
     fun clear() { clearCurrent(); inactive.clear(); protocol = AiProtocolHistory.empty() }
     override fun onCleared() = clear()
 }
@@ -1226,7 +1227,23 @@ class AiChatActivity : ThemedActivity() {
                     }
                 }, onCompactionStarted = {
                     if (token == generation) { compactionStatus = CompactionStatus.RUNNING; render() }
-                }, expectedKeyRevision = expectedKeyRevision, beforeQuestionWrite = { beginQuestionWrite(write) }) { compacted ->
+                }, onCompactionDegraded = { mode, diagnostic ->
+                    if (token == generation) {
+                        if (compactionStatus == CompactionStatus.RUNNING) {
+                            compactionStatus = CompactionStatus.IDLE
+                            render()
+                        }
+                        runCatching {
+                            val fields = linkedMapOf("mode" to mode.name)
+                            diagnostic?.let {
+                                fields["stage"] = it.stage.name
+                                fields["failureKind"] = it.kind.name
+                                it.httpStatus?.takeIf { code -> code in 100..599 }?.let { code -> fields["httpStatus"] = code.toString() }
+                            }
+                            app.logs.record("ai.compaction.degraded", fields)
+                        }
+                    }
+                }, compactionCooldown = memory.compactionCooldown, expectedKeyRevision = expectedKeyRevision, beforeQuestionWrite = { beginQuestionWrite(write) }) { compacted ->
                     if (token != generation || AiKeyStore(this@AiChatActivity).credentialEpoch() != memory.credentialEpoch) false
                     else {
                         val previous = memory.protocol
@@ -1301,7 +1318,7 @@ class AiChatActivity : ThemedActivity() {
                     AiProblem.STORAGE_LIMIT -> R.string.ai_storage_limit
                     AiProblem.MODEL -> R.string.ai_model_incompatible
                     AiProblem.ATTACHMENT -> R.string.ai_attachment_read_failed
-                    AiProblem.COMPACT_FAILED -> R.string.ai_compact_failed
+                    AiProblem.COMPACT_FAILED -> R.string.ai_error_network
                     AiProblem.EMPTY -> R.string.ai_error_empty
                     AiProblem.NETWORK -> networkErrorNotice(failure.diagnostic)
                     AiProblem.PROTOCOL -> R.string.ai_error_protocol
@@ -2079,21 +2096,14 @@ class AiChatActivity : ThemedActivity() {
             memory.unfinished != null -> getString(R.string.ai_interrupted)
             else -> ""
         }
-        val compactionMessage = when (compactionStatus) {
-            CompactionStatus.RUNNING -> getString(R.string.ai_compaction_running)
-            CompactionStatus.SAVED -> getString(R.string.ai_compaction_saved)
-            CompactionStatus.FAILED -> if (memory.notice == R.string.ai_compact_failed) "" else getString(R.string.ai_compact_failed)
-            CompactionStatus.IDLE -> ""
-        }
-        val contextStatus = if (memory.protocol.coveredLines > 0) getString(R.string.ai_compacted, memory.protocol.coveredLines / 2) else ""
         val ocrStatus = memory.ocr.filter { record -> memory.attachments.any { it.id == record.original.id } }.joinToString("\n") {
             it.original.name + ": " + getString(ocrNotice(it.status)) + (it.pages?.let { count -> "\n" + getString(R.string.ai_ocr_reference, count, it.referenceInput ?: 0, it.referenceOutput ?: 0) } ?: "")
         }
         val unfinished = memory.unfinished.takeUnless { busy }
-        presentation.render(memory.lines, pendingCompletionQuestion ?: memory.submission.pending ?: memory.draft, busy, listOf(compactionMessage, statusText, contextStatus, ocrStatus).filter { it.isNotBlank() }.joinToString("\n"), memory.attachments, attachmentBusy, memory.protocol.modelId, memory.credentialEpoch, "${memory.credentialEpoch}:${memory.protocol.modelId}:${memory.contextGeneration}",
+        presentation.render(memory.lines, pendingCompletionQuestion ?: memory.submission.pending ?: memory.draft, busy, listOf(statusText, ocrStatus).filter { it.isNotBlank() }.joinToString("\n"), memory.attachments, attachmentBusy, memory.protocol.modelId, memory.credentialEpoch, "${memory.credentialEpoch}:${memory.protocol.modelId}:${memory.contextGeneration}",
             allowDraftWhileBusy = canEditDuringReply(), draftCapacity = memory.submission.remainingDraftCapacity(AiChatPolicy.INPUT_CHARS),
             pendingAttachments = if (pendingCompletionQuestion != null) emptyList() else memory.attachments,
-            showResponseProgress = retryProgress == null && compactionStatus != CompactionStatus.RUNNING,
+            showResponseProgress = retryProgress == null,
             unfinished = unfinished, otherDraftAvailable = memory.otherDraft != null)
         presentation.updateStreamPreview(unfinished?.preview() ?: streamPreview.snapshot())
     }

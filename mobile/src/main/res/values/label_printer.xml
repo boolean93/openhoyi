@@ -3,7 +3,7 @@
     <string name="label_print_bean_entry">打印豆签</string>
     <string name="label_print_shot_entry">打印标签贴</string>
     <string name="label_print_review_save_and_print">保存并打印杯贴</string>
-    <string name="label_print_switch_to_label">切换 T50 Pro 标签纸打印</string>
+    <string name="label_print_switch_to_label">切换标签纸打印</string>
     <string name="label_print_switch_to_receipt">切换 80/58mm 小票打印</string>
 
     <string name="label_print_template_heading">标签模板</string>
@@ -27,6 +27,13 @@
     <string name="label_print_status_connected_rfid">%1$s · 电量 %2$s · RFID %3$s</string>
     <string name="label_print_status_connected_rfid_remaining">%1$s · 电量 %2$s · RFID %3$s（余 %4$d 张）</string>
     <string name="label_print_status_connected_no_chip">%1$s · 电量 %2$s · 通用热敏纸 %3$s</string>
+    <string name="label_print_status_ephemeral_capsule">%1$s · %2$s</string>
+    <string name="label_print_ephemeral_idle_hint">打印时自动连接，完成后自动释放</string>
+    <string name="label_print_ephemeral_connecting">正在连接…</string>
+    <string name="label_print_ephemeral_printing">正在打印…</string>
+    <string name="label_print_ephemeral_done">已打印 · 已断开蓝牙</string>
+    <string name="label_printer_model_supvan_t50_pro">硕方 T50 Pro</string>
+    <string name="label_printer_model_marklife_p50s">凝优 P50S</string>
     <string name="label_print_battery_unknown">未知</string>
     <string name="label_print_battery_low_warning">标签机电量偏低，建议及时充电</string>
 
@@ -41,7 +48,7 @@
     <string name="label_print_media_height_hint">例如：60</string>
     <string name="label_print_media_continuous">连续纸</string>
     <string name="label_print_media_die_cut">间隙纸</string>
-    <string name="label_print_media_wide_head_hint">50 mm 标签在 T50 Pro 48 mm 打印头上将自动居中并保留左右 1 mm 安全边距</string>
+    <string name="label_print_media_wide_head_hint">50 mm 标签在 48 mm 打印头上将自动居中并保留左右 1 mm 安全边距</string>
 
     <string name="label_print_params_heading">打印参数</string>
     <string name="label_print_density_label">打印浓度</string>
@@ -57,7 +64,7 @@
     <string name="label_print_qr_requires_larger_paper">需 40×60mm 及以上纸张</string>
     <string name="label_print_toggle_ai">显示 AI 评语</string>
 
-    <string name="label_print_progress_rendering">正在生成 1-bit 标签位图与 LZMA 压缩…</string>
+    <string name="label_print_progress_rendering">正在生成打印数据…</string>
     <string name="label_print_progress_provisioning">正在写入通用热敏纸规格…</string>
     <string name="label_print_progress_sending">正在发送第 %1$d/%2$d 份（%3$d/%4$d 块）…</string>
     <string name="label_print_progress_printing">正在打印第 %1$d/%2$d 份…</string>
@@ -66,8 +73,8 @@
     <string name="label_print_saved_png">已保存 1-bit 标签 PNG 到 Pictures/OpenHOYI</string>
     <string name="label_print_preview_desc">真实 1-bit 热敏标签预览</string>
 
-    <string name="label_print_scan_title">选择硕方 T50 Pro 标签机</string>
-    <string name="label_print_scan_searching">正在搜索附近的硕方 T50 Pro（含已配对设备）…</string>
+    <string name="label_print_scan_title">选择标签打印机</string>
+    <string name="label_print_scan_searching">正在搜索附近的标签打印机（含已配对设备）…</string>
     <string name="label_print_scan_empty">未发现标签机，请确认设备已开机且未被其他手机占用</string>
     <string name="label_print_scan_show_all_bonded">显示全部已配对蓝牙设备</string>
     <string name="label_print_scan_rescan">重新搜索</string>
@@ -91,7 +98,7 @@
     <string name="label_print_err_generic">打印失败：%1$s</string>
 
     <string name="label_printer_settings_section">标签打印机</string>
-    <string name="label_printer_settings_subtitle">硕方 T50 Pro · 按需直连，打印完成后 45 秒自动断开，不干扰咖啡机与电子秤</string>
+    <string name="label_printer_settings_subtitle">按需直连，打印完成后自动断开，不干扰咖啡机与电子秤</string>
     <string name="label_printer_settings_unbound">尚未绑定标签机</string>
     <string name="label_printer_settings_bound_summary">%1$s（%2$s · %3$s）</string>
     <string name="label_printer_settings_last_spec">默认纸张：%1$s</string>

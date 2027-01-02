@@ -3,7 +3,7 @@
     <string name="label_print_bean_entry">Print Bean Label</string>
     <string name="label_print_shot_entry">Print Label Sticker</string>
     <string name="label_print_review_save_and_print">Save &amp; Print Sticker</string>
-    <string name="label_print_switch_to_label">Switch to T50 Pro Label</string>
+    <string name="label_print_switch_to_label">Switch to Label Printer</string>
     <string name="label_print_switch_to_receipt">Switch to 80/58mm Receipt</string>
 
     <string name="label_print_template_heading">Label Template</string>
@@ -27,6 +27,13 @@
     <string name="label_print_status_connected_rfid">%1$s · Battery %2$s · RFID %3$s</string>
     <string name="label_print_status_connected_rfid_remaining">%1$s · Battery %2$s · RFID %3$s (%4$d left)</string>
     <string name="label_print_status_connected_no_chip">%1$s · Battery %2$s · Generic paper %3$s</string>
+    <string name="label_print_status_ephemeral_capsule">%1$s · %2$s</string>
+    <string name="label_print_ephemeral_idle_hint">Connects on print and disconnects automatically</string>
+    <string name="label_print_ephemeral_connecting">Connecting…</string>
+    <string name="label_print_ephemeral_printing">Printing…</string>
+    <string name="label_print_ephemeral_done">Printed · Disconnected</string>
+    <string name="label_printer_model_supvan_t50_pro">Supvan T50 Pro</string>
+    <string name="label_printer_model_marklife_p50s">Marklife P50S</string>
     <string name="label_print_battery_unknown">N/A</string>
     <string name="label_print_battery_low_warning">Printer battery is low. Please charge soon.</string>
 
@@ -41,7 +48,7 @@
     <string name="label_print_media_height_hint">e.g. 60</string>
     <string name="label_print_media_continuous">Continuous</string>
     <string name="label_print_media_die_cut">Die-Cut Gap</string>
-    <string name="label_print_media_wide_head_hint">50 mm labels are centered on the T50 Pro 48 mm printhead with 1 mm safety margin per side</string>
+    <string name="label_print_media_wide_head_hint">50 mm labels are centered on the 48 mm printhead with 1 mm safety margin per side</string>
 
     <string name="label_print_params_heading">Print Options</string>
     <string name="label_print_density_label">Density</string>
@@ -57,7 +64,7 @@
     <string name="label_print_qr_requires_larger_paper">Requires 40×60mm or larger</string>
     <string name="label_print_toggle_ai">Show AI Review</string>
 
-    <string name="label_print_progress_rendering">Rendering 1-bit bitmap and LZMA stream…</string>
+    <string name="label_print_progress_rendering">Preparing print data…</string>
     <string name="label_print_progress_provisioning">Applying generic thermal paper geometry…</string>
     <string name="label_print_progress_sending">Sending copy %1$d/%2$d (%3$d/%4$d blocks)…</string>
     <string name="label_print_progress_printing">Printing copy %1$d/%2$d…</string>
@@ -66,8 +73,8 @@
     <string name="label_print_saved_png">Saved 1-bit label PNG to Pictures/OpenHOYI</string>
     <string name="label_print_preview_desc">True 1-bit thermal label preview</string>
 
-    <string name="label_print_scan_title">Select Supvan T50 Pro</string>
-    <string name="label_print_scan_searching">Scanning for nearby Supvan T50 Pro printers (including paired)…</string>
+    <string name="label_print_scan_title">Select Label Printer</string>
+    <string name="label_print_scan_searching">Scanning for nearby label printers (including paired)…</string>
     <string name="label_print_scan_empty">No label printer found. Ensure it is powered on and not connected elsewhere.</string>
     <string name="label_print_scan_show_all_bonded">Show all paired Bluetooth devices</string>
     <string name="label_print_scan_rescan">Scan Again</string>
@@ -91,7 +98,7 @@
     <string name="label_print_err_generic">Print failed: %1$s</string>
 
     <string name="label_printer_settings_section">Label Printer</string>
-    <string name="label_printer_settings_subtitle">Supvan T50 Pro · Connects on demand and auto-disconnects 45s after printing so coffee machine and scale links stay undisturbed</string>
+    <string name="label_printer_settings_subtitle">Connects on demand and disconnects after printing so coffee machine and scale links stay undisturbed</string>
     <string name="label_printer_settings_unbound">No label printer bound</string>
     <string name="label_printer_settings_bound_summary">%1$s (%2$s · %3$s)</string>
     <string name="label_printer_settings_last_spec">Default paper: %1$s</string>

@@ -38,7 +38,9 @@ class AiChatPolicyTest {
             "Tie the judgment and next step to the evidence that matters", "skip needless recaps",
             "Use plain words and natural paragraphs",
             "explain why or give tradeoffs when useful or asked", "Praise concrete successes",
-            "Be candid about uncertainty; ask only what's needed").forEach {
+            "Be candid about uncertainty; ask only what's needed",
+            "Never expose raw internal JSON field names, tool names, or program identifiers",
+            "observedDurationSeconds").forEach {
             assertTrue("Missing barista reply guidance: $it", system.contains(it))
         }
     }

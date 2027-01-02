@@ -406,7 +406,7 @@ class ProductPagesTest(unittest.TestCase):
     def test_support_channels_are_linked(self):
         expected = {
             "assets/sponsor/wechat-pay.png": (1180, 1607),
-            "assets/community/wechat-group.png": (720, 1094),
+            "assets/community/wechat-group.png": (1090, 1523),
         }
         for relative, size in expected.items():
             with self.subTest(asset=relative):
@@ -417,9 +417,9 @@ class ProductPagesTest(unittest.TestCase):
                 self.assertIn(f'width="{size[0]}" height="{size[1]}"', self.html)
         group = SITE / "assets/community/wechat-group.png"
         self.assertEqual(hashlib.sha256(group.read_bytes()).hexdigest(),
-                         "e9d7524f2fb8c833207c0b91967bf337710aeb5887fbbd9eab85f555af0338a3")
-        self.assertIn('wechat-group.png?v=20261223', self.html)
-        self.assertIn("12 月 30 日前有效", self.html)
+                         "313f90328d62b94efe8e9e8fb2b26eaafb3898466bf58ec236455c45afa7881c")
+        self.assertIn('wechat-group.png?v=20270101', self.html)
+        self.assertIn("1 月 8 日前有效", self.html)
         support = self.section("support")
         for text in ("请我喝杯咖啡", "OpenHOYI 交流群", "自愿赞助", "群二维码会过期",
                      "应用版本、设备型号与脱敏日志"):
