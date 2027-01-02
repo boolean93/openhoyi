@@ -113,10 +113,32 @@ internal object AiCurveCardConstructionChecks {
             configuration = requireNotNull(baseline.configuration).copy(inactiveStages = emptyList())) else baseline
         val item = CurveLibraryItem(before.id, before.name, "", "", null, customDocument = before)
         val after = before.copy(name = "合成修改", targetHundredthsGram = 4000)
+        val advProfile = AdvancedCurveProfile(
+            stages = listOf(
+                AdvancedCurveProfile.Stage("浸润", AdvancedCurveProfile.StageAction.FLOW, 30, AdvancedCurveProfile.ExitConditionType.WATER, 200, 12, 30),
+                AdvancedCurveProfile.Stage("闷蒸", AdvancedCurveProfile.StageAction.BLOOM, 0, AdvancedCurveProfile.ExitConditionType.TIME, 8, 15, 20),
+                AdvancedCurveProfile.Stage("主萃", AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW, 85, AdvancedCurveProfile.ExitConditionType.WEIGHT, 3600, 45, 90),
+            ),
+            compensationHundredthsGram = 80,
+        )
+        val advancedAfter = CustomCurveDocument(
+            id = before.id,
+            name = "合成高级曲线",
+            temperatureC = 93,
+            targetHundredthsGram = advProfile.finalTargetWeightHundredthsGram,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+            stages = advProfile.legacySummaryStages(),
+            totalWaterLimitMl = advProfile.totalSafetyWaterBudgetMl,
+            configuration = null,
+            category = "浅烘",
+            advancedProfile = advProfile,
+        )
         return listOf(AiCurveCard.recommendation(item), AiCurveCard.proposal(AiCurveWriteCoordinator.Proposal(
             "test-not-a-permit", AiCurveWriteCoordinator.Epoch("detached-card-test", 0), "replace", before.encode(), after.encode(), 0)),
             AiCurveCard.proposal(AiCurveWriteCoordinator.Proposal(
-                "test-not-a-permit", AiCurveWriteCoordinator.Epoch("detached-card-test", 0), "create", null, after.encode(), 0)))
+                "test-not-a-permit", AiCurveWriteCoordinator.Epoch("detached-card-test", 0), "create", null, after.encode(), 0)),
+            AiCurveCard.proposal(AiCurveWriteCoordinator.Proposal(
+                "test-not-a-permit", AiCurveWriteCoordinator.Epoch("detached-card-test", 0), "replace", before.encode(), advancedAfter.encode(), 0)))
     }
     private fun descendants(root: View): List<View> = listOf(root) +
         if (root is ViewGroup) (0 until root.childCount).flatMap { descendants(root.getChildAt(it)) } else emptyList()

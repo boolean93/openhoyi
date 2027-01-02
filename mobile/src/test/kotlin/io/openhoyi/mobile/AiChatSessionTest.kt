@@ -232,7 +232,7 @@ class AiChatSessionTest {
     }
     @Test fun proposalRejectsModelApprovalAndOversizeBeforeCallback() = runBlocking {
         for (arguments in listOf("""{"proposal_json":"{}","approved":true}""",
-            org.json.JSONObject().put("proposal_json", "x".repeat(8193)).toString())) {
+            org.json.JSONObject().put("proposal_json", "x".repeat(AiCurveWriteCoordinator.MAX_ARGUMENT_BYTES + 1)).toString())) {
             val response = org.json.JSONObject(tool).also {
                 it.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getJSONArray("tool_calls")
                     .getJSONObject(0).getJSONObject("function").put("name", "propose_custom_curve").put("arguments", arguments)

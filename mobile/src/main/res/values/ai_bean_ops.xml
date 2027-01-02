@@ -68,4 +68,10 @@
     <string name="ai_card_undo_reason_stock">撤销 AI 库存校准</string>
     <string name="ai_card_undo_reason_lifecycle">撤销 AI 豆仓操作</string>
     <string name="ai_card_done_zero_reason">标记喝完归零</string>
+    <string name="ai_card_advanced_custom_curve">高级自定义曲线</string>
+    <string name="ai_card_advanced_exec_scale">需蓝牙秤 · 仅 App 执行</string>
+    <string name="ai_card_advanced_exec_app_only">仅 App 执行 · 不可写物理拨杆</string>
+    <string name="ai_card_advanced_upgrade_notice">原地升级为高级曲线后将仅支持 App 开萃，不再写入物理拨杆。</string>
+    <string name="ai_card_changes_expand">展开其余 %1$d 项变更 ▾</string>
+    <string name="ai_card_changes_collapse">收起变更 ▴</string>
 </resources>

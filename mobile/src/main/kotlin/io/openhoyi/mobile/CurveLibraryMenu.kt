@@ -41,6 +41,13 @@ class CurveLibraryMenu(
         }
     }
 
+    internal fun syncState(sortMode: CurveSortMode, customOnly: Boolean) {
+        if (this.sortMode == sortMode && this.customOnly == customOnly) return
+        this.sortMode = sortMode
+        this.customOnly = customOnly
+        updateLabel()
+    }
+
     private fun updateLabel() {
         val order = context.getString(if (sortMode == CurveSortMode.RECENT)
             R.string.curve_sort_recent else R.string.curve_sort_most_used)

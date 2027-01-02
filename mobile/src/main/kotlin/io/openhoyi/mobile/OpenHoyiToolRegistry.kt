@@ -181,6 +181,7 @@ internal class OpenHoyiToolRegistry(
                         .put("endedAtEpochMs", e.observation.endedAtMs ?: JSONObject.NULL)
                         .put("status", e.observation.status)
                         .put("curveId", e.observation.curveId)
+                        .put("stopReason", AiReadOnlyQuery.safeStopReason(e.observation.reason) ?: JSONObject.NULL)
                         .put("observedDurationSeconds", e.observation.observedMachineElapsedSeconds?.takeUnless { e.observation.machineTimingInterrupted == true } ?: JSONObject.NULL)
                         .put("finalWeightGrams", e.observation.weightHundredthsGram?.div(100.0) ?: JSONObject.NULL)
                         .put("beanId", n.beanId ?: JSONObject.NULL)
@@ -208,7 +209,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolGetExtractionSamples() = McpToolDefinition(
         name = "get_extraction_samples",
         title = "Get Saved Extraction Samples",
-        description = "Read saved historical time-series samples for one exact shotId as columns+rows arrays. Includes elapsedMs, pressureBar, machineFlowMlPerSecond, waterMl, compensated temperatureC, scaleWeightGrams, estimatedScaleFlowGramsPerSecond, brewing, statusBits, beverageWeightGrams, beverageWeightSource, beverageSegmentId. Keep units/nulls/segments intact; do not connect beverageWeightGrams across beverageSegmentId.",
+        description = "Read saved historical time-series samples for one exact shotId as columns+rows arrays, plus persisted stageMarkers ([{stageNumber, elapsedMs, summary}]) when available for advanced hot-switch shots. Includes elapsedMs, pressureBar, machineFlowMlPerSecond, waterMl, compensated temperatureC, scaleWeightGrams, estimatedScaleFlowGramsPerSecond, brewing, statusBits, beverageWeightGrams, beverageWeightSource, beverageSegmentId. Keep units/nulls/segments intact; do not connect beverageWeightGrams across beverageSegmentId.",
         requiredScope = OpenMcpScope.READ,
         inputSchema = McpSchemaBuilder.obj(required = listOf("shotId")) {
             put("shotId", McpSchemaBuilder.string("Exact shotId obtained from list_extraction_history", maxLength = 64))
@@ -812,19 +813,27 @@ internal class OpenHoyiToolRegistry(
     private fun toolListCurves() = McpToolDefinition(
         name = "list_curves",
         title = "List Espresso & Pour-Over Curves",
-        description = "Read bounded factory curves (factory-v3-001..100), built-in weight-first advanced presets (adv-preset-*), and local custom curves (draft-UUID, including schema 4 advanced curves), optionally filtered by name or ID substring. Setpoints are targets, not live readings.",
+        description = "Read bounded factory curves (factory-v3-001..100), built-in weight-first advanced presets (adv-preset-*), and local custom curves (draft-UUID, including schema 4 advanced curves), optionally filtered by name/ID substring or mode ('traditional'/'advanced'). Advanced curves with >6 stages return compact list previews; call get_curve_document for all 1..20 stages. Setpoints are targets, not live readings.",
         requiredScope = OpenMcpScope.READ,
         inputSchema = McpSchemaBuilder.obj {
             put("query", McpSchemaBuilder.string("Optional search by curve name or ID", maxLength = 100))
+            put("mode", McpSchemaBuilder.string("Optional exact curve mode filter", enum = listOf("traditional", "advanced")))
             put("offset", McpSchemaBuilder.integer("Page offset (0..500)", minimum = 0, maximum = 500))
             put("limit", McpSchemaBuilder.integer("Items per page (1..10, default 10)", minimum = 1, maximum = 10))
         },
         annotations = readAnnotations,
     ) { args, _ ->
         val query = optString(args, "query").orEmpty()
+        val mode = optString(args, "mode")
+        if (!AiReadOnlyQuery.validCurveMode(mode)) {
+            return@McpToolDefinition errorResult("Invalid mode '$mode'. Expected 'traditional' or 'advanced'.")
+        }
         val offset = optInt(args, "offset", 0)
         val limit = optInt(args, "limit", 10)
-        McpToolResult(readOnlyDataProvider().curves(query, offset, limit))
+        val data = readOnlyDataProvider()
+        val out = if (mode == null) data.curves(query, offset, limit)
+        else data.curvesFiltered(query, mode, offset, limit)
+        McpToolResult(out)
     }
 
     private fun toolGetCurveDocument() = McpToolDefinition(
@@ -884,7 +893,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolProposeCustomCurve() = McpToolDefinition(
         name = "propose_custom_curve",
         title = "Propose Custom Curve Draft (Requires App Confirmation)",
-        description = "Validate and queue a local pressure/flow/advanced custom curve proposal (create, replace draft-UUID, or copy_from_factory from factory-v3-* or adv-preset-*) in OpenHOYI's Pending Proposals inbox. Never saves silently and never sends commands to the coffee machine. curve must be a complete openhoyi.local-curve JSON object without id (schema 1/2/3 legacy or schema 4 advancedProfile with 1..20 stages). Replacing an existing schema 4 advanced curve requires preserving schema 4 advancedProfile.",
+        description = "Validate and queue a local pressure/flow/advanced custom curve proposal (create, replace draft-UUID, or copy_from_factory from factory-v3-* or adv-preset-*) in OpenHOYI's Pending Proposals inbox. Never saves silently and never sends commands to the coffee machine. curve must be an openhoyi.local-curve JSON object without id (schema 1/2/3 legacy or schema 4 advancedProfile with 1..20 stages, single fixed temperatureC 75..105, bloom action requiring targetTenths=0 and exitType='time', strictly increasing weight exits, compensation < final weight, 500 mL total safety water cap; redundant legacy fields stages/controlMode/targetHundredthsGram/totalWaterLimitMl may be omitted for schema 4 and are auto-derived). Replacing an existing schema 4 advanced curve requires preserving schema 4 advancedProfile.",
         requiredScope = OpenMcpScope.PROPOSE,
         inputSchema = curveProposalInputSchema(),
         annotations = proposeAnnotations,
@@ -950,7 +959,7 @@ internal class OpenHoyiToolRegistry(
     private fun toolSaveCustomCurve() = McpToolDefinition(
         name = "save_custom_curve",
         title = "Save Custom Curve Directly to Local Draft Library",
-        description = "Validate against OpenHOYI's strict pressure/flow/advanced safety policy and save a local custom curve (draft-UUID, schema 1/2/3 or schema 4 advancedProfile) directly to CustomCurveStore. Refuses overwriting an existing schema 4 advanced curve with a legacy payload lacking advancedProfile. Never alters built-in curves, never changes Home preset slots, and never sends commands to the coffee machine. Requires write:curves scope.",
+        description = "Validate against OpenHOYI's strict pressure/flow/advanced safety policy and save a local custom curve (draft-UUID, schema 1/2/3 or schema 4 advancedProfile) directly to CustomCurveStore. Schema 4 enforces single fixed temperatureC 75..105, 1..20 stages, bloom exiting by time only (targetTenths=0), strictly increasing weight exits, compensation < final weight, and 500 mL total safety water cap; redundant legacy fields stages/controlMode/targetHundredthsGram/totalWaterLimitMl may be omitted and are auto-derived. Refuses overwriting an existing schema 4 advanced curve with a legacy payload lacking advancedProfile. Never alters built-in curves, never changes Home preset slots, and never sends commands to the coffee machine. Requires write:curves scope.",
         requiredScope = OpenMcpScope.WRITE_CURVES,
         inputSchema = curveProposalInputSchema(),
         annotations = destructiveWriteAnnotations,
@@ -1502,7 +1511,7 @@ internal class OpenHoyiToolRegistry(
         put("operation", McpSchemaBuilder.string("Curve operation", enum = listOf("create", "replace", "copy_from_factory")))
         put("targetId", McpSchemaBuilder.string("Required for replace: exact draft-UUID from list_curves", maxLength = 80))
         put("sourceId", McpSchemaBuilder.string("Required for copy_from_factory: exact factory-v3-001..100 or adv-preset-*", maxLength = 80))
-        put("curve", McpSchemaBuilder.rawObject("Complete openhoyi.local-curve JSON object without id (schema 1/2/3 legacy or schema 4 advancedProfile)"))
+        put("curve", McpSchemaBuilder.rawObject("Complete openhoyi.local-curve JSON object without id (schema 1/2/3 legacy, or schema 4 advancedProfile where legacy stages/controlMode/targetHundredthsGram/totalWaterLimitMl may be omitted and auto-derived)"))
     }
 
     private fun sequenceProposalInputSchema(): JSONObject = McpSchemaBuilder.obj(
