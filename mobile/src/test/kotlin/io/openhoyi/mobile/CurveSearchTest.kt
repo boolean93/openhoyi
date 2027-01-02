@@ -42,4 +42,51 @@ class CurveSearchTest {
         assertEquals(setOf(document.id, copied.id),
             CurveSearch.filter(items + store.items(), "全部", "", true).map { it.id }.toSet())
     }
+
+    @Test fun advancedCategoryFiltersAdvancedCurvesAndCustomOnlyExcludesBuiltInAdvancedPresets() {
+        val spec = AdvancedCurveCatalog.templates().first { it.id == AdvancedCurveCatalog.ID_BLOOMING }
+        val builtInAdvDoc = AdvancedCurveCatalog.toDocument(spec, "停泵闷蒸（浅烘）")
+        val builtInAdvItem = CurveLibraryItem(
+            id = builtInAdvDoc.id,
+            name = builtInAdvDoc.name,
+            category = builtInAdvDoc.category ?: "浅烘",
+            details = "",
+            controlProfile = null,
+            customDocument = builtInAdvDoc,
+        )
+        val userAdvDoc = builtInAdvDoc.copy(
+            id = CustomCurveDocument.newId(),
+            name = "我的浅烘高级曲线",
+            category = "浅烘",
+        )
+        val userAdvItem = CurveLibraryItem(
+            id = userAdvDoc.id,
+            name = userAdvDoc.name,
+            category = "浅烘",
+            details = "",
+            controlProfile = null,
+            customDocument = userAdvDoc,
+        )
+        val all = items + builtInAdvItem + userAdvItem
+
+        // ADVANCED filter returns both built-in and user advanced curves, excluding factory curves
+        assertEquals(
+            listOf(builtInAdvItem.id, userAdvItem.id),
+            CurveSearch.filter(all, CurveCategoryFilter.ADVANCED, "").map { it.id },
+        )
+        // Roast category filter (浅烘) still shows advanced curves of that roast level
+        assertEquals(
+            listOf(builtInAdvItem.id, userAdvItem.id),
+            CurveSearch.filter(all, CurveCategoryFilter.LIGHT, "").map { it.id },
+        )
+        // customOnly excludes built-in adv-preset-* templates and keeps only user-owned curves
+        assertEquals(
+            listOf(userAdvItem.id),
+            CurveSearch.filter(all, CurveCategoryFilter.ALL, "", customOnly = true).map { it.id },
+        )
+        assertEquals(
+            listOf(userAdvItem.id),
+            CurveSearch.filter(all, CurveCategoryFilter.ADVANCED, "", customOnly = true).map { it.id },
+        )
+    }
 }

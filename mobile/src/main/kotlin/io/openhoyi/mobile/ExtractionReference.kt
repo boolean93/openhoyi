@@ -11,4 +11,12 @@ internal object ExtractionReference {
             ?: return Timeline(emptyList(),false)
         return Timeline(raw.filter {it.elapsedMs>=origin}.map {it.copy(elapsedMs=it.elapsedMs-origin)},actual!=null)
     }
+
+    fun alignMarkers(raw: List<ShotPoint>, markersMs: List<Long>): List<Long> {
+        if (raw.isEmpty() || markersMs.isEmpty()) return emptyList()
+        val origin = raw.firstOrNull { it.brewing == true }?.elapsedMs
+            ?: raw.firstOrNull { it.brewing == null }?.elapsedMs
+            ?: return emptyList()
+        return markersMs.mapNotNull { ms -> (ms - origin).takeIf { it >= 0L } }.distinct().sorted()
+    }
 }

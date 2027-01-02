@@ -1097,10 +1097,10 @@ class CurveSequenceEditorActivity : ThemedActivity() {
                 lowPressureFriendly = true,
             )
         }
-        // Existing single curves from CurveLibrary
-        app.curves.items.filter { it.sequenceDocument == null && app.curves.canStart(it) }.forEach { item ->
+        // Existing single curves from CurveLibrary (exclude advanced weight-first curves)
+        app.curves.items.filter { it.sequenceDocument == null && !it.isAdvancedCurve && app.curves.canStart(it) }.forEach { item ->
             val doc = runCatching { CustomCurveDocument.fromLibraryItem(item) }.getOrNull() ?: return@forEach
-            if (CustomCurveAdapter.profile(doc, false, 7) == null) return@forEach
+            if (doc.isAdvancedMode || CustomCurveAdapter.profile(doc, false, 7) == null) return@forEach
             val preview = CurveStageParameters.preview(doc)
             val maxPressure = preview.stages
                 .filter { it.unit == CurveStageParameters.Unit.PRESSURE_BAR }

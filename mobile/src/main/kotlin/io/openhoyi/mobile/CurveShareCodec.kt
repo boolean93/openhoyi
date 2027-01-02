@@ -403,6 +403,7 @@ internal object CurveShareCodec {
 
     private fun encodeV1Body(document: CustomCurveDocument, includeUuid: Boolean): ByteArray {
         document.validate()
+        require(!document.isAdvancedMode) { "Advanced curves (schema 4) cannot be encoded in v1 body" }
         val nameBytes = document.name.toByteArray(Charsets.UTF_8)
         require(nameBytes.isNotEmpty() && nameBytes.size <= MAX_NAME_BYTES) { "Curve name UTF-8 size out of range" }
         val schema = when {

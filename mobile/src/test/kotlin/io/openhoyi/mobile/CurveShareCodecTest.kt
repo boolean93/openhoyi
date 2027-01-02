@@ -427,4 +427,118 @@ class CurveShareCodecTest {
         tracker.onSuccess()
         assertTrue(tracker.shouldTrackFailure("paste_link", "https://another.bad/recipe"))
     }
+
+    @Test
+    fun webLandingPageDecodesRealKotlinV1V2V3PayloadsLosslessly() {
+        val repoRoot = java.io.File(System.getProperty("user.dir")).let { dir ->
+            if (java.io.File(dir, "site/curve/curve.js").exists()) dir else dir.parentFile
+        }
+        val curveJs = java.io.File(repoRoot, "site/curve/curve.js")
+        assertTrue("site/curve/curve.js must exist at ${curveJs.absolutePath}", curveJs.exists())
+
+        val v1Payload = CurveShareCodec.encodePayload(sampleFlow)
+        val v2Seq = CurveSequenceDocument(
+            id = CurveSequenceDocument.newId(),
+            name = "五段浅烘手冲",
+            targetHundredthsGram = 22500,
+            mode = CurveSequenceDocument.Mode.AUTO_POUR,
+            autoPour = CurveSequenceDocument.AutoPourConfig(
+                pours = 5,
+                waterPerPourMl = 45,
+                firstPourMl = 35,
+                flowTenthsMlPerSecond = 45,
+                cycleEverySeconds = 30,
+                firstCycleSeconds = 40,
+                startTemperatureC = 93,
+                laterTemperatureC = 89,
+                changeAtPour = 4,
+                doseTenthsGram = 150,
+            ),
+        )
+        val v2Payload = CurveShareCodec.encodePayload(v2Seq)
+
+        val advProfile = AdvancedCurveProfile(
+            stages = listOf(
+                AdvancedCurveProfile.Stage("快速润粉", AdvancedCurveProfile.StageAction.FLOW, 30, AdvancedCurveProfile.ExitConditionType.WATER, 200, safetyTimeoutSeconds = 20, safetyWaterMl = 30),
+                AdvancedCurveProfile.Stage("停泵闷蒸", AdvancedCurveProfile.StageAction.BLOOM, 0, AdvancedCurveProfile.ExitConditionType.TIME, 18),
+                AdvancedCurveProfile.Stage("跟随主萃", AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW, 85, AdvancedCurveProfile.ExitConditionType.WEIGHT, 2200),
+                AdvancedCurveProfile.Stage("恒压降压", AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT, 60, AdvancedCurveProfile.ExitConditionType.WEIGHT, 3200),
+                AdvancedCurveProfile.Stage("轻柔收尾", AdvancedCurveProfile.StageAction.FLOW, 15, AdvancedCurveProfile.ExitConditionType.WEIGHT, 4000, safetyTimeoutSeconds = 45, safetyWaterMl = 60),
+            ),
+            compensationHundredthsGram = -120,
+        )
+        val v3Doc = CustomCurveDocument(
+            id = CustomCurveDocument.newId(),
+            name = "五段液重优先花香",
+            temperatureC = 94,
+            targetHundredthsGram = advProfile.finalTargetWeightHundredthsGram,
+            controlMode = CustomCurveDocument.ControlMode.PRESSURE,
+            stages = advProfile.legacySummaryStages(),
+            totalWaterLimitMl = advProfile.totalSafetyWaterBudgetMl,
+            configuration = null,
+            category = "浅烘",
+            advancedProfile = advProfile,
+        )
+        val v3Payload = CurveShareCodec.encodePayload(v3Doc, includeUuid = true)
+        val v3NoUuidPayload = CurveShareCodec.encodePayload(v3Doc.copy(category = null), includeUuid = false)
+
+        val script = """
+            const assert = require('assert');
+            const codec = require(${org.json.JSONObject.quote(curveJs.absolutePath)});
+            assert.strictEqual(codec.VERSION_V3, 3);
+            assert.strictEqual(codec.MAX_SUPPORTED_VERSION, 3);
+
+            const d1 = codec.decodePayload(${org.json.JSONObject.quote(v1Payload)});
+            assert.strictEqual(d1.kind, 'curve');
+            assert.strictEqual(d1.version, 1);
+            assert.strictEqual(d1.name, ${org.json.JSONObject.quote(sampleFlow.name)});
+            assert.strictEqual(d1.stages.length, 4);
+
+            const d2 = codec.decodePayload(${org.json.JSONObject.quote(v2Payload)});
+            assert.strictEqual(d2.kind, 'sequence');
+            assert.strictEqual(d2.version, 2);
+            assert.strictEqual(d2.name, ${org.json.JSONObject.quote(v2Seq.name)});
+            assert.strictEqual(d2.autoPour.pours, 5);
+
+            const d3 = codec.decodePayload(${org.json.JSONObject.quote(v3Payload)});
+            assert.strictEqual(d3.kind, 'advanced_curve');
+            assert.strictEqual(d3.version, 3);
+            assert.strictEqual(d3.schema, 4);
+            assert.strictEqual(d3.name, ${org.json.JSONObject.quote(v3Doc.name)});
+            assert.strictEqual(d3.category, '浅烘');
+            assert.strictEqual(d3.temperatureC, 94);
+            assert.strictEqual(d3.compensationHundredthsGram, -120);
+            assert.strictEqual(d3.requiresScale, true);
+            assert.strictEqual(d3.finalTargetWeightHundredthsGram, 4000);
+            assert.strictEqual(d3.stages.length, 5);
+            assert.strictEqual(d3.stages[0].action, 'flow');
+            assert.strictEqual(d3.stages[0].safetyTimeoutSeconds, 20);
+            assert.strictEqual(d3.stages[0].safetyWaterMl, 30);
+            assert.strictEqual(d3.stages[1].action, 'bloom');
+            assert.strictEqual(d3.stages[1].targetTenths, 0);
+            assert.strictEqual(d3.stages[1].exitType, 'time');
+            assert.strictEqual(d3.stages[1].exitValue, 18);
+            assert.strictEqual(d3.stages[2].action, 'pressure_follow');
+            assert.strictEqual(d3.stages[4].exitValue, 4000);
+
+            const d3b = codec.decodePayload(${org.json.JSONObject.quote(v3NoUuidPayload)});
+            assert.strictEqual(d3b.category, null);
+            assert.strictEqual(d3b.stages.length, 5);
+            console.log('WEB_V1_V2_V3_OK');
+        """.trimIndent()
+
+        val nodePath = listOf("/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", "node")
+            .firstOrNull { candidate ->
+                candidate == "node" || java.io.File(candidate).canExecute()
+            } ?: "node"
+        val process = runCatching {
+            ProcessBuilder(nodePath, "-e", script)
+                .redirectErrorStream(true)
+                .start()
+        }.getOrNull() ?: return
+        val output = process.inputStream.bufferedReader().readText()
+        val exitCode = process.waitFor()
+        assertEquals("Node verification of site/curve/curve.js failed:\n$output", 0, exitCode)
+        assertTrue(output.contains("WEB_V1_V2_V3_OK"))
+    }
 }

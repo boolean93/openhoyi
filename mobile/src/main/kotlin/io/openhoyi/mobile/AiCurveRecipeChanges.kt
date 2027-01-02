@@ -24,6 +24,54 @@ internal object AiCurveRecipeChanges {
             ?: words("stage sum", "分段合计") + " ${CurveDraftNumber.format(doc.assignedWaterTenthsMl, 1)} mL"
         addField("Name", "名称", name(before), name(after))
         addField("Temperature setting", "全程温度设定", "${before.temperatureC} °C", "${after.temperatureC} °C")
+        if (before.isAdvancedMode || after.isAdvancedMode) {
+            fun profileMode(doc: CustomCurveDocument) = if (doc.isAdvancedMode) {
+                words("Advanced (weight-first)", "高级模式（液重优先）")
+            } else {
+                words("Traditional", "传统模式")
+            }
+            addField("Curve mode", "曲线模式", profileMode(before), profileMode(after))
+            val beforeAdv = before.advancedProfile
+            val afterAdv = after.advancedProfile
+            addField(
+                "Active stages",
+                "阶段数",
+                (beforeAdv?.stages?.size ?: before.stages.size).toString(),
+                (afterAdv?.stages?.size ?: after.stages.size).toString(),
+            )
+            addField(
+                "Weight compensation",
+                "重量补偿",
+                beforeAdv?.let { "${CurveDraftNumber.format(it.compensationHundredthsGram, 2)} g" }
+                    ?: before.configuration?.compensationHundredthsGram?.let { "${CurveDraftNumber.format(it, 2)} g" }
+                    ?: missing,
+                afterAdv?.let { "${CurveDraftNumber.format(it.compensationHundredthsGram, 2)} g" }
+                    ?: after.configuration?.compensationHundredthsGram?.let { "${CurveDraftNumber.format(it, 2)} g" }
+                    ?: missing,
+            )
+            addField(
+                "Weight target setting",
+                "目标重量设定",
+                "${CurveDraftNumber.format(beforeAdv?.finalTargetWeightHundredthsGram ?: before.targetHundredthsGram, 2)} g",
+                "${CurveDraftNumber.format(afterAdv?.finalTargetWeightHundredthsGram ?: after.targetHundredthsGram, 2)} g",
+            )
+            val maxStages = maxOf(beforeAdv?.stages?.size ?: before.stages.size, afterAdv?.stages?.size ?: after.stages.size)
+            fun stageDesc(doc: CustomCurveDocument, index: Int): String {
+                val adv = doc.advancedProfile
+                if (adv != null) {
+                    val st = adv.stages.getOrNull(index) ?: return words("none", "无")
+                    val prefix = if (st.name.isNotBlank()) "${st.name} · " else ""
+                    return prefix + AiCurveWritePresentation.formatAdvancedStage(st, english)
+                }
+                val st = doc.stages.getOrNull(index) ?: return words("none", "无")
+                val unit = if (doc.isFlowStage(index)) "mL/s" else "bar"
+                return "${CurveDraftNumber.format(st.target, 1)} $unit · ${CurveDraftNumber.format(st.waterTenthsMl, 1)} mL"
+            }
+            for (index in 0 until maxStages) {
+                addField("Stage ${index + 1}", "第 ${index + 1} 段", stageDesc(before, index), stageDesc(after, index), index + 1)
+            }
+            return@buildList
+        }
         addField("Control mode", "控制模式", mode(before), mode(after))
         addField("Active stages", "启用段数", before.stages.size.toString(), after.stages.size.toString())
         addField("Water ceiling setting", "总水量上限设定", waterLimit(before), waterLimit(after))

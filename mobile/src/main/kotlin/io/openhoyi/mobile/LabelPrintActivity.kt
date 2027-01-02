@@ -100,6 +100,7 @@ class LabelPrintActivity : ThemedActivity() {
     private var beanModel: BeanJarLabelModel? = null
     private var shotEntry: ShotHistory.Entry? = null
     private var shotPoints: List<ShotPoint> = emptyList()
+    private var shotStageMarkers: List<ShotStageMarker> = emptyList()
     private var shotNotes: BrewJournal.Notes? = null
     private var shotBeanFlavor: String? = null
     private var shotCurveTitle: String = ""
@@ -305,7 +306,11 @@ class LabelPrintActivity : ThemedActivity() {
             shotTargetTempC = presentation.temperatureC
             shotStageCount = presentation.stages
             shotPreinfusionSeconds = (
-                libraryItem.customDocument?.configuration?.preinfusionSeconds
+                libraryItem.customDocument?.advancedProfile?.stages
+                    ?.filter { it.action.isBloom }
+                    ?.sumOf { it.exitValue }
+                    ?.takeIf { it > 0 }
+                    ?: libraryItem.customDocument?.configuration?.preinfusionSeconds
                     ?: libraryItem.factoryCurve?.preinfusionSeconds
                     ?: libraryItem.controlProfile?.parameters?.preinfusionSeconds
                 )?.takeIf { it > 0 }
@@ -313,15 +318,17 @@ class LabelPrintActivity : ThemedActivity() {
             shotRecipeShareUrl = encodeCurveItemShareUrl(libraryItem)
         }
 
-        // Load real-time shot samples & cached AI review asynchronously on background thread
+        // Load real-time shot samples, stage markers & cached AI review asynchronously on background thread
         Thread({
             val pts = runCatching { app.samples.load(entry.id) }.getOrDefault(emptyList())
+            val markers = runCatching { app.samples.loadStageMarkers(entry.id) }.getOrDefault(emptyList())
             val aiReview = runCatching { app.shotReviews.readCachedResult(entry.id) }.getOrNull()
                 ?.takeIf { it.status == ShotReviewStatus.READY }
                 ?.text
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 shotPoints = pts
+                shotStageMarkers = markers
                 shotEntry = app.recoverViewedSampleCoverage(entry, pts)
                 shotAiReviewText = aiReview
                 rebuildPreview()
@@ -936,6 +943,11 @@ class LabelPrintActivity : ThemedActivity() {
 
     private fun buildShotPrintModel(): ShotPrintModel? {
         val entry = shotEntry ?: return null
+        val markerTimesMs = when {
+            shotStageMarkers.isNotEmpty() -> shotStageMarkers.map { it.elapsedMs }
+            CurveSequenceDocument.isSequenceId(entry.curveId) -> SequenceStageMarkers.fromPoints(shotPoints)
+            else -> emptyList()
+        }
         return ShotPrintReceiptBuilder.build(
             entry = entry,
             curveTitle = shotCurveTitle,
@@ -951,6 +963,7 @@ class LabelPrintActivity : ThemedActivity() {
                 includeRecipeInfo = true,
             ),
             beanFlavor = shotBeanFlavor,
+            stageMarkersMs = markerTimesMs,
         )
     }
 

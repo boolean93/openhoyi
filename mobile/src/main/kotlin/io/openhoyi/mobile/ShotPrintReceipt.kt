@@ -129,6 +129,7 @@ internal data class ShotPrintModel(
     val tempAxisHigh: Int,
     val tempTickStep: Int,
     val nonBrewingBreakSec: List<Float> = emptyList(),
+    val stageMarkersMs: List<Long> = emptyList(),
 ) {
     val hasChartSamples: Boolean
         get() = pressureSegments.isNotEmpty() || waterFlowSegments.isNotEmpty() ||
@@ -146,6 +147,7 @@ internal object ShotPrintReceiptBuilder {
         statusBadge: String?,
         options: ShotPrintOptions,
         beanFlavor: String? = null,
+        stageMarkersMs: List<Long> = emptyList(),
     ): ShotPrintModel {
         val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
         val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
@@ -277,6 +279,7 @@ internal object ShotPrintReceiptBuilder {
             tempAxisHigh = tempHigh,
             tempTickStep = tempStep,
             nonBrewingBreakSec = validPoints.mapNotNull { pt -> (pt.elapsedMs / 1000f).takeIf { pt.brewing == false } },
+            stageMarkersMs = stageMarkersMs.filter { it >= 0L }.distinct().sorted(),
         )
     }
 

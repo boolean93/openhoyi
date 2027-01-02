@@ -149,9 +149,15 @@ data class CurveSequenceDocument(
                 g.steps.forEach { step ->
                     require(step.stepName.isNotBlank() && step.stepName.length <= 100)
                     require(step.sourceCurveId == null || step.sourceCurveId.length in 1..128)
+                    require(step.sourceCurveId == null || !AdvancedCurveProfile.isPresetId(step.sourceCurveId)) {
+                        "Built-in advanced presets are not supported inside multi-curve sequences"
+                    }
                     require(step.repeatCount in 1..10)
                     require(step.restAfterSeconds in MIN_SETTLE_SECONDS..180)
                     step.curve.validate()
+                    require(!step.curve.isAdvancedMode) {
+                        "Advanced curves (schema 4) are not supported inside multi-curve sequences"
+                    }
                     require(CustomCurveAdapter.profile(step.curve, false, 7) != null) {
                         "Step curve is not executable on slot 7"
                     }

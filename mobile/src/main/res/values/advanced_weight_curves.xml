@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="curve_category_advanced">高级曲线</string>
     <string name="curve_editor_mode_traditional">传统</string>
     <string name="curve_editor_mode_advanced">高级</string>
     <string name="advanced_mode_label">高级模式</string>
@@ -136,4 +137,23 @@
     <string name="advanced_templates_label_short">套用模板</string>
     <string name="advanced_lever_writable_badge">可写拨杆</string>
     <string name="advanced_delete_stage_desc">删除第 %1$d 段</string>
+    <string name="advanced_summary_mixed">压/流</string>
+    <string name="advanced_summary_flow">变流</string>
+    <string name="advanced_summary_pressure">变压</string>
+    <string name="advanced_preset_stage_preinfuse">预浸</string>
+    <string name="advanced_preset_stage_main">主萃</string>
+    <string name="advanced_preset_stage_taper">降压</string>
+    <string name="advanced_preset_stage_finish">收尾</string>
+    <string name="advanced_preset_stage_flow_fill">定流填粉</string>
+    <string name="advanced_preset_stage_pressure_main">恒压主萃</string>
+    <string name="advanced_preset_stage_flow_finish">定流收尾</string>
+    <string name="advanced_preset_stage_fast_wet">快速润粉</string>
+    <string name="advanced_preset_stage_bloom_soak">停泵闷蒸</string>
+    <string name="advanced_preset_stage_flow_brew">恒流萃取</string>
+    <string name="advanced_preset_stage_gentle_finish">轻柔收尾</string>
+    <string name="advanced_preset_stage_fast_ramp">快建压</string>
+    <string name="advanced_preset_stage_high_flow_main">高流主萃</string>
+    <string name="advanced_details_stage_line">第 %1$d 段%2$s：%3$s · %4$s%5$s</string>
+    <string name="advanced_details_compensation">重量补偿 %1$s g</string>
+    <string name="advanced_details_scale_required">含按液重切段，需连接蓝牙秤</string>
 </resources>

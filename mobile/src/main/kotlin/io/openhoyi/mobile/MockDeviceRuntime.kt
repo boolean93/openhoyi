@@ -122,7 +122,7 @@ internal class MockDeviceRuntime(private val text: (Int) -> String) {
         singleV1ActualTenths = 0.0
         val isBloomHotSwitch = parameters.preinfusionSeconds > 0 &&
             parameters.firstDurationSeconds == 0 &&
-            parameters.firstFlowTenths == 0
+            (parameters.firstFlowTenths == 0 || parameters.firstFlowTenths == 10)
         singleFwState = if (isBloomHotSwitch) 2 else 1
     }
 

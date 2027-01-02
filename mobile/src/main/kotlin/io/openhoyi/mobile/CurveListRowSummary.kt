@@ -23,6 +23,9 @@ internal object CurveListRowSummary {
         rawUnitLabel = context.getString(R.string.curve_control_mode_raw),
         formatUsage = { count -> context.getString(R.string.curve_usage_count, count).removePrefix(" · ") },
         bloomLabel = context.getString(R.string.advanced_action_bloom),
+        advancedMixedLabel = context.getString(R.string.advanced_summary_mixed),
+        advancedFlowLabel = context.getString(R.string.advanced_summary_flow),
+        advancedPressureLabel = context.getString(R.string.advanced_summary_pressure),
     )
 
     fun styleUsageBadge(context: Context, badge: String): CharSequence {
@@ -45,7 +48,10 @@ internal object CurveListRowSummary {
         preview: CurveStageParameters.Preview,
         rawUnitLabel: String,
         formatUsage: (Long) -> String,
-        bloomLabel: String = "闷蒸",
+        bloomLabel: String = "Bloom",
+        advancedMixedLabel: String = "P/F",
+        advancedFlowLabel: String = "Flow",
+        advancedPressureLabel: String = "Pressure",
     ): RowText {
         val plan = CurveRecipePlan.from(item)
         val sequence = item.sequenceDocument
@@ -80,9 +86,9 @@ internal object CurveListRowSummary {
                     add(advancedStageProfile(advanced, bloomLabel))
                 } else {
                     add(when {
-                        advanced.isMixedMode -> "压/流"
-                        advanced.hasFlow -> "变流"
-                        else -> "变压"
+                        advanced.isMixedMode -> advancedMixedLabel
+                        advanced.hasFlow -> advancedFlowLabel
+                        else -> advancedPressureLabel
                     })
                 }
             }

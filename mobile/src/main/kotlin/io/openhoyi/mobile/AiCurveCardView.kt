@@ -29,13 +29,20 @@ internal class AiCurveCardView(
             style.text(text, type).also { addView(it, LayoutParams(-1, -2)) }
         val item = card.item
         val badge = style.text(when (card.kind) {
-            AiCurveCard.Kind.RECOMMENDATION -> if (card.source == "factory-v3") words("Factory · read only", "内置 · 只读") else words("Custom", "自定义")
+            AiCurveCard.Kind.RECOMMENDATION -> when {
+                card.source == "factory-v3" -> words("Factory · read only", "内置 · 只读")
+                card.source == "advanced-preset" -> words("Advanced · preset", "高级 · 预设")
+                card.document?.isAdvancedMode == true -> words("Advanced · custom", "高级 · 自定义")
+                else -> words("Custom", "自定义")
+            }
             AiCurveCard.Kind.CREATE -> words("New draft", "新建草稿")
             AiCurveCard.Kind.REPLACE -> words("Edit draft", "修改草稿")
             AiCurveCard.Kind.COPY_FACTORY -> words("Save-as draft", "另存草稿")
         }, TaskProductVisualStyle.auxiliary).apply {
             setTextColor(style.accent); background = style.shape(style.selected, radius = 20)
             setPadding(style.dp(10), style.dp(4), style.dp(10), style.dp(4))
+            gravity = Gravity.CENTER
+            OpticalTextCentering.refineExistingPillPadding(this)
         }
         val identity = object : LinearLayout(context) {
             init { gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false }
@@ -72,9 +79,18 @@ internal class AiCurveCardView(
         }
         header.addView(identity, LayoutParams(-1, -2))
         val diagram = AiCurveRecipeDiagram.from(item)
-        val quantity = if (diagram.waterLimitFromStageSum) CurveDraftNumber.format(diagram.assignedWaterTenthsMl, 1) else diagram.waterLimitMl?.toString() ?: "—"
-        header.addView(style.text((diagram.temperatureC?.let { "$it °C" } ?: "—") + " · " + diagram.stages.size + words(" stages", " 段") + " · " +
-            (if (diagram.waterLimitFromStageSum) words("sum ", "合计 ") else "") + quantity + " mL", TaskProductVisualStyle.auxiliary).apply { setTextColor(style.muted) }, LayoutParams(-2, -2))
+        val advProfile = item.advancedProfile
+        val headerMetaText = if (advProfile != null) {
+            val targetStr = advProfile.finalTargetWeightHundredthsGram.takeIf { it > 0 }?.let {
+                "${CurveDraftNumber.format(it, 2)} g"
+            } ?: "${advProfile.totalSafetyWaterBudgetMl} mL"
+            (diagram.temperatureC?.let { "$it °C" } ?: "—") + " · " + advProfile.stages.size + words(" stages", " 段") + " · " + targetStr
+        } else {
+            val quantity = if (diagram.waterLimitFromStageSum) CurveDraftNumber.format(diagram.assignedWaterTenthsMl, 1) else diagram.waterLimitMl?.toString() ?: "—"
+            (diagram.temperatureC?.let { "$it °C" } ?: "—") + " · " + diagram.stages.size + words(" stages", " 段") + " · " +
+                (if (diagram.waterLimitFromStageSum) words("sum ", "合计 ") else "") + quantity + " mL"
+        }
+        header.addView(style.text(headerMetaText, TaskProductVisualStyle.auxiliary).apply { setTextColor(style.muted) }, LayoutParams(-2, -2))
         addView(header, LayoutParams(-1, -2))
         if (diagram.renderable) {
             val plot = AiCurveRecipeDiagramView(context, diagram, style)
