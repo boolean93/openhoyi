@@ -72,6 +72,7 @@
     <string name="ai_card_advanced_exec_scale">Scale required · App only</string>
     <string name="ai_card_advanced_exec_app_only">App only · cannot write to lever</string>
     <string name="ai_card_advanced_upgrade_notice">Upgrading in place makes this curve App-only and no longer writable to the physical lever.</string>
+    <string name="ai_card_advanced_upgrade_notice_scale">Scale required · Upgrading in place makes this curve App-only and no longer writable to the physical lever.</string>
     <string name="ai_card_changes_expand">Show %1$d more changes ▾</string>
     <string name="ai_card_changes_collapse">Hide extra changes ▴</string>
 </resources>

@@ -143,7 +143,7 @@ internal object CurveShareCardRenderer {
             items = listOf(
                 KpiItem(context.getString(R.string.curve_share_card_temp), doc.temperatureC.toString(), "°C"),
                 KpiItem(context.getString(R.string.curve_share_card_weight), CurveDraftNumber.format(doc.targetHundredthsGram, 2), "g"),
-                KpiItem(context.getString(R.string.curve_share_card_water_limit), waterVal, "ml"),
+                KpiItem(context.getString(R.string.curve_share_card_water_limit), waterVal, "mL"),
             ),
             palette = palette,
         )
@@ -278,7 +278,7 @@ internal object CurveShareCardRenderer {
             width = innerW,
             height = kpiH,
             items = listOf(
-                KpiItem(context.getString(R.string.curve_share_card_seq_total_water), seq.totalPlannedWaterMl.toString(), "ml"),
+                KpiItem(context.getString(R.string.curve_share_card_seq_total_water), seq.totalPlannedWaterMl.toString(), "mL"),
                 KpiItem(context.getString(R.string.curve_share_card_seq_duration), formatDurationCompact(seq.estimatedTotalSeconds), ""),
                 thirdKpi,
             ),
@@ -582,7 +582,7 @@ internal object CurveShareCardRenderer {
                 if (!sparseMode) {
                     val unitText = when (stage.unit) {
                         CurveStageParameters.Unit.PRESSURE_BAR -> "bar"
-                        CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> "ml/s"
+                        CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> "mL/s"
                         CurveStageParameters.Unit.RAW_UNKNOWN -> ""
                     }
                     val valStr = "${CurveDraftNumber.format(stage.target, 1)}${if (unitText.isNotEmpty()) " $unitText" else ""}"
@@ -594,11 +594,11 @@ internal object CurveShareCardRenderer {
             if (!sparseMode) {
                 val waterMl = advStage?.let { st ->
                     when (st.exitType) {
-                        AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(st.exitValue, 2)}g"
-                        AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
-                        AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(st.exitValue, 1)}ml"
+                        AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(st.exitValue, 2)} g"
+                        AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue} s"
+                        AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(st.exitValue, 1)} mL"
                     }
-                } ?: "${CurveDraftNumber.format(doc.stages.getOrNull(idx)?.waterTenthsMl ?: 0, 1)}ml"
+                } ?: "${CurveDraftNumber.format(doc.stages.getOrNull(idx)?.waterTenthsMl ?: 0, 1)} mL"
                 val stageCaption = context.getString(R.string.curve_share_card_stage_label, idx + 1) + " · $waterMl"
                 canvas.drawText(ShareCardCanvasKit.ellipsize(stageCaption, xLabelPaint, sw + 16f), cx, plotBottom + 34f, xLabelPaint)
             } else {
@@ -651,14 +651,14 @@ internal object CurveShareCardRenderer {
                 canvas.drawText(title, card.left + padX + 34f, OpticalTextCentering.canvasBaseline(leftPaint, cy), leftPaint)
                 val targetStr = when (st.action) {
                     AdvancedCurveProfile.StageAction.BLOOM -> context.getString(R.string.advanced_action_bloom)
-                    AdvancedCurveProfile.StageAction.FLOW -> "${CurveDraftNumber.format(st.targetTenths, 1)} ml/s"
+                    AdvancedCurveProfile.StageAction.FLOW -> "${CurveDraftNumber.format(st.targetTenths, 1)} mL/s"
                     AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
                     AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> "${CurveDraftNumber.format(st.targetTenths, 1)} bar"
                 }
                 val exitStr = when (st.exitType) {
                     AdvancedCurveProfile.ExitConditionType.WEIGHT -> "${CurveDraftNumber.format(st.exitValue, 2)} g"
                     AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue} s"
-                    AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(st.exitValue, 1)} ml"
+                    AdvancedCurveProfile.ExitConditionType.WATER -> "${CurveDraftNumber.format(st.exitValue, 1)} mL"
                 }
                 canvas.drawText("$targetStr  ·  $exitStr", card.right - padX, OpticalTextCentering.canvasBaseline(rightPaint, cy), rightPaint)
                 if (idx < adv.stages.lastIndex) {
@@ -680,10 +680,10 @@ internal object CurveShareCardRenderer {
 
             val targetStr = when (unit) {
                 CurveStageParameters.Unit.PRESSURE_BAR -> "${CurveDraftNumber.format(stage.target, 1)} bar"
-                CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> "${CurveDraftNumber.format(stage.target, 1)} ml/s"
+                CurveStageParameters.Unit.FLOW_ML_PER_SECOND -> "${CurveDraftNumber.format(stage.target, 1)} mL/s"
                 CurveStageParameters.Unit.RAW_UNKNOWN -> stage.target.toString()
             }
-            val waterStr = "${CurveDraftNumber.format(stage.waterTenthsMl, 1)} ml"
+            val waterStr = "${CurveDraftNumber.format(stage.waterTenthsMl, 1)} mL"
             canvas.drawText("$targetStr  ·  $waterStr", card.right - padX, OpticalTextCentering.canvasBaseline(rightPaint, cy), rightPaint)
 
             if (idx < doc.stages.lastIndex) {
@@ -746,7 +746,7 @@ internal object CurveShareCardRenderer {
             canvas.drawLine(bx + 4f, by, bx + barW - 4f, by, topPaint)
             val cx = bx + barW / 2f
             valPaint.color = color
-            canvas.drawText("${water.toInt()}ml", cx, by - 10f, valPaint)
+            canvas.drawText("${water.toInt()} mL", cx, by - 10f, valPaint)
             canvas.drawText(ShareCardCanvasKit.ellipsize(label, lblPaint, barW + 8f), cx, plotBottom + 32f, lblPaint)
         }
     }
@@ -911,7 +911,7 @@ internal object CurveShareCardRenderer {
                         accentColor = colors[idx % colors.size],
                         leftLabel = leftText,
                         midValue = key.waterMl.toString(),
-                        midUnit = " ml",
+                        midUnit = " mL",
                         rightNote = rightText,
                     )
                 }
@@ -925,7 +925,7 @@ internal object CurveShareCardRenderer {
                         accentColor = colors[idx % colors.size],
                         leftLabel = left,
                         midValue = waterMl.toString(),
-                        midUnit = " ml",
+                        midUnit = " mL",
                         rightNote = "${step.curve.temperatureC}°C · ${context.getString(R.string.curve_share_card_seq_rest, step.restAfterSeconds)}",
                     )
                 }

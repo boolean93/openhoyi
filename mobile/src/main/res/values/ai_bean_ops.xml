@@ -71,7 +71,8 @@
     <string name="ai_card_advanced_custom_curve">高级自定义曲线</string>
     <string name="ai_card_advanced_exec_scale">需蓝牙秤 · 仅 App 执行</string>
     <string name="ai_card_advanced_exec_app_only">仅 App 执行 · 不可写物理拨杆</string>
-    <string name="ai_card_advanced_upgrade_notice">原地升级为高级曲线后将仅支持 App 开萃，不再写入物理拨杆。</string>
+    <string name="ai_card_advanced_upgrade_notice">原地升级为高级曲线后将仅支持 App 开萃，不可再写入物理拨杆。</string>
+    <string name="ai_card_advanced_upgrade_notice_scale">需蓝牙秤 · 原地升级为高级曲线后将仅支持 App 开萃，不可再写入物理拨杆。</string>
     <string name="ai_card_changes_expand">展开其余 %1$d 项变更 ▾</string>
     <string name="ai_card_changes_collapse">收起变更 ▴</string>
 </resources>

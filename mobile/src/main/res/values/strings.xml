@@ -472,7 +472,7 @@
     <string name="start_block_sleep_unknown">"咖啡机睡眠状态未知"</string>
     <string name="start_block_scale_not_ready">电子秤未就绪，请重连</string>
     <string name="start_block_weight_not_fresh">读数已过期，请重连电子秤</string>
-    <string name="extraction_start_message">"%1$s · %2$s · %3$s °C\n最大水量：%4$s ml\n目标重量：%5$s\n%6$s"</string>
+    <string name="extraction_start_message">"%1$s · %2$s · %3$s °C\n最大水量：%4$s mL\n目标重量：%5$s\n%6$s"</string>
     <string name="extraction_shortcut_slot">"快捷槽位 %1$s"</string>
     <string name="extraction_target_weight_format">"%1$s g（电子秤）"</string>
     <string name="extraction_prepare_message">"当前冲泡温度：%1$s\n曲线目标：%2$s °C\n"</string>
@@ -658,13 +658,13 @@
     <string name="chart_empty_title">"尚无萃取采样"</string>
     <string name="chart_empty_message">"开始后显示压力、流速、温度与秤重"</string>
     <string name="chart_pressure_legend">"%1$s bar 压力"</string>
-    <string name="chart_water_legend">"%1$s ml/s 水流"</string>
+    <string name="chart_water_legend">"%1$s mL/s 水流"</string>
     <string name="chart_scale_flow_legend">"%1$s g/s 秤流速"</string>
     <string name="chart_weight_legend">"%1$s g 重量"</string>
     <string name="chart_temperature_legend">"%1$s–%2$s °C 温度"</string>
     <string name="chart_legacy_empty">"暂无旧版采样"</string>
     <string name="chart_legacy_pressure">"压力 %1$s bar"</string>
-    <string name="chart_legacy_water">"机器水流 %1$s ml/s"</string>
+    <string name="chart_legacy_water">"机器水流 %1$s mL/s"</string>
 
     <!-- Local extraction history presentation. Stored keys and export formats are unchanged. -->
     <string name="history_meta_duration">" · %1$s 秒"</string>
@@ -717,7 +717,7 @@
     <string name="legacy_history_failed">"旧版历史读取失败"</string>
     <string name="legacy_history_failed_message">"读取失败，原有记录未修改。请返回后重试。"</string>
     <string name="legacy_history_summary">"%1$s\n%2$s · %3$s 秒\n来源：旧版 UniApp · 只读记录"</string>
-    <string name="legacy_history_chart_disclaimer">"蓝线为旧版压力（bar），绿线为旧版机器水流（ml/s）。原始 wFlow/wTrend 已保留，但旧版计算含平滑和基线处理，不等同原生秤重或秤流速；旧记录没有原生机器温度、累计水量及结束确认，不能据此证明机器实际停止。"</string>
+    <string name="legacy_history_chart_disclaimer">"蓝线为旧版压力（bar），绿线为旧版机器水流（mL/s）。原始 wFlow/wTrend 已保留，但旧版计算含平滑和基线处理，不等同原生秤重或秤流速；旧记录没有原生机器温度、累计水量及结束确认，不能据此证明机器实际停止。"</string>
     <string name="legacy_history_detail_title">"旧版萃取详情"</string>
     <string name="legacy_history_readonly">"只读记录"</string>
     <string name="legacy_history_detail_loading">"正在读取旧版记录…"</string>
@@ -982,8 +982,8 @@
     <string name="mock_runtime_sample_notice">"Mock 数据 · 不连接蓝牙设备"</string>
 
     <!-- Detail presentation; canonical library fields and wire eligibility remain independent. -->
-    <string name="curve_details_captured">"%1$s\n温度 %2$s °C · 最多 %3$s ml · %4$s 段\n目标重量 %5$s\n启动报文与采集样本逐字节一致。"</string>
-    <string name="curve_details_factory">"旧版工厂曲线 v3 · %1$s\n温度 %2$s °C · 水量 %3$s ml · %4$s 段\n目标重量 %5$s\n分段目标 %6$s\n分段水量 %7$s ml\n\n%8$s"</string>
+    <string name="curve_details_captured">"%1$s\n温度 %2$s °C · 最多 %3$s mL · %4$s 段\n目标重量 %5$s\n启动报文与采集样本逐字节一致。"</string>
+    <string name="curve_details_factory">"旧版工厂曲线 v3 · %1$s\n温度 %2$s °C · 水量 %3$s mL · %4$s 段\n目标重量 %5$s\n分段目标 %6$s\n分段水量 %7$s mL\n\n%8$s"</string>
     <string name="curve_details_proof_available">"启动报文对照通过，待实机验收"</string>
     <string name="curve_details_proof_missing">"报文校验不可用，仅供浏览"</string>
     <string name="curve_details_no_weight">"不使用"</string>
@@ -1180,7 +1180,7 @@
     <string name="shot_print_axis_pressure_flow">压力 / 流速</string>
     <string name="shot_print_axis_temp">温度 °C</string>
     <string name="shot_print_legend_pressure">压力(bar)</string>
-    <string name="shot_print_legend_water_flow">水流速(ml/s)</string>
+    <string name="shot_print_legend_water_flow">水流速(mL/s)</string>
     <string name="shot_print_legend_scale_flow">咖啡流速(g/s)</string>
     <string name="shot_print_legend_scale_weight">液重×0.2(g)</string>
     <string name="shot_print_legend_temp">温度(°C)</string>

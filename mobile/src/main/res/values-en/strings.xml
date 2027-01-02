@@ -53,12 +53,12 @@
     <string name="chart_empty_title">"No extraction samples yet"</string>
     <string name="chart_legacy_empty">"No legacy samples yet"</string>
     <string name="chart_legacy_pressure">"Pressure %1$s bar"</string>
-    <string name="chart_legacy_water">"Machine water flow %1$s ml/s"</string>
+    <string name="chart_legacy_water">"Machine water flow %1$s mL/s"</string>
     <string name="chart_pressure_legend">"%1$s bar pressure"</string>
     <string name="chart_scale_flow_legend">"%1$s g/s scale flow rate"</string>
     <string name="chart_stage">"%1$s stages"</string>
     <string name="chart_temperature_legend">"%1$s–%2$s °C temperature"</string>
-    <string name="chart_water_legend">"%1$s ml/s water flow"</string>
+    <string name="chart_water_legend">"%1$s mL/s water flow"</string>
     <string name="chart_weight_legend">"%1$s g weight"</string>
     <string name="coffee_connection_blocked_hint">"Connection is temporarily blocked. Check the current machine operation first."</string>
     <string name="coffee_connection_bluetooth_hint">"Bluetooth is off. In device connections, tap Scan devices, turn Bluetooth on, then retry."</string>
@@ -93,8 +93,8 @@
     <string name="curve_detail_hint">"View parameters and availability"</string>
     <string name="curve_detail_initial">"Select a curve on the left"</string>
     <string name="curve_detail_title">"Curve details"</string>
-    <string name="curve_details_captured">"%1$s\nTemperature %2$s °C · Up to %3$s ml · %4$s stages\nTarget weight %5$s\nStart packet matches captured sample byte for byte."</string>
-    <string name="curve_details_factory">"Legacy factory curve v3 · %1$s\nTemperature %2$s °C · Water volume %3$s ml · %4$s stages\nTarget weight %5$s\nStage targets %6$s\nStage water volumes %7$s ml\n\n%8$s"</string>
+    <string name="curve_details_captured">"%1$s\nTemperature %2$s °C · Up to %3$s mL · %4$s stages\nTarget weight %5$s\nStart packet matches captured sample byte for byte."</string>
+    <string name="curve_details_factory">"Legacy factory curve v3 · %1$s\nTemperature %2$s °C · Water volume %3$s mL · %4$s stages\nTarget weight %5$s\nStage targets %6$s\nStage water volumes %7$s mL\n\n%8$s"</string>
     <string name="curve_details_no_weight">"Not used"</string>
     <string name="curve_details_proof_available">"Start packet comparison passed; pending real-machine acceptance"</string>
     <string name="curve_details_proof_missing">"Packet verification unavailable; browse only"</string>
@@ -246,7 +246,7 @@
     <string name="extraction_shot_summary">"Extraction state: %1$s%2$s"</string>
     <string name="extraction_slot_suffix">" · Quick slot %1$s"</string>
     <string name="extraction_start">"Start extraction"</string>
-    <string name="extraction_start_message">"%1$s · %2$s · %3$s °C\nMaximum water volume: %4$s ml\nTarget weight: %5$s\n%6$s"</string>
+    <string name="extraction_start_message">"%1$s · %2$s · %3$s °C\nMaximum water volume: %4$s mL\nTarget weight: %5$s\n%6$s"</string>
     <string name="extraction_starting_guidance">"Start command in progress; watch the coffee machine"</string>
     <string name="extraction_state_ended">"Ended"</string>
     <string name="extraction_state_running">"Extracting"</string>
@@ -503,7 +503,7 @@
     <string name="legacy_curve_uncategorized">"Uncategorized"</string>
     <string name="legacy_curve_user">"User"</string>
     <string name="legacy_curve_user_row">"%1$s · Legacy user curve · Browse only"</string>
-    <string name="legacy_history_chart_disclaimer">"Blue shows legacy pressure (bar); green shows legacy machine water flow (ml/s). Raw wFlow/wTrend are retained, but legacy calculations include smoothing and baseline processing and are not equivalent to native scale weight or scale flow rate. Old records have no native machine temperature, cumulative water volume or end confirmation and cannot prove that the machine actually stopped."</string>
+    <string name="legacy_history_chart_disclaimer">"Blue shows legacy pressure (bar); green shows legacy machine water flow (mL/s). Raw wFlow/wTrend are retained, but legacy calculations include smoothing and baseline processing and are not equivalent to native scale weight or scale flow rate. Old records have no native machine temperature, cumulative water volume or end confirmation and cannot prove that the machine actually stopped."</string>
     <string name="legacy_history_count">"%1$s records imported from legacy files · Read-only, no machine control"</string>
     <string name="legacy_history_detail_loading">"Reading legacy record…"</string>
     <string name="legacy_history_detail_title">"Legacy extraction details"</string>
@@ -1178,7 +1178,7 @@
     <string name="shot_print_legend_scale_flow">"Flow(g/s)"</string>
     <string name="shot_print_legend_scale_weight">"Yield×0.2(g)"</string>
     <string name="shot_print_legend_temp">"Temp(°C)"</string>
-    <string name="shot_print_legend_water_flow">"Water(ml/s)"</string>
+    <string name="shot_print_legend_water_flow">"Water(mL/s)"</string>
     <string name="shot_print_no_paired_printers">"No paired Classic Bluetooth thermal printer found. Pair an 80mm or 58mm thermal receipt printer in system Bluetooth settings first, or use Share Image / System Print below."</string>
     <string name="shot_print_open_bt_settings">"Bluetooth Settings"</string>
     <string name="shot_print_output_heading">"Print &amp; Share"</string>

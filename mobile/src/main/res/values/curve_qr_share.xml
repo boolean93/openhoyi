@@ -11,7 +11,7 @@
     <string name="curve_share_card_water_limit">总水量上限</string>
     <string name="curve_share_card_chart_title">阶段目标预览</string>
     <string name="curve_share_card_legend_pressure">压力 bar</string>
-    <string name="curve_share_card_legend_flow">流速 ml/s</string>
+    <string name="curve_share_card_legend_flow">流速 mL/s</string>
     <string name="curve_share_card_stage_label">阶段 %1$d</string>
     <string name="curve_share_card_meta_stages">%1$d 段配方</string>
     <string name="curve_share_card_meta_preinfusion">预浸 %1$ds</string>
@@ -24,7 +24,7 @@
     <string name="curve_share_card_seq_total_water">计划总水量</string>
     <string name="curve_share_card_seq_duration">预计时长</string>
     <string name="curve_share_card_seq_timeline_title">注水节奏与分段</string>
-    <string name="curve_share_card_seq_meta_auto_pour">%1$d 段注水 · 粉量 %2$sg · 流速 %3$s ml/s</string>
+    <string name="curve_share_card_seq_meta_auto_pour">%1$d 段注水 · 粉量 %2$s g · 流速 %3$s mL/s</string>
     <string name="curve_share_card_seq_meta_group">%1$d 个步骤 · 共 %2$d 轮执行</string>
     <string name="curve_share_card_seq_pour_row">第 %1$d 段</string>
     <string name="curve_share_card_seq_pour_range">第 %1$d–%2$d 段 ×%3$d</string>

@@ -611,7 +611,9 @@ class AiAdvancedCurvesSyncTest {
         assertFalse(upgradeProp.before!!.isAdvancedMode)
         assertTrue(upgradeProp.after.isAdvancedMode)
         val upgradeChanges = AiCurveRecipeChanges.from(upgradeProp.before!!, upgradeProp.after, english = false)
-        assertTrue(upgradeChanges.any { it.label == "曲线模式" && it.before == "传统模式" && it.after == "高级模式（液重优先）" })
+        assertTrue(upgradeChanges.any { it.label == "曲线模式" && it.before == "传统模式" && it.after == "高级模式" })
+        val upgradeChangesEn = AiCurveRecipeChanges.from(upgradeProp.before!!, upgradeProp.after, english = true)
+        assertTrue(upgradeChangesEn.any { it.label == "Curve mode" && it.before == "Traditional" && it.after == "Advanced" })
         coord.cancel()
 
         // Invalid bloom with weight exit rejected

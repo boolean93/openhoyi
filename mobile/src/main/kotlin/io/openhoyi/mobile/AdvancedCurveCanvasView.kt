@@ -224,7 +224,7 @@ internal class AdvancedCurveCanvasView(
                     textPaint.color = bloomColor
                     textPaint.textAlign = Paint.Align.CENTER
                     val bloomWord = context.getString(R.string.advanced_action_bloom)
-                    val label = if (!compact && textPaint.measureText(bloomWord) <= segW - dp(2f)) bloomWord else "${st.exitValue}s"
+                    val label = if (!compact && textPaint.measureText(bloomWord) <= segW - dp(2f)) bloomWord else "${st.exitValue} s"
                     if (active || textPaint.measureText(label) <= segW - dp(2f)) {
                         canvas.drawText(label, cx, OpticalTextCentering.canvasBaseline(textPaint, plotRect.centerY()), textPaint)
                     }
@@ -312,18 +312,18 @@ internal class AdvancedCurveCanvasView(
 
     private fun formatExitShort(stage: AdvancedCurveProfile.Stage, index: Int, total: Int): String = when (stage.exitType) {
         AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-            val g = if (stage.exitValue % 100 == 0) "${stage.exitValue / 100}g"
-            else String.format(Locale.ROOT, "%.1fg", stage.exitValue / 100.0)
+            val g = if (stage.exitValue % 100 == 0) "${stage.exitValue / 100} g"
+            else String.format(Locale.ROOT, "%.1f g", stage.exitValue / 100.0)
             when {
                 index == total - 1 -> "$g ✓"
                 index == 0 && stage.exitValue <= 200 -> g
                 else -> g
             }
         }
-        AdvancedCurveProfile.ExitConditionType.TIME -> "${stage.exitValue}s"
+        AdvancedCurveProfile.ExitConditionType.TIME -> "${stage.exitValue} s"
         AdvancedCurveProfile.ExitConditionType.WATER -> {
-            if (stage.exitValue % 10 == 0) "${stage.exitValue / 10}mL"
-            else String.format(Locale.ROOT, "%.1fmL", stage.exitValue / 10.0)
+            if (stage.exitValue % 10 == 0) "${stage.exitValue / 10} mL"
+            else String.format(Locale.ROOT, "%.1f mL", stage.exitValue / 10.0)
         }
     }
 

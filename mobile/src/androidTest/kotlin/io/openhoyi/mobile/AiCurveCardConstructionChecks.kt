@@ -28,6 +28,12 @@ internal object AiCurveCardConstructionChecks {
                         val children = descendants(view)
                         check(children.filterIsInstance<TextView>().none { it.isTextSelectable })
                         check(children.none { it.tag == "ai/curve-card/${card.id}/details" })
+                        val isUpgrade = card.kind == AiCurveCard.Kind.REPLACE &&
+                            card.before?.isAdvancedMode == false && card.item.advancedProfile != null
+                        if (isUpgrade) {
+                            check(children.none { it.tag == "ai/curve-card/${card.id}/exec-hint" })
+                            check(children.any { it.tag == "ai/curve-card/${card.id}/upgrade-notice" })
+                        }
                         val buttons = children.filterIsInstance<Button>()
                         check(buttons.size == 2)
                         val browse = buttons.single { it.tag == "ai/curve-card/${card.id}/view-curve" }

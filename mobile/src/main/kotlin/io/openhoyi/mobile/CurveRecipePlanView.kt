@@ -268,7 +268,7 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                         else -> 0.68f
                     }
                     StudioStageBarGraphView.BarStage(
-                        topLabel = "${run.desiredTemperatureC}°C",
+                        topLabel = "${run.desiredTemperatureC} °C",
                         fraction = frac,
                         waterLabel = "${run.plannedWaterMl} mL",
                         footLabel = "#${run.index + 1}",
@@ -313,7 +313,7 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                 } else {
                     String.format(Locale.ROOT, "%.1f bar", run.parameters.target1 / 10.0)
                 }
-                val restSuffix = if (run.minRestAfterSeconds > 0) " · +${run.minRestAfterSeconds}s" else ""
+                val restSuffix = if (run.minRestAfterSeconds > 0) " · +${run.minRestAfterSeconds} s" else ""
                 card.addView(label("${run.plannedWaterMl} mL · $mainTarget$restSuffix", TaskProductVisualStyle.auxiliary, style.ink),
                     LayoutParams(-1, -2).apply { topMargin = dp(4) })
             }
@@ -388,15 +388,11 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                         AdvancedCurveProfile.StageAction.PRESSURE_CONSTANT,
                         AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW -> String.format(Locale.ROOT, "%.1f bar", st.targetTenths / 10.0)
                     }
-                    val exitLbl = when (st.exitType) {
-                        AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
-                            val g = if (st.exitValue % 100 == 0) "${st.exitValue / 100}g"
-                            else String.format(Locale.ROOT, "%.1fg", st.exitValue / 100.0)
-                            if (idx == advanced.stages.lastIndex) "$g ${context.getString(R.string.advanced_stop_short)}" else g
-                        }
-                        AdvancedCurveProfile.ExitConditionType.TIME -> "${st.exitValue}s"
-                        AdvancedCurveProfile.ExitConditionType.WATER -> amount(st.exitValue)
-                    }
+                    val exitLbl = formatAdvancedBarExitLabel(
+                        stage = st,
+                        isLast = idx == advanced.stages.lastIndex,
+                        stopShort = context.getString(R.string.advanced_stop_short),
+                    )
                     val frac = if (st.action == AdvancedCurveProfile.StageAction.BLOOM) 0.28f
                     else (st.targetTenths / maxTarget).coerceIn(0.22f, 1f)
                     StudioStageBarGraphView.BarStage(
@@ -480,6 +476,25 @@ internal class CurveRecipePlanView(context: Context, private val style: TaskProd
                     ),
                     LayoutParams(-1, -2).apply { topMargin = dp(2) },
                 )
+            }
+        }
+    }
+
+    companion object {
+        internal fun formatAdvancedBarExitLabel(
+            stage: AdvancedCurveProfile.Stage,
+            isLast: Boolean,
+            stopShort: String,
+        ): String = when (stage.exitType) {
+            AdvancedCurveProfile.ExitConditionType.WEIGHT -> {
+                val g = if (stage.exitValue % 100 == 0) "${stage.exitValue / 100} g"
+                else String.format(Locale.ROOT, "%.1f g", stage.exitValue / 100.0)
+                if (isLast) "$g $stopShort" else g
+            }
+            AdvancedCurveProfile.ExitConditionType.TIME -> "${stage.exitValue} s"
+            AdvancedCurveProfile.ExitConditionType.WATER -> {
+                if (stage.exitValue % 10 == 0) "${stage.exitValue / 10} mL"
+                else String.format(Locale.ROOT, "%.1f mL", stage.exitValue / 10.0)
             }
         }
     }

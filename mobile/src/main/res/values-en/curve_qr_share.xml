@@ -11,7 +11,7 @@
     <string name="curve_share_card_water_limit">Water Limit</string>
     <string name="curve_share_card_chart_title">Stage Targets</string>
     <string name="curve_share_card_legend_pressure">Pressure bar</string>
-    <string name="curve_share_card_legend_flow">Flow ml/s</string>
+    <string name="curve_share_card_legend_flow">Flow mL/s</string>
     <string name="curve_share_card_stage_label">Stage %1$d</string>
     <string name="curve_share_card_meta_stages">%1$d stages</string>
     <string name="curve_share_card_meta_preinfusion">Preinfusion %1$ds</string>
@@ -24,7 +24,7 @@
     <string name="curve_share_card_seq_total_water">Total Water</string>
     <string name="curve_share_card_seq_duration">Est. Time</string>
     <string name="curve_share_card_seq_timeline_title">Pour Rhythm &amp; Steps</string>
-    <string name="curve_share_card_seq_meta_auto_pour">%1$d pours · %2$sg dose · %3$s ml/s</string>
+    <string name="curve_share_card_seq_meta_auto_pour">%1$d pours · %2$s g dose · %3$s mL/s</string>
     <string name="curve_share_card_seq_meta_group">%1$d steps · %2$d runs</string>
     <string name="curve_share_card_seq_pour_row">Pour %1$d</string>
     <string name="curve_share_card_seq_pour_range">Pours %1$d–%2$d ×%3$d</string>

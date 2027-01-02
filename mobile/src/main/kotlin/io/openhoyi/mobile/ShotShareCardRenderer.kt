@@ -474,7 +474,7 @@ internal object ShotShareCardRenderer {
             legendEntries += "${context.getString(R.string.shot_share_curve_pressure)} bar" to palette.pressure
         }
         if (options.showWaterFlow && model.waterFlowSegments.isNotEmpty()) {
-            legendEntries += "${context.getString(R.string.shot_share_curve_water)} ml/s" to palette.waterFlow
+            legendEntries += "${context.getString(R.string.shot_share_curve_water)} mL/s" to palette.waterFlow
         }
         if (options.showScaleFlow && model.scaleSegments.isNotEmpty()) {
             val unit = if (model.scaleKind == SecondaryScaleKind.SCALE_FLOW_GPS) "g/s" else "g"

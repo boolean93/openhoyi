@@ -1,6 +1,9 @@
 package io.openhoyi.mobile
 
 import android.content.Context
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -100,20 +103,11 @@ internal class AiCurveCardView(
         header.addView(style.text(headerMetaText, TaskProductVisualStyle.auxiliary).apply { setTextColor(style.muted) }, LayoutParams(-2, -2))
         addView(header, LayoutParams(-1, -2))
         if (advProfile != null) {
-            val execNotice = context.getString(
-                if (advProfile.requiresScale) R.string.ai_card_advanced_exec_scale
-                else R.string.ai_card_advanced_exec_app_only,
-            )
-            addView(
-                style.text(execNotice, TaskProductVisualStyle.auxiliary, "ai/curve-card/${card.id}/exec-hint", secondary = true).apply {
-                    setTextIsSelectable(false)
-                    setSingleLine(false)
-                    maxLines = Int.MAX_VALUE
-                    ellipsize = null
-                },
-                LayoutParams(-1, -2).apply { topMargin = style.dp(4) },
-            )
             if (isTraditionalUpgrade) {
+                val upgradeNotice = context.getString(
+                    if (advProfile.requiresScale) R.string.ai_card_advanced_upgrade_notice_scale
+                    else R.string.ai_card_advanced_upgrade_notice,
+                )
                 val upgradeRow = LinearLayout(context).apply {
                     orientation = HORIZONTAL
                     tag = "ai/curve-card/${card.id}/upgrade-notice"
@@ -126,7 +120,7 @@ internal class AiCurveCardView(
                     LayoutParams(style.dp(2).coerceAtLeast(2), -1),
                 )
                 upgradeRow.addView(
-                    style.text(context.getString(R.string.ai_card_advanced_upgrade_notice), TaskProductVisualStyle.auxiliary, secondary = true).apply {
+                    style.text(upgradeNotice, TaskProductVisualStyle.auxiliary, secondary = true).apply {
                         setTextIsSelectable(false)
                         setSingleLine(false)
                         maxLines = Int.MAX_VALUE
@@ -135,6 +129,20 @@ internal class AiCurveCardView(
                     LayoutParams(0, -2, 1f).apply { marginStart = style.dp(8) },
                 )
                 addView(upgradeRow, LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
+            } else {
+                val execNotice = context.getString(
+                    if (advProfile.requiresScale) R.string.ai_card_advanced_exec_scale
+                    else R.string.ai_card_advanced_exec_app_only,
+                )
+                addView(
+                    style.text(execNotice, TaskProductVisualStyle.auxiliary, "ai/curve-card/${card.id}/exec-hint", secondary = true).apply {
+                        setTextIsSelectable(false)
+                        setSingleLine(false)
+                        maxLines = Int.MAX_VALUE
+                        ellipsize = null
+                    },
+                    LayoutParams(-1, -2).apply { topMargin = style.dp(4) },
+                )
             }
             val advModel = AiAdvancedCurveDiagram.from(advProfile)
             val plot = AiAdvancedCurveDiagramView(context, advModel, style, english)
@@ -151,7 +159,9 @@ internal class AiCurveCardView(
                 if (hint.visibility != next) hint.visibility = next
             }
             if (advModel.hasMixedUnits) {
-                label(words("bar / mL/s · independent scales", "bar / mL/s · 分别定标"), TaskProductVisualStyle.auxiliary)
+                label(words("bar / mL/s · independent scales", "bar / mL/s · 分别定标"), TaskProductVisualStyle.auxiliary).apply {
+                    setTextColor(style.muted)
+                }
             }
         } else {
             if (diagram.renderable) {
@@ -169,7 +179,9 @@ internal class AiCurveCardView(
                 }
             }
             if (diagram.stages.map { it.unit }.distinct().size > 1)
-                label(words("bar / mL/s · independent scales", "bar / mL/s · 分别定标"), TaskProductVisualStyle.auxiliary)
+                label(words("bar / mL/s · independent scales", "bar / mL/s · 分别定标"), TaskProductVisualStyle.auxiliary).apply {
+                    setTextColor(style.muted)
+                }
         }
         val beforeDoc = card.before
         val afterDoc = card.document
@@ -195,9 +207,18 @@ internal class AiCurveCardView(
                 val collapsible = changes.size >= 6
                 val visibleCount = if (collapsible) 4 else changes.size
                 val extraRows = mutableListOf<View>()
-                val sep = if (english) ": " else "："
                 changes.forEachIndexed { idx, change ->
-                    val row = style.text("${change.label}$sep${change.before} → ${change.after}", TaskProductVisualStyle.auxiliary).apply {
+                    val formatted = AiCurveRecipeChanges.formatChangeRow(change, english)
+                    val styled = SpannableStringBuilder(formatted.text).apply {
+                        if (formatted.afterStart > 0) {
+                            setSpan(ForegroundColorSpan(style.muted), 0, formatted.afterStart, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                        if (formatted.afterEnd > formatted.afterStart) {
+                            setSpan(ForegroundColorSpan(style.ink), formatted.afterStart, formatted.afterEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                    }
+                    val row = style.text("", TaskProductVisualStyle.auxiliary, secondary = true).apply {
+                        text = styled
                         setTextIsSelectable(false)
                         setSingleLine(false)
                         maxLines = Int.MAX_VALUE

@@ -236,7 +236,7 @@ internal object AiCurveWritePresentation {
         row("Weight target (0 = off)", "目标重量（0 = 关闭）", "${CurveDraftNumber.format(document.targetHundredthsGram, 2)} g")
         row("Control mode", "控制模式", if (document.controlMode == CustomCurveDocument.ControlMode.FLOW) { if (english) "Variable flow" else "变流量" } else { if (english) "Variable pressure" else "变压" })
         row("Active stages", "启用段数", document.stages.size)
-        row("Water ceiling", "总水量上限", document.totalWaterLimitMl?.let { "$it ml" } ?: if (english) "stage sum (${CurveDraftNumber.format(document.assignedWaterTenthsMl, 1)} ml)" else "按分段合计（${CurveDraftNumber.format(document.assignedWaterTenthsMl, 1)} ml）")
+        row("Water ceiling", "总水量上限", document.totalWaterLimitMl?.let { "$it mL" } ?: if (english) "stage sum (${CurveDraftNumber.format(document.assignedWaterTenthsMl, 1)} mL)" else "按分段合计（${CurveDraftNumber.format(document.assignedWaterTenthsMl, 1)} mL）")
         val c = document.configuration ?: CustomCurveDocument.Configuration()
         row("Pressure logic", "压力逻辑", if (c.variableFlowLogic) { if (c.pressureLogic) "Hs" else "Ls" } else if (english) { if (c.pressureLogic) "Follow" else "Constant pressure" } else { if (c.pressureLogic) "跟随" else "恒压" })
         row("Variable flow logic", "变流量逻辑", if (english) { if (c.variableFlowLogic) "On" else "Off" } else { if (c.variableFlowLogic) "开启" else "关闭" })
@@ -246,10 +246,10 @@ internal object AiCurveWritePresentation {
         row("Weight compensation", "重量补偿", "${CurveDraftNumber.format(c.compensationHundredthsGram, 2)} g")
         document.allStages.forEachIndexed { index, stage ->
             val active = index < document.stages.size
-            val unit = if (c.variableFlowLogic && (index > 0 || c.firstSegmentFlowMode)) "ml/s" else "bar"
+            val unit = if (c.variableFlowLogic && (index > 0 || c.firstSegmentFlowMode)) "mL/s" else "bar"
             val value = if (!active && document.configuration == null) {
                 if (english) "no stored parameters" else "无已存参数"
-            } else "${CurveDraftNumber.format(stage.target, 1)} $unit; ${CurveDraftNumber.format(stage.waterTenthsMl, 1)} ml"
+            } else "${CurveDraftNumber.format(stage.target, 1)} $unit; ${CurveDraftNumber.format(stage.waterTenthsMl, 1)} mL"
             row("Stage ${index + 1} (${if (active) "active" else "inactive"})", "第 ${index + 1} 段（${if (active) "启用" else "停用"}）", value)
         }
     }

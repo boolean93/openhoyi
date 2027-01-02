@@ -454,7 +454,7 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
                 timingQuantity.present(recovered.timingValue ?: "—", if (recovered.timingValue != null) "s" else null)
                 metrics.findViewWithTag<android.widget.TextView>("product/history/elapsed/label")?.text = getString(recovered.timingLabel)
                 sampledWater.present(it.lastOrNull()?.waterTenthsMl?.let { water -> "%.1f".format(Locale.ROOT, water / 10.0) } ?: "—",
-                    if (it.isNotEmpty()) "ml" else null)
+                    if (it.isNotEmpty()) "mL" else null)
                 sampledWater.contentDescription = getString(R.string.m5_last_sample_water) + ": " + sampledWater.contentDescription
                 val discloseSamples = it.isEmpty() || entry.status != ShotHistory.Status.ENDED
                 chartStatus.text = if (it.isEmpty()) getString(R.string.history_no_samples)
@@ -1097,7 +1097,7 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
                 chart.points = it
                 timingQuantity.present(recovered.timingValue ?: "—", if (recovered.timingValue != null) "s" else null)
                 metrics.findViewWithTag<android.widget.TextView>("product/history/elapsed/label")?.text = getString(recovered.timingLabel)
-                sampledWater.present(it.lastOrNull()?.waterTenthsMl?.let { water -> "%.1f".format(Locale.ROOT, water / 10.0) } ?: "—", if (it.isNotEmpty()) "ml" else null)
+                sampledWater.present(it.lastOrNull()?.waterTenthsMl?.let { water -> "%.1f".format(Locale.ROOT, water / 10.0) } ?: "—", if (it.isNotEmpty()) "mL" else null)
                 sampledWater.contentDescription = getString(R.string.m5_last_sample_water) + ": " + sampledWater.contentDescription
                 chartStatus.text = if (it.isEmpty()) getString(R.string.history_no_samples) else
                     getString(if (entry.status == ShotHistory.Status.ENDED) R.string.history_samples_complete else R.string.history_samples_partial, it.size.toString())
@@ -1749,7 +1749,7 @@ private fun ThemedActivity.showDetails(original: ShotHistory.Entry, curve: Strin
     }
     HoyiUi.button(this, content, getString(R.string.task_history_flow_details)) {
         val rows = points.joinToString("\n") { point ->
-            "%.2f s · %.1f ml/s · %s".format(Locale.ROOT, point.elapsedMs / 1000.0,
+            "%.2f s · %.1f mL/s · %s".format(Locale.ROOT, point.elapsedMs / 1000.0,
                 point.machineFlowTenthsMlPerSecond / 10.0,
                 point.scaleFlowHundredths?.let { "%.2f g/s".format(Locale.ROOT, it / 100.0) } ?: "—")
         }

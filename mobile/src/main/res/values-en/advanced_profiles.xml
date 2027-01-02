@@ -57,7 +57,7 @@
     <string name="curve_preview_stages">Stages</string>
     <string name="import_table_stage">Stage</string>
     <string name="import_table_pressure">Pressure · bar</string>
-    <string name="import_table_water">Stage water · ml</string>
+    <string name="import_table_water">Stage water · mL</string>
     <string name="profiles_share_methods">Sharing options</string>
     <string name="profiles_export_first">Export successfully before sharing the file.</string>
     <string name="profiles_stage_summary">%1$d stage parameters</string>

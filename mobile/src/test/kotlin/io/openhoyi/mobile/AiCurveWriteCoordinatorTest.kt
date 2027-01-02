@@ -95,12 +95,12 @@ class AiCurveWriteCoordinatorTest {
             configuration = CustomCurveDocument.Configuration(variableFlowLogic = true,
                 compensationHundredthsGram = -50, inactiveStages = listOf(CustomCurveDocument.Stage(30, 70), CustomCurveDocument.Stage(40, 80))))
         val text = AiCurveWritePresentation.recipe(mixed, true)
-        assertTrue(text.contains("9 bar; 10 ml")); assertTrue(text.contains("2.5 ml/s; 20 ml"))
-        assertTrue(text.contains("Stage 3 (inactive): 3 ml/s; 7 ml")); assertTrue(text.contains("-0.5 g"))
+        assertTrue(text.contains("9 bar; 10 mL")); assertTrue(text.contains("2.5 mL/s; 20 mL"))
+        assertTrue(text.contains("Stage 3 (inactive): 3 mL/s; 7 mL")); assertTrue(text.contains("-0.5 g"))
         assertTrue(AiCurveWritePresentation.recipe(doc().copy(name = "old\u2028field"), true).contains("\\u2028"))
     }
     @Test fun presentationShowsAllFieldsAndUnitsIncludingInactiveStages() {
         val text = AiCurveWritePresentation.recipe(doc(), true)
-        for (field in listOf("ID", "93 °C", "36 g", "9 bar", "40 ml", "Pressure logic", "Preinfusion", "Weight compensation", "Stage 4 (inactive)")) assertTrue(field, text.contains(field))
+        for (field in listOf("ID", "93 °C", "36 g", "9 bar", "40 mL", "Pressure logic", "Preinfusion", "Weight compensation", "Stage 4 (inactive)")) assertTrue(field, text.contains(field))
     }
 }

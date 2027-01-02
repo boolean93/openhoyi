@@ -214,7 +214,7 @@ class LegacyCurveActivity : ThemedActivity() {
             detailSummary = getString(R.string.legacy_curve_detail, curve.name, category, curve.index + 1,
                 getString(if (curve.factory) R.string.legacy_curve_factory else R.string.legacy_curve_user),
                 curve.temperatureC?.let { "$it °C" } ?: getString(R.string.settings_unknown),
-                curve.waterMl?.let { "$it ml" } ?: getString(R.string.settings_unknown),
+                curve.waterMl?.let { "$it mL" } ?: getString(R.string.settings_unknown),
                 curve.weightTenthsGram?.let { String.format(Locale.CHINA, "%.1f g", it / 10.0) } ?: getString(R.string.settings_unknown),
                 curve.segments?.toString() ?: getString(R.string.settings_unknown))
             detail.text = curve.name
@@ -226,7 +226,7 @@ class LegacyCurveActivity : ThemedActivity() {
             data class Metric(val label: Int, val value: String?, val unit: String?)
             val values = listOf(
                 Metric(R.string.curve_preview_temperature, curve.temperatureC?.toString(), "°C"),
-                Metric(R.string.legacy_curve_water_label, curve.waterMl?.toString(), "ml"),
+                Metric(R.string.legacy_curve_water_label, curve.waterMl?.toString(), "mL"),
                 Metric(R.string.curve_preview_weight, curve.weightTenthsGram?.let { String.format(Locale.CHINA, "%.1f", it / 10.0) }, "g"),
                 Metric(R.string.curve_preview_stages, curve.segments?.toString(), null))
             values.chunked(2).forEachIndexed { rowIndex, pair ->
