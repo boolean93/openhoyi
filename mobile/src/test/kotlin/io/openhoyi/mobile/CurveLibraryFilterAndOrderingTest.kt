@@ -209,4 +209,39 @@ class CurveLibraryFilterAndOrderingTest {
         )
         assertEquals(manualOrder, manualSorted.map { it.id })
     }
+
+    private fun customSequenceItem(id: String, name: String): CurveLibraryItem {
+        val doc = CurveSequenceDocument(
+            id = id,
+            name = name,
+            targetHundredthsGram = 0,
+            mode = CurveSequenceDocument.Mode.AUTO_POUR,
+            autoPour = CurveSequenceCatalog.Preset.LIGHT_FIVE.config,
+        )
+        return CurveLibraryItem(doc.id, doc.name, CurveCategoryFilter.SEQUENCE.legacyKey, "", null, sequenceDocument = doc)
+    }
+
+    @Test
+    fun customRecencyScoresInterleaveNewestEspressoAndPourOverSymmetrically() {
+        val oldEspresso = customItem("draft-00000000-0000-4000-8000-000000000011", "A Old Espresso")
+        val newEspresso = customItem("draft-00000000-0000-4000-8000-000000000012", "B New Espresso")
+        val oldSeq = customSequenceItem("seq-00000000-0000-4000-8000-000000000021", "A Old Pour")
+        val newSeq = customSequenceItem("seq-00000000-0000-4000-8000-000000000022", "C New Pour")
+
+        val scores = CurveOrdering.customRecencyScores(
+            customCurveIds = listOf(oldEspresso.id, newEspresso.id),
+            sequenceIds = listOf(oldSeq.id, newSeq.id),
+        )
+        // Newest from both stores share top score (0), beating older items (-1) from the other store.
+        val sorted = CurveOrdering.sortLibrary(
+            items = listOf(oldSeq, oldEspresso, newSeq, newEspresso),
+            mode = CurveSortMode.RECENT,
+            ledger = null,
+            customInsertionOrder = scores,
+        )
+        assertEquals(
+            listOf(newEspresso.id, newSeq.id, oldEspresso.id, oldSeq.id),
+            sorted.map { it.id },
+        )
+    }
 }

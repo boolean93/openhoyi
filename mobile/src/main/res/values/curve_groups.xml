@@ -6,7 +6,7 @@
     <string name="curve_rail_add_group_desc">新建分组</string>
 
     <!-- Top search & unified menus -->
-    <string name="curve_search_hint_extended">搜名称、备注或分组</string>
+    <string name="curve_search_hint_extended">搜索曲线或分组</string>
     <string name="curve_search_clear_desc">清空搜索</string>
     <string name="curve_create_menu_title">新建与导入</string>
     <string name="curve_create_group_action">新建分组</string>
@@ -66,7 +66,6 @@
     <string name="curve_add_to_group_count">分组 · %1$d</string>
     <string name="curve_manage_curve_groups_action">加入 / 管理分组</string>
     <string name="curve_remove_from_group_action">移出当前分组</string>
-    <string name="curve_row_menu_title">曲线操作</string>
 
     <!-- Playlist multi-select sheet -->
     <string name="curve_group_sheet_title">加入分组</string>
@@ -79,8 +78,9 @@
     <string name="curve_group_sheet_empty_hint">还没有自定义分组，先建一个吧</string>
     <string name="curve_group_sheet_apply_batch">加入已选分组</string>
     <string name="curve_group_import_select">归入分组</string>
+    <string name="curve_group_import_none_summary">归入分组：暂不归组</string>
     <string name="curve_group_import_selected_summary">保存后归入：%1$s</string>
-    <string name="curve_group_import_none">暂不归组</string>
+    <string name="curve_group_name_separator">、</string>
 
     <!-- Create / Rename / Delete / Manage Groups -->
     <string name="curve_group_create_title">新建分组</string>

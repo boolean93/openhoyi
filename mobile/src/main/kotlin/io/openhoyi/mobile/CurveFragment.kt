@@ -441,7 +441,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         }.apply {
             iconOnly(this, "new", getString(R.string.curve_create_menu_title))
             tag = "product/curve-library/new"
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(2) }
         }
 
         // AI quick entry
@@ -450,7 +450,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         }.apply {
             iconOnly(this, "spark", getString(R.string.ai_quick_entry))
             tag = "product/curve-library/ai-entry"
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(2) }
         }
 
         // ··· Library Manage menu (Manage Groups / Batch Organize / Legacy Curves)
@@ -459,7 +459,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         }.apply {
             iconOnly(this, "more", getString(R.string.curve_manage_menu_title))
             tag = "curve-library-management"
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(2) }
         }
 
         if (!customAvailable) {
@@ -590,6 +590,9 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                         syncLegacyStateFields()
                         filterState.saveTo(getSharedPreferences("curves", MODE_PRIVATE))
                     }
+                }.onFailure { err ->
+                    CurveGroupDialogs.showWriteFailure(host, err)
+                    refreshList()
                 }
             }
         })
@@ -1522,10 +1525,14 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 singleCurveId = null,
                 initialSelectedIds = emptySet(),
                 instantCommit = false,
+                allowEmptyConfirm = false,
             ) { targetGroupIds ->
+                var firstError: Throwable? = null
                 targetGroupIds.forEach { gid ->
                     runCatching { store.addCurvesToGroup(gid, chosenCurves) }
+                        .onFailure { err -> if (firstError == null) firstError = err }
                 }
+                firstError?.let { CurveGroupDialogs.showWriteFailure(host, it) }
                 exitBatchMode()
                 rebuildRailChips()
                 refreshSelectedDetailGroups()
@@ -1537,11 +1544,17 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         val store = groupStore ?: return
         val gid = filterState.activeGroupId ?: return
         if (batchSelectedIds.isEmpty()) return
-        store.removeCurvesFromGroup(gid, batchSelectedIds.toList())
-        batchSelectedIds.clear()
-        updateBatchDockCounts()
-        refreshList()
-        refreshSelectedDetailGroups()
+        runCatching { store.removeCurvesFromGroup(gid, batchSelectedIds.toList()) }
+            .onSuccess {
+                batchSelectedIds.clear()
+                updateBatchDockCounts()
+                refreshList()
+                refreshSelectedDetailGroups()
+            }
+            .onFailure { err ->
+                CurveGroupDialogs.showWriteFailure(host, err)
+                refreshList()
+            }
     }
 
     // ---- Lifecycle & Fingerprint ----
@@ -2013,13 +2026,11 @@ class CurveFragment : androidx.fragment.app.Fragment() {
         libraryDialogs.show(host, CurveLibraryDialogState.Kind.PARAMETERS, item, library, assignedSlot, ::onSlotAssigned)
     }
 
-    private fun buildCustomInsertionOrder(): Map<String, Int> {
-        val order = HashMap<String, Int>()
-        var idx = 0
-        mobileApp.customCurvesResult.getOrNull()?.list()?.forEach { doc -> order[doc.id] = idx++ }
-        mobileApp.curveSequencesResult.getOrNull()?.list()?.forEach { doc -> order[doc.id] = idx++ }
-        return order
-    }
+    private fun buildCustomInsertionOrder(): Map<String, Int> =
+        CurveOrdering.customRecencyScores(
+            customCurveIds = mobileApp.customCurvesResult.getOrNull()?.list()?.map { it.id }.orEmpty(),
+            sequenceIds = mobileApp.curveSequencesResult.getOrNull()?.list()?.map { it.id }.orEmpty(),
+        )
 
     private fun refreshList() {
         if (!::curveAdapter.isInitialized || !::search.isInitialized) return

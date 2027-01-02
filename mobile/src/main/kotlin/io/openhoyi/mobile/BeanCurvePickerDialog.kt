@@ -40,11 +40,10 @@ internal object BeanCurvePickerDialog {
         val ledger = app.curveUsageResult.getOrNull()
         val startable = app.curves.items.filter { app.curves.canStart(it) }
 
-        val customInsertion = HashMap<String, Int>().apply {
-            var idx = 0
-            app.customCurvesResult.getOrNull()?.list()?.forEach { put(it.id, idx++) }
-            app.curveSequencesResult.getOrNull()?.list()?.forEach { put(it.id, idx++) }
-        }
+        val customInsertion = CurveOrdering.customRecencyScores(
+            customCurveIds = app.customCurvesResult.getOrNull()?.list()?.map { it.id }.orEmpty(),
+            sequenceIds = app.curveSequencesResult.getOrNull()?.list()?.map { it.id }.orEmpty(),
+        )
 
         var activeGroupId: String? = null
         var searchQuery = ""

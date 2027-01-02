@@ -6,7 +6,7 @@
     <string name="curve_rail_add_group_desc">New group</string>
 
     <!-- Top search & unified menus -->
-    <string name="curve_search_hint_extended">Search name, notes, or group</string>
+    <string name="curve_search_hint_extended">Search curves</string>
     <string name="curve_search_clear_desc">Clear search</string>
     <string name="curve_create_menu_title">Create &amp; Import</string>
     <string name="curve_create_group_action">New group</string>
@@ -66,7 +66,6 @@
     <string name="curve_add_to_group_count">Groups · %1$d</string>
     <string name="curve_manage_curve_groups_action">Add / Manage groups</string>
     <string name="curve_remove_from_group_action">Remove from group</string>
-    <string name="curve_row_menu_title">Curve actions</string>
 
     <!-- Playlist multi-select sheet -->
     <string name="curve_group_sheet_title">Add to groups</string>
@@ -79,8 +78,9 @@
     <string name="curve_group_sheet_empty_hint">No custom groups yet. Create your first group below.</string>
     <string name="curve_group_sheet_apply_batch">Add to selected groups</string>
     <string name="curve_group_import_select">Groups</string>
+    <string name="curve_group_import_none_summary">Groups: None</string>
     <string name="curve_group_import_selected_summary">Save to: %1$s</string>
-    <string name="curve_group_import_none">None</string>
+    <string name="curve_group_name_separator">, </string>
 
     <!-- Create / Rename / Delete / Manage Groups -->
     <string name="curve_group_create_title">New group</string>

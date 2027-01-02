@@ -101,6 +101,11 @@ internal object CurveGroupDialogs {
         }
     }
 
+    internal fun showWriteFailure(context: Context, error: Throwable) {
+        android.util.Log.w("CurveGroupDialogs", "Custom curve group write failed", error)
+        android.widget.Toast.makeText(context, errorMessage(context, error), android.widget.Toast.LENGTH_SHORT).show()
+    }
+
     /**
      * Playlist multi-select sheet for one curve (instant toggle) or multiple curves / pre-save selection.
      */
@@ -112,6 +117,7 @@ internal object CurveGroupDialogs {
         singleCurveId: String? = null,
         initialSelectedIds: Set<String> = singleCurveId?.let { groupStore.groupIdsForCurve(it) } ?: emptySet(),
         instantCommit: Boolean = singleCurveId != null,
+        allowEmptyConfirm: Boolean = false,
         confirmLabel: String = activity.getString(R.string.curve_group_sheet_apply_batch),
         onChanged: (Set<String>) -> Unit,
     ): AlertDialog {
@@ -251,7 +257,12 @@ internal object CurveGroupDialogs {
                         if (group.id in selectedIds) selectedIds.remove(group.id) else selectedIds.add(group.id)
                         if (instantCommit && singleCurveId != null) {
                             runCatching { groupStore.setGroupsForCurve(singleCurveId, selectedIds.toSet()) }
-                            onChanged(selectedIds.toSet())
+                                .onSuccess { onChanged(selectedIds.toSet()) }
+                                .onFailure { err ->
+                                    selectedIds.clear()
+                                    selectedIds.addAll(groupStore.groupIdsForCurve(singleCurveId))
+                                    showWriteFailure(activity, err)
+                                }
                         }
                         renderRows()
                     }
@@ -300,7 +311,11 @@ internal object CurveGroupDialogs {
             }
 
             footerHint.text = activity.getString(R.string.curve_group_sheet_footer_instant, selectedIds.size)
-            applyBtn?.isEnabled = selectedIds.isNotEmpty() || !instantCommit
+            applyBtn?.apply {
+                val canApply = allowEmptyConfirm || selectedIds.isNotEmpty()
+                isEnabled = canApply
+                alpha = if (canApply) 1f else 0.42f
+            }
         }
 
         if (instantCommit) {
@@ -320,6 +335,7 @@ internal object CurveGroupDialogs {
                 text = confirmLabel
                 style.button(this, primary = true, outline = false)
                 setOnClickListener {
+                    if (!allowEmptyConfirm && selectedIds.isEmpty()) return@setOnClickListener
                     dialog.dismiss()
                     onChanged(selectedIds.toSet())
                 }
@@ -404,8 +420,14 @@ internal object CurveGroupDialogs {
         shell.addView(metaRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.dp(6) })
 
         fun updateCounter(raw: CharSequence?) {
-            val trimmed = raw?.toString()?.trim().orEmpty()
-            val len = trimmed.codePointCount(0, trimmed.length)
+            val normalized = raw?.toString()
+                ?.replace('\n', ' ')
+                ?.replace('\r', ' ')
+                ?.replace('\t', ' ')
+                ?.filterNot { Character.isISOControl(it) }
+                ?.trim()
+                .orEmpty()
+            val len = normalized.codePointCount(0, normalized.length)
             counterView.text = activity.getString(R.string.curve_group_name_counter, len, CurveGroupStore.MAX_NAME_LENGTH)
             counterView.setTextColor(if (len > CurveGroupStore.MAX_NAME_LENGTH) activity.getColor(R.color.mobile_danger) else style.muted)
         }
@@ -479,9 +501,9 @@ internal object CurveGroupDialogs {
                 label = activity.getString(R.string.curve_group_delete_confirm),
                 danger = true,
             ) {
-                if (groupStore.deleteGroup(group.id)) {
-                    onDeleted()
-                }
+                runCatching { groupStore.deleteGroup(group.id) }
+                    .onSuccess { deleted -> if (deleted) onDeleted() }
+                    .onFailure { err -> showWriteFailure(activity, err) }
             },
         )
         if (activity is MainActivity) activity.trackDialog(dialog)
@@ -616,8 +638,9 @@ internal object CurveGroupDialogs {
                         val ids = groups.map { it.id }.toMutableList()
                         val moved = ids.removeAt(idx)
                         ids.add(idx - 1, moved)
-                        groupStore.reorderGroups(ids)
-                        onChanged()
+                        runCatching { groupStore.reorderGroups(ids) }
+                            .onSuccess { onChanged() }
+                            .onFailure { err -> showWriteFailure(activity, err) }
                         render()
                     }.apply { contentDescription = activity.getString(R.string.curve_group_manage_move_up) })
 
@@ -625,8 +648,9 @@ internal object CurveGroupDialogs {
                         val ids = groups.map { it.id }.toMutableList()
                         val moved = ids.removeAt(idx)
                         ids.add(idx + 1, moved)
-                        groupStore.reorderGroups(ids)
-                        onChanged()
+                        runCatching { groupStore.reorderGroups(ids) }
+                            .onSuccess { onChanged() }
+                            .onFailure { err -> showWriteFailure(activity, err) }
                         render()
                     }.apply { contentDescription = activity.getString(R.string.curve_group_manage_move_down) })
 
@@ -838,11 +862,13 @@ internal object CurveGroupDialogs {
         confirmBtn = Button(activity).apply {
             style.button(this, primary = true, outline = false)
             setOnClickListener {
-                if (chosen.isNotEmpty()) {
-                    groupStore.addCurvesToGroup(group.id, chosen)
-                    onAdded()
-                }
-                dialog.dismiss()
+                if (chosen.isEmpty()) return@setOnClickListener
+                runCatching { groupStore.addCurvesToGroup(group.id, chosen) }
+                    .onSuccess {
+                        onAdded()
+                        dialog.dismiss()
+                    }
+                    .onFailure { err -> showWriteFailure(activity, err) }
             }
         }
         updateConfirm()

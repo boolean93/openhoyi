@@ -36,6 +36,25 @@ object CurveOrdering {
     }
 
     /**
+     * Symmetric newest-first recency scores across both custom stores (`custom_curves_v1` and
+     * `curve_sequences_v1`), neither of which persists creation timestamps.
+     * The newest item in each store gets score 0, second-newest gets -1, etc., so a newly created
+     * espresso curve is never permanently buried behind older pour-over sequences; ties fall
+     * through to locale-aware name ordering.
+     */
+    internal fun customRecencyScores(
+        customCurveIds: List<String>,
+        sequenceIds: List<String>,
+    ): Map<String, Int> {
+        val scores = HashMap<String, Int>(customCurveIds.size + sequenceIds.size)
+        val customLast = customCurveIds.lastIndex
+        customCurveIds.forEachIndexed { idx, id -> scores[id] = -(customLast - idx) }
+        val seqLast = sequenceIds.lastIndex
+        sequenceIds.forEachIndexed { idx, id -> scores[id] = -(seqLast - idx) }
+        return scores
+    }
+
+    /**
      * Full library ordering supporting:
      * - [CurveSortMode.MANUAL]: exact order within a custom group (from [manualOrder]).
      * - [CurveSortMode.NAME]: locale-aware alphabetical ordering.
@@ -69,7 +88,7 @@ object CurveOrdering {
         val nameCmp = nameComparator(locale)
         val unbrewedTieBreak = compareByDescending<CurveLibraryItem> { CurveTaxonomy.isUserCustom(it) }
             .thenByDescending { item ->
-                if (CurveTaxonomy.isUserCustom(item)) customInsertionOrder[item.id] ?: -1 else Int.MIN_VALUE
+                if (CurveTaxonomy.isUserCustom(item)) customInsertionOrder[item.id] ?: Int.MIN_VALUE else Int.MIN_VALUE
             }
             .then(nameCmp)
             .thenBy { it.id }
