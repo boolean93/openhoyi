@@ -60,7 +60,7 @@ class AiCurveWriteCoordinatorTest {
         rejects { c.propose(JSONObject(args()).also { it.getJSONObject("curve").put("temperatureC", 999) }.toString(), epoch) }
         rejects { c.propose(args(doc().copy(name = "spoof\u202E")), epoch) }
         rejects { c.propose(args(doc().copy(name = "spoof\u2028field")), epoch) }
-        rejects { c.propose(" ".repeat(8193), epoch) }
+        rejects { c.propose(" ".repeat(AiCurveWriteCoordinator.MAX_ARGUMENT_BYTES + 1), epoch) }
         assertTrue(store.list().isEmpty())
     }
     @Test fun failedDiskWriteConsumesApprovalWithoutChangingStore() {

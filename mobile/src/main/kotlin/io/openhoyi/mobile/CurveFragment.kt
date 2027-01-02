@@ -90,6 +90,8 @@ class CurveFragment : androidx.fragment.app.Fragment() {
     private lateinit var selectionDock: TaskActionDock
     private var detailBackCallback: android.window.OnBackInvokedCallback? = null
     private var lastRenderedFingerprint: TabRenderFingerprint.CurveTab? = null
+    private lateinit var filterMenu: CurveLibraryMenu
+    private var revealForBrowse: ((CurveLibraryItem) -> Unit)? = null
     private val library get() = (application as MobileApplication).curves
 
     private fun leverToolbarLabel(): String {
@@ -289,6 +291,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 .putString("sort", sortMode.name).putBoolean("customOnly", customOnly).apply()
             refreshList()
         }.apply {
+            filterMenu = this
             if (productStyle.studio) {
                 productStyle.apply(this, TaskProductVisualStyle.Type(12, 500, 18))
                 isAllCaps = false
@@ -802,16 +805,24 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 savedInstanceState.getBoolean("detailVisible")) == true
             renderPreview(item, detailRequested || libraryDialogs.hasRestoreFor(item), resetDetailScroll = true)
         }
-        revealSavedCurve = reveal@{ id, useAfterSave ->
-            val item = library.find(id)?.takeIf { it.customDocument != null || it.sequenceDocument != null } ?: return@reveal
-            val (visibleCategory, visibleQuery) = CurveSearch.filtersToReveal(item, category, search.text.toString())
-            category = visibleCategory
+        val revealInList: (CurveLibraryItem) -> Unit = { item ->
+            val revealed = CurveSearch.filtersToReveal(item, category, search.text.toString(), customOnly)
+            category = revealed.category
+            if (customOnly != revealed.customOnly) {
+                customOnly = revealed.customOnly
+                filterMenu.syncState(sortMode, customOnly)
+            }
             updateFilterChips()
-            if (search.text.toString() != visibleQuery) search.setText(visibleQuery) else refreshList()
+            if (search.text.toString() != revealed.query) search.setText(revealed.query) else refreshList()
             show(item)
             val position = visibleItems.indexOf(item)
             if (position >= 0 && position !in curveList.firstVisiblePosition..curveList.lastVisiblePosition)
                 curveList.setSelection(position)
+        }
+        revealForBrowse = revealInList
+        revealSavedCurve = reveal@{ id, useAfterSave ->
+            val item = library.find(id)?.takeIf { it.customDocument != null || it.sequenceDocument != null } ?: return@reveal
+            revealInList(item)
             if (useAfterSave && library.canStart(item)) {
                 host.scheduleUseCurveFromResult(item.id, slot = 7)
             }
@@ -946,7 +957,7 @@ class CurveFragment : androidx.fragment.app.Fragment() {
                 .setPositiveButton(android.R.string.ok, null).let(::showTransient)
             return
         }
-        show(item) // Preview only: no selection preferences, editor or machine action.
+        revealForBrowse?.invoke(item) ?: show(item) // Preview only: no selection preferences, editor or machine action.
     }
 
     private fun show(item: CurveLibraryItem) {

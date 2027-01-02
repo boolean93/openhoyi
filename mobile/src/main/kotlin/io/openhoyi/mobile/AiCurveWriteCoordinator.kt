@@ -63,7 +63,7 @@ internal class AiCurveWriteCoordinator(
             AiCurveCard.recommendation(item)
         } else null
         val id = target ?: CustomCurveDocument.newId()
-        val after = CustomCurveDocument.decode(JSONObject(curve.toString()).put("id", id).toString())
+        val after = decodeProposalDocument(curve, id)
         require(after.isEditable)
         if (operation == "replace" && before != null && before.isAdvancedMode && !after.isAdvancedMode) {
             throw IllegalArgumentException(
@@ -101,7 +101,120 @@ internal class AiCurveWriteCoordinator(
         store.saveAiConfirmed(after, proposal.before, proposal.revision) { proposal.before == null || permitted(after.id) }
         return after
     }
-    companion object { const val MAX_ARGUMENT_BYTES = 8192 }
+    companion object {
+        const val MAX_ARGUMENT_BYTES = 16 * 1024
+        private val SCHEMA4_REQUIRED_KEYS = setOf("schema", "kind", "name", "temperatureC", "advancedProfile")
+        private val SCHEMA4_ALLOWED_KEYS = SCHEMA4_REQUIRED_KEYS + setOf(
+            "category", "targetHundredthsGram", "controlMode", "stages", "totalWaterLimitMl",
+        )
+        private val ADVANCED_PROFILE_ALLOWED_KEYS = setOf("stages", "compensationHundredthsGram")
+        private val ADVANCED_STAGE_REQUIRED_KEYS = setOf("action", "targetTenths", "exitType", "exitValue")
+        private val ADVANCED_STAGE_ALLOWED_KEYS = ADVANCED_STAGE_REQUIRED_KEYS + setOf(
+            "name", "secondaryExitType", "secondaryExitValue", "safetyTimeoutSeconds", "safetyWaterMl",
+        )
+
+        /**
+         * Decodes a proposal `curve` payload (without `id`). For schema 4 advanced curves, allows
+         * callers to omit redundant legacy compatibility fields (`stages`, `controlMode`,
+         * `targetHundredthsGram`, `totalWaterLimitMl`), optional `compensationHundredthsGram`
+         * (default 0), and optional stage `name` (default ""), deriving canonical values directly
+         * from `advancedProfile` while still enforcing strict key whitelists and domain validation.
+         */
+        internal fun decodeProposalDocument(curve: JSONObject, id: String): CustomCurveDocument {
+            val schema = CurveDocumentJson.number(curve, "schema")
+            if (schema != 4) {
+                return CustomCurveDocument.decode(JSONObject(curve.toString()).put("id", id).toString())
+            }
+            val keys = curve.keys().asSequence().toSet()
+            require(keys.containsAll(SCHEMA4_REQUIRED_KEYS) && keys.all { it in SCHEMA4_ALLOWED_KEYS }) {
+                "Unexpected schema 4 curve keys"
+            }
+            require(CurveDocumentJson.string(curve, "kind") == "openhoyi.local-curve") { "Unsupported curve kind" }
+            val name = CurveDocumentJson.string(curve, "name")
+            val temperatureC = CurveDocumentJson.number(curve, "temperatureC")
+            val category = if (curve.has("category") && !curve.isNull("category")) {
+                CurveDocumentJson.string(curve, "category")
+            } else null
+            if (curve.has("controlMode") && !curve.isNull("controlMode")) {
+                val cm = CurveDocumentJson.string(curve, "controlMode")
+                require(cm == "pressure" || cm == "flow") { "Unsupported schema 4 controlMode: $cm" }
+            }
+            if (curve.has("targetHundredthsGram") && !curve.isNull("targetHundredthsGram")) {
+                CurveDocumentJson.number(curve, "targetHundredthsGram")
+            }
+            if (curve.has("totalWaterLimitMl") && !curve.isNull("totalWaterLimitMl")) {
+                CurveDocumentJson.number(curve, "totalWaterLimitMl")
+            }
+            if (curve.has("stages") && !curve.isNull("stages")) {
+                val legacyArr = curve.getJSONArray("stages")
+                require(legacyArr.length() in 1..4) { "Legacy summary stages must have 1..4 items" }
+            }
+            val rawProfile = curve.get("advancedProfile")
+            require(rawProfile is JSONObject) { "advancedProfile must be an object" }
+            val profileKeys = rawProfile.keys().asSequence().toSet()
+            require("stages" in profileKeys && profileKeys.all { it in ADVANCED_PROFILE_ALLOWED_KEYS }) {
+                "Unexpected advancedProfile keys"
+            }
+            val normalizedProfile = JSONObject()
+                .put(
+                    "compensationHundredthsGram",
+                    if (rawProfile.has("compensationHundredthsGram") && !rawProfile.isNull("compensationHundredthsGram")) {
+                        CurveDocumentJson.number(rawProfile, "compensationHundredthsGram")
+                    } else 0,
+                )
+            val rawStages = rawProfile.get("stages")
+            require(rawStages is org.json.JSONArray && rawStages.length() in 1..AdvancedCurveProfile.MAX_STAGES) {
+                "Advanced stage count out of range (1..${AdvancedCurveProfile.MAX_STAGES})"
+            }
+            val normalizedStages = org.json.JSONArray()
+            for (i in 0 until rawStages.length()) {
+                val st = rawStages.get(i)
+                require(st is JSONObject) { "Stage ${i + 1} must be an object" }
+                val stKeys = st.keys().asSequence().toSet()
+                require(stKeys.containsAll(ADVANCED_STAGE_REQUIRED_KEYS) && stKeys.all { it in ADVANCED_STAGE_ALLOWED_KEYS }) {
+                    "Unexpected keys in advanced stage ${i + 1}"
+                }
+                val item = JSONObject()
+                    .put(
+                        "name",
+                        if (st.has("name") && !st.isNull("name")) CurveDocumentJson.string(st, "name") else "",
+                    )
+                    .put("action", CurveDocumentJson.string(st, "action"))
+                    .put("targetTenths", CurveDocumentJson.number(st, "targetTenths"))
+                    .put("exitType", CurveDocumentJson.string(st, "exitType"))
+                    .put("exitValue", CurveDocumentJson.number(st, "exitValue"))
+                if (st.has("secondaryExitType") && !st.isNull("secondaryExitType")) {
+                    item.put("secondaryExitType", CurveDocumentJson.string(st, "secondaryExitType"))
+                }
+                if (st.has("secondaryExitValue") && !st.isNull("secondaryExitValue")) {
+                    item.put("secondaryExitValue", CurveDocumentJson.number(st, "secondaryExitValue"))
+                }
+                if (st.has("safetyTimeoutSeconds") && !st.isNull("safetyTimeoutSeconds")) {
+                    item.put("safetyTimeoutSeconds", CurveDocumentJson.number(st, "safetyTimeoutSeconds"))
+                }
+                if (st.has("safetyWaterMl") && !st.isNull("safetyWaterMl")) {
+                    item.put("safetyWaterMl", CurveDocumentJson.number(st, "safetyWaterMl"))
+                }
+                normalizedStages.put(item)
+            }
+            normalizedProfile.put("stages", normalizedStages)
+            val advanced = AdvancedCurveProfile.fromJson(normalizedProfile)
+            return CustomCurveDocument(
+                id = id,
+                name = name,
+                temperatureC = temperatureC,
+                targetHundredthsGram = advanced.finalTargetWeightHundredthsGram,
+                controlMode = if (advanced.hasFlow && !advanced.hasPressure) {
+                    CustomCurveDocument.ControlMode.FLOW
+                } else CustomCurveDocument.ControlMode.PRESSURE,
+                stages = advanced.legacySummaryStages(),
+                totalWaterLimitMl = advanced.totalSafetyWaterBudgetMl,
+                configuration = null,
+                category = category,
+                advancedProfile = advanced,
+            ).also { it.validate() }
+        }
+    }
 }
 
 /** Complete native before/after recipe, including inactive slots; no model-authored summary. */
@@ -117,7 +230,7 @@ internal object AiCurveWritePresentation {
             val finalTarget = advanced.finalTargetWeightHundredthsGram
             row("Weight target (0 = off)", "目标重量（0 = 关闭）", "${CurveDraftNumber.format(finalTarget, 2)} g")
             row("Weight compensation", "重量补偿", "${CurveDraftNumber.format(advanced.compensationHundredthsGram, 2)} g")
-            row("Safety water budget", "安全总水量上限", "${advanced.totalSafetyWaterBudgetMl} ml")
+            row("Safety water budget", "安全总水量上限", "${advanced.totalSafetyWaterBudgetMl} mL")
             row("Stages", "阶段数", advanced.stages.size)
             advanced.stages.forEachIndexed { index, stage ->
                 val summary = formatAdvancedStage(stage, english)
@@ -154,7 +267,7 @@ internal object AiCurveWritePresentation {
             AdvancedCurveProfile.StageAction.PRESSURE_FOLLOW ->
                 "${if (english) "Follow pressure" else "跟随压"} ${CurveDraftNumber.format(stage.targetTenths, 1)} bar"
             AdvancedCurveProfile.StageAction.FLOW ->
-                "${if (english) "Flow" else "控流"} ${CurveDraftNumber.format(stage.targetTenths, 1)} ml/s"
+                "${if (english) "Flow" else "控流"} ${CurveDraftNumber.format(stage.targetTenths, 1)} mL/s"
             AdvancedCurveProfile.StageAction.BLOOM ->
                 if (english) "Bloom (pump off)" else "闷蒸（停泵）"
         }
@@ -164,15 +277,15 @@ internal object AiCurveWritePresentation {
             AdvancedCurveProfile.ExitConditionType.TIME ->
                 "$value s"
             AdvancedCurveProfile.ExitConditionType.WATER ->
-                "${CurveDraftNumber.format(value, 1)} ml"
+                "${CurveDraftNumber.format(value, 1)} mL"
             AdvancedCurveProfile.ExitConditionType.PRESSURE_OVER ->
                 "${if (english) "pressure" else "压力"} ≥ ${CurveDraftNumber.format(value, 1)} bar"
             AdvancedCurveProfile.ExitConditionType.PRESSURE_UNDER ->
                 "${if (english) "pressure" else "压力"} ≤ ${CurveDraftNumber.format(value, 1)} bar"
             AdvancedCurveProfile.ExitConditionType.FLOW_OVER ->
-                "${if (english) "flow" else "流速"} ≥ ${CurveDraftNumber.format(value, 1)} ml/s"
+                "${if (english) "flow" else "流速"} ≥ ${CurveDraftNumber.format(value, 1)} mL/s"
             AdvancedCurveProfile.ExitConditionType.FLOW_UNDER ->
-                "${if (english) "flow" else "流速"} ≤ ${CurveDraftNumber.format(value, 1)} ml/s"
+                "${if (english) "flow" else "流速"} ≤ ${CurveDraftNumber.format(value, 1)} mL/s"
         }
         val exitText = buildString {
             append(formatCond(stage.exitType, stage.exitValue))
@@ -183,7 +296,7 @@ internal object AiCurveWritePresentation {
         }
         val guards = buildList {
             stage.safetyTimeoutSeconds?.let { add(if (english) "max ${it}s" else "超时 ${it}s") }
-            stage.safetyWaterMl?.let { add(if (english) "max ${it}ml" else "限水 ${it}ml") }
+            stage.safetyWaterMl?.let { add(if (english) "max ${it}mL" else "限水 ${it}mL") }
         }
         val guardSuffix = if (guards.isEmpty()) "" else " [${guards.joinToString(", ")}]"
         return "$actionText · $exitText$guardSuffix"

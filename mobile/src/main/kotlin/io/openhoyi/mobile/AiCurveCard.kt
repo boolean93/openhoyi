@@ -38,7 +38,7 @@ internal class AiCurveCard private constructor(
 
     companion object {
         const val MAX_CARDS_PER_TURN = 10
-        const val MAX_ENCODED_BYTES = 32 * 1024
+        const val MAX_ENCODED_BYTES = 64 * 1024
         fun recommendation(item: CurveLibraryItem): AiCurveCard {
             val custom = item.customDocument
             require((custom != null) xor (item.factoryCurve != null))

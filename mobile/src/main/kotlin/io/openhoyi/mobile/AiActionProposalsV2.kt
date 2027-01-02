@@ -397,7 +397,7 @@ internal object AiActionCardV2 {
         val afterCategory = optString(p, "afterCategory", 40)?.also { require(it in CustomCurveDocument.ALLOWED_CATEGORIES) }
         val beforeName = reqString(b, "beforeName", 100)
         val beforeCategory = optString(b, "beforeCategory", 40)
-        val expectedDoc = reqString(b, "expectedDocument", 16384)
+        val expectedDoc = reqString(b, "expectedDocument", 32768)
         require(CustomCurveDocument.decode(expectedDoc).id == curveId)
         require(beforeName != afterName || beforeCategory != afterCategory)
         return CurveMetaProposal(curveId, beforeName, afterName, beforeCategory, afterCategory, expectedDoc)
