@@ -257,6 +257,7 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
     val plot = StandaloneHistoryPlot(this, visual, phoneLandscape = phoneLandscape)
     val viewport = StandaloneHistoryViewport(this, plot)
     body.addView(viewport, LinearLayout.LayoutParams(-1, 0, 1f))
+    val actionsGroup: HistoryShotActionGroup
     if (phoneLandscape) {
         val backButton = android.widget.ImageButton(this).apply {
             contentDescription = getString(R.string.ui_back)
@@ -300,8 +301,8 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
             addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = style.dp(4) })
             protectPhotoSection(style)
         }
-        val actions = historyShotActions(style, entry.id, reviewFields, compactLandscape = true)
-        val top = PhoneLandscapeDetailTopBar(this, style, leading, actions)
+        actionsGroup = historyShotActions(style, entry.id, reviewFields, compactLandscape = true)
+        val top = PhoneLandscapeDetailTopBar(this, style, leading, actionsGroup)
         style.add(plot, top)
     } else {
         val identity = HistoryVisualFlow(this, style.dp(16), style.dp(8)).apply { tag = "product/history/identity-meta" }
@@ -324,7 +325,8 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
         curveName.protectPhotoSection(style, group = identity)
         started.protectPhotoSection(style, group = identity)
         top.addView(identity)
-        top.addView(historyShotActions(style, entry.id, reviewFields))
+        actionsGroup = historyShotActions(style, entry.id, reviewFields)
+        top.addView(actionsGroup)
         style.add(plot, top)
     }
     if (entry.status == ShotHistory.Status.UNKNOWN) style.add(plot, style.text(getString(R.string.history_unknown_warning),
@@ -461,6 +463,14 @@ private fun ThemedActivity.renderProductHistoryDetail(body: LinearLayout, shotId
                     else if (discloseSamples) getString(R.string.history_samples_partial, it.size.toString()) else ""
                 chartStatus.visibility = if (discloseSamples) android.view.View.VISIBLE else android.view.View.GONE
                 (chartStatus.layoutParams as LinearLayout.LayoutParams).topMargin = if (discloseSamples) style.dp(4) else 0
+                HistoryShotCurveBridge.bindHistoryAction(
+                    activity = this,
+                    entry = recovered,
+                    notes = permanent?.notes,
+                    points = it,
+                    persistedMarkers = persistedMarkers,
+                    compactLabel = isPhone,
+                ) { spec -> actionsGroup.setCurveAction(spec) }
             }.onFailure { chartStatus.text = getString(R.string.history_samples_failed) }
         }
     }, "history-detail-reader").start()
@@ -779,6 +789,7 @@ private fun ThemedActivity.styleCompactPhoneHistoryAction(
                 baseTextMarginDp = baseTextMarginDp,
                 leadingIconDp = iconSizeDp.toFloat(),
             )
+            OpticalTextCentering.refineExistingPillPadding(button)
         } else {
             button.setPadding(style.dp(10), verticalInset, style.dp(10), verticalInset)
         }
@@ -803,7 +814,7 @@ private fun ThemedActivity.historyShotActions(
 ): HistoryShotActionGroup {
     val compactPhone = TaskLayoutPolicy.isPhone(resources.configuration.smallestScreenWidthDp)
     return HistoryShotActionGroup(this, style, compactPhone).apply {
-        fun addAction(button: Button, iconKind: String, primary: Boolean = false) {
+        fun styleAndPrepare(button: Button, iconKind: String, primary: Boolean = false, outlinedStudio: Boolean = false) {
             if (compactPhone) {
                 styleCompactPhoneHistoryAction(button, style, iconKind, primary, compactLandscape = compactLandscape)
             } else {
@@ -817,19 +828,44 @@ private fun ThemedActivity.historyShotActions(
                         capsule(color, outlined),
                         capsule(android.graphics.Color.WHITE, false),
                     )
-                    button.background = android.graphics.drawable.StateListDrawable().apply {
+                    fun buildBg(photo: Boolean) = android.graphics.drawable.StateListDrawable().apply {
+                        val resolvedFill = if (!primary && photo) wallpaperTint(fill, 220) else fill
                         addState(intArrayOf(-android.R.attr.state_enabled), capsule(style.disabled, false))
                         addState(intArrayOf(android.R.attr.state_focused), ripple(if (primary) style.primary else style.selected, true))
-                        addState(intArrayOf(), ripple(fill, false))
+                        addState(intArrayOf(), ripple(resolvedFill, outlinedStudio))
                     }
-                    HomeVisualIcon.buttonIcon(button, iconKind, iconSizeDp = 20, gapDp = 8)
-                    StudioCapsuleGeometry.applyTo(button, heightDp = 48f, verticalPaddingDp = 8, baseTextMarginDp = 16f, leadingIconDp = 20f)
+                    fun applyTabletPadding() {
+                        StudioCapsuleGeometry.applyTo(button, heightDp = 48f, verticalPaddingDp = 8, baseTextMarginDp = 16f, leadingIconDp = 20f)
+                        if (outlinedStudio) OpticalTextCentering.refineExistingPillPadding(button)
+                    }
+                    button.background = buildBg(false)
+                    HomeVisualIcon.buttonIcon(button, iconKind, iconSizeDp = 20, gapDp = 8, strokeDp = if (outlinedStudio) 1.5f else 1f)
+                    applyTabletPadding()
                     button.keepOwnBackdropTreatment()
+                    if (outlinedStudio) {
+                        button.observeActiveWallpaper((application as MobileApplication).pageBackgrounds) { photo ->
+                            button.background = buildBg(photo)
+                            applyTabletPadding()
+                        }
+                    }
                 } else {
                     button.protectRoundedBackdropContent(style.surface, style.dp(12))
                 }
             }
+        }
+        fun addAction(button: Button, iconKind: String, primary: Boolean = false) {
+            styleAndPrepare(button, iconKind, primary = primary, outlinedStudio = false)
             addView(button, android.view.ViewGroup.LayoutParams(-2, -2))
+        }
+        curveActionFactory = { labelRes, descRes, onClick ->
+            style.button(Button(context), outline = true).apply {
+                tag = "product/history/curve-action"
+                setText(labelRes)
+                contentDescription = context.getString(descRes)
+                HomeVisualIcon.buttonIcon(this, "curve", strokeDp = 1.5f)
+                styleAndPrepare(this, "curve", primary = false, outlinedStudio = true)
+                setOnClickListener { onClick() }
+            }
         }
         addAction(historyAiReviewButton(style, shotId), "spark", primary = true)
         addAction(style.button(Button(context), outline = true).apply {
@@ -994,7 +1030,8 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
             background = style.shape(visual.warningSurface)
             keepOwnBackdropTreatment()
         } else null
-    val header = EmbeddedHistoryHeader(this, title, identity, historyShotActions(style, entry.id, reviewFields),
+    val actionsGroup = historyShotActions(style, entry.id, reviewFields)
+    val header = EmbeddedHistoryHeader(this, title, identity, actionsGroup,
         more, meta, warning, style, compactPhoneLandscape = phoneLandscape)
     style.add(preview.content, header)
     val metrics = preview.metrics
@@ -1101,6 +1138,14 @@ private fun ThemedActivity.renderEmbeddedHistoryPreview(body: LinearLayout, entr
                 sampledWater.contentDescription = getString(R.string.m5_last_sample_water) + ": " + sampledWater.contentDescription
                 chartStatus.text = if (it.isEmpty()) getString(R.string.history_no_samples) else
                     getString(if (entry.status == ShotHistory.Status.ENDED) R.string.history_samples_complete else R.string.history_samples_partial, it.size.toString())
+                HistoryShotCurveBridge.bindHistoryAction(
+                    activity = this,
+                    entry = recovered,
+                    notes = permanent?.notes,
+                    points = it,
+                    persistedMarkers = persistedMarkers,
+                    compactLabel = compactPhone,
+                ) { spec -> actionsGroup.setCurveAction(spec) }
             }.onFailure {
                 chartStatus.text = getString(R.string.history_samples_failed)
                 onReadFailure()
@@ -1607,16 +1652,25 @@ private class HistoryShotActionGroup(
     // so 0dp row gap already yields a 10dp visual separation between pill rows.
     private val verticalGap = if (compactPhone) 0 else style.dp(8)
     private var resolvedLayout = HistoryActionLayout(HistoryActionLayoutMode.SINGLE_ROW, 0, 0, emptyList())
+    var curveActionFactory: ((labelRes: Int, descRes: Int, onClick: () -> Unit) -> Button)? = null
 
     init {
         tag = "product/history/shot-actions-row"
+    }
+
+    fun setCurveAction(spec: Triple<Int, Int, () -> Unit>?) {
+        findViewWithTag<View>("product/history/curve-action")?.let { removeView(it) }
+        val (labelRes, descRes, onClick) = spec ?: return
+        val button = curveActionFactory?.invoke(labelRes, descRes, onClick) ?: return
+        val insertIndex = 1.coerceAtMost(childCount)
+        addView(button, insertIndex, LayoutParams(-2, -2))
     }
 
     override fun generateDefaultLayoutParams() = LayoutParams(-2, -2)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-        val buttons = List(childCount, ::getChildAt)
+        val buttons = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
         val widths = buttons.map { button ->
             button.measure(free, free)
             button.measuredWidth
@@ -1659,8 +1713,9 @@ private class HistoryShotActionGroup(
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
-        for (index in 0 until childCount) {
-            val child = getChildAt(index)
+        val buttons = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
+        for (index in buttons.indices) {
+            val child = buttons[index]
             val item = resolvedLayout.items.getOrNull(index) ?: continue
             val left = if (rtl) width - item.left - item.width else item.left
             child.layout(left, item.top, left + item.width, item.top + item.height)
