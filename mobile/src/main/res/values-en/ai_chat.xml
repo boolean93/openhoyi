@@ -49,7 +49,6 @@
     <string name="ai_tool_limit">The tool or request budget for this reply was exhausted. No automatic retry was sent. Narrow the question.</string>
     <string name="ai_request_limit">The current request data exceeded the local 16 MiB transfer safety limit. No further request or automatic retry was sent.</string>
     <string name="ai_storage_limit">The local session storage budget is full or the summary could not be saved. History and draft are retained; this send did not continue.</string>
-    <string name="ai_compact_failed">Context summarization did not complete. Original history and draft are retained. The answer was not requested and no automatic retry was sent. The summary request may still incur charges.</string>
     <string name="ai_compacted">The first %1$d turns were summarized for the model; the full visible chat remains. Summaries may omit details; restate important requirements.</string>
     <string name="ai_attachment_add">Add attachment</string>
     <string name="ai_attachment_camera">Take photo</string>
