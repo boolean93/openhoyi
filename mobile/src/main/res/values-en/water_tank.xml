@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="water_tank_label">Tank</string>
+    <string name="water_tank_section_title">Water Tank Prediction</string>
+    <string name="water_tank_detail_title">Water Tank Level</string>
+    <string name="water_tank_capacity_settings_action">Capacity</string>
+
+    <string name="water_tank_action_refill">Refill</string>
+    <string name="water_tank_action_filled">Filled</string>
+    <string name="water_tank_action_refill_prompt">Filled?</string>
+    <string name="water_tank_action_undo">Filled · Undo</string>
+    <string name="water_tank_action_calibrate">Calibrate</string>
+    <string name="water_tank_action_full_reset">Refilled · Reset to %1$s</string>
+
+    <string name="water_tank_state_uncalibrated">Fill to calibrate</string>
+    <string name="water_tank_state_uncalibrated_short">Uncalibrated</string>
+    <string name="water_tank_state_approx">~%1$s</string>
+    <string name="water_tank_state_approx_percent">~%1$s · %2$d%%</string>
+    <string name="water_tank_state_low">Low · ~%1$s</string>
+    <string name="water_tank_state_low_narrow">Low · %1$s</string>
+    <string name="water_tank_state_tail_water">Reserve · Refill</string>
+    <string name="water_tank_state_empty">Refill needed</string>
+    <string name="water_tank_state_offline_suffix">%1$s · Offline</string>
+
+    <string name="water_tank_meta_dispensed">Used this tank</string>
+    <string name="water_tank_meta_last_refill">Last refilled</string>
+    <string name="water_tank_meta_never">Not recorded</string>
+
+    <string name="water_tank_drift_hint">%1$d offline shots detected; level may read high and can be calibrated here</string>
+    <string name="water_tank_quick_calibrate_title">Visual calibration</string>
+    <string name="water_tank_preset_full">Full</string>
+    <string name="water_tank_preset_three_quarters">3/4</string>
+    <string name="water_tank_preset_half">Half</string>
+    <string name="water_tank_preset_quarter">1/4</string>
+    <string name="water_tank_disclaimer">Tracks profiles, left/right levers, and flushes. Steam and hot water are not metered.</string>
+
+    <string name="water_tank_settings_enable">Enable water tank prediction</string>
+    <string name="water_tank_settings_plumbed_paused">Plumbed water supply active; water tank prediction paused</string>
+    <string name="water_tank_settings_current_label">Estimated remaining</string>
+    <string name="water_tank_settings_capacity_label">Tank capacity</string>
+    <string name="water_tank_settings_capacity_custom">Custom</string>
+    <string name="water_tank_settings_capacity_decrease">Decrease tank capacity</string>
+    <string name="water_tank_settings_capacity_increase">Increase tank capacity</string>
+    <string name="water_tank_settings_filter_hint">Filter detected; adjust usable volume if needed (e.g. 1600 mL)</string>
+    <string name="water_tank_settings_threshold_label">Low-water alert</string>
+    <string name="water_tank_settings_threshold_off">Off</string>
+    <string name="water_tank_settings_threshold_volume">~%1$s</string>
+
+    <string name="device_hub_coffee_param_water_tank">Tank level</string>
+    <string name="water_tank_cd_open_detail">Open water tank level details and calibration</string>
+</resources>

@@ -87,6 +87,11 @@ class HomeFragment : androidx.fragment.app.Fragment() {
     private lateinit var leverButton: Button
     private lateinit var machineModes: MachineModeControls
     private lateinit var boilerRow: MachineHomeView
+    private lateinit var waterTankBar: WaterTankHomeBar
+    private var studioBentoFooter: HomeStudioBentoFooter? = null
+    private var waterTankDetailDialog: WaterTankDetailDialog? = null
+    private var unsubscribeWaterTank: (() -> Unit)? = null
+    private val refreshUndoExpiry = Runnable { if (visible) render() }
     private var dialogMachineModes: MachineModeControls? = null
     private lateinit var sleepStatus: TextView
     private lateinit var sleepButton: Button
@@ -147,6 +152,7 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         boilerDials.clear()
         boilerExceptions.clear()
         boilerTargetControls.clear()
+        studioBentoFooter = null
         feedbackUi = BrewFeedbackDialog(host, savedInstanceState)
         val root = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
@@ -531,37 +537,49 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             compactLandscapeStop = emergencyStop.takeIf { compactLandscape },
             phoneLandscapeHome = phoneLandscapeHome,
             quickRow = quickRow)
+        waterTankBar = WaterTankHomeBar(
+            context = host,
+            style = productStyle,
+            compactLandscape = compactLandscape || shortHome,
+            portrait = phoneHome,
+            onOpenDetail = ::openWaterTankDetail,
+            onRefill = ::refillWaterTankFromHome,
+            onUndo = ::undoWaterTankRefillFromHome,
+        )
         if (!phoneHome) {
-            val modeGroup = productStyle.row("product/home/compact-mode-group").apply {
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                if (productStyle.studio) {
-                    if (shortHome) {
-                        setPadding(dp(12), dp(3), dp(10), dp(3))
-                        background = productStyle.shape(productStyle.surface, outline = true, radius = 12)
-                    } else {
-                        setPadding(dp(16), dp(8), dp(14), dp(8))
-                        background = productStyle.shape(productStyle.surface, outline = true, radius = 14)
-                    }
-                    keepOwnBackdropTreatment()
-                    addView(productStyle.text(getString(R.string.machine_mode_title),
-                        if (shortHome) TaskProductVisualStyle.Type(12, 400, 16) else TaskProductVisualStyle.auxiliary, secondary = true),
-                        LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(if (shortHome) 8 else 12) })
-                    addView(machineModes, LinearLayout.LayoutParams(-2, -2))
-                } else {
+            if (productStyle.studio) {
+                val bento = HomeStudioBentoFooter(
+                    context = host,
+                    style = productStyle,
+                    compactLandscape = compactLandscape || shortHome,
+                    waterTankCard = waterTankBar,
+                    machineModes = machineModes,
+                )
+                studioBentoFooter = bento
+                boilerRow.setStudioControlFooter(bento)
+            } else {
+                val modeGroup = productStyle.row("product/home/compact-mode-group").apply {
+                    gravity = android.view.Gravity.CENTER_VERTICAL
                     addView(productStyle.text(getString(R.string.machine_mode_title), TaskProductVisualStyle.auxiliary).apply {
                         protectRoundedBackdropContent(productStyle.surface, dp(8), horizontalOutset = dp(4), omitForPhoto = true)
                     }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
                     addView(machineModes, LinearLayout.LayoutParams(-2, -2))
                 }
-            }
-            if (productStyle.studio) {
-                boilerRow.setStudioControlFooter(modeGroup)
-            } else {
+                content.addView(waterTankBar, content.indexOfChild(quickRow), LinearLayout.LayoutParams(-1, -2).apply {
+                    topMargin = dp(6)
+                    bottomMargin = dp(6)
+                })
                 content.addView(modeGroup, content.indexOfChild(quickRow), LinearLayout.LayoutParams(-2, -2).apply {
                     gravity = android.view.Gravity.END
                     marginStart = -shortcutOutset; marginEnd = -shortcutOutset
                 })
             }
+        } else {
+            val boilerIdx = content.indexOfChild(boilerRow)
+            content.addView(waterTankBar, boilerIdx + 1, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(4)
+            })
         }
         directPresets = HomePresetGrid(host, productStyle, phoneHome, shortHome,
             columnInsetPx = 2 * (dp(22) - pageSide), onSlotClick = { slot ->
@@ -827,6 +845,57 @@ class HomeFragment : androidx.fragment.app.Fragment() {
     private fun showDevicePanel() {
         host.openSettingsSection("devices")
     }
+    private fun resolveWaterTankAddress(owner: MobileService? = service): String? {
+        val store = (application as MobileApplication).waterTankStore
+        return owner?.waterTankAddress
+            ?: store.lastActiveMachineAddress()
+            ?: getSharedPreferences("devices", MODE_PRIVATE).getString("coffee", null)
+                ?.let(WaterTankMeter::normalizeAddressOrNull)
+    }
+    private fun resolveWaterTankDisplayState(owner: MobileService? = service, nowMs: Long = SystemClock.elapsedRealtime()): WaterTankDisplayState? {
+        owner?.waterTankDisplayState(nowMs)?.let { return it }
+        val store = (application as MobileApplication).waterTankStore
+        val addr = resolveWaterTankAddress(owner) ?: return null
+        val rec = store.recordFor(addr)
+        return WaterTankPolicy.projectDisplay(
+            record = rec,
+            connected = false,
+            liveSettings = null,
+            activeC11 = false,
+            activeC16 = false,
+            undo = store.activeUndoFor(addr),
+            nowElapsedMs = nowMs,
+        )
+    }
+    private fun refillWaterTankFromHome() {
+        val addr = resolveWaterTankAddress() ?: return
+        val store = (application as MobileApplication).waterTankStore
+        store.markRefilled(addr, armUndo = true)
+        handler.removeCallbacks(refreshUndoExpiry)
+        handler.postDelayed(refreshUndoExpiry, WaterTankPolicy.UNDO_WINDOW_MS + 50L)
+        render()
+    }
+    private fun undoWaterTankRefillFromHome() {
+        val addr = resolveWaterTankAddress() ?: return
+        val store = (application as MobileApplication).waterTankStore
+        if (store.undoRefill(addr)) {
+            handler.removeCallbacks(refreshUndoExpiry)
+            render()
+        }
+    }
+    private fun openWaterTankDetail() {
+        if (waterTankDetailDialog?.dialog?.isShowing == true) return
+        val addr = resolveWaterTankAddress() ?: return
+        val store = (application as MobileApplication).waterTankStore
+        waterTankDetailDialog = WaterTankDetailDialog(
+            activity = host,
+            address = addr,
+            store = store,
+            liveStateProvider = { resolveWaterTankDisplayState() },
+            onOpenCapacitySettings = { host.openSettingsSection("machine") },
+            onDismissed = { waterTankDetailDialog = null; render() },
+        )
+    }
     override fun onResume() {
         super.onResume()
         feedbackUi.start()
@@ -836,12 +905,18 @@ class HomeFragment : androidx.fragment.app.Fragment() {
         presetVisualsDirty = true
         lastCurveDirty = true
         visible = true
+        unsubscribeWaterTank?.invoke()
+        unsubscribeWaterTank = (application as MobileApplication).waterTankStore.observe {
+            handler.post { if (visible) render() }
+        }
         host.observeService(serviceObserver)
         handler.post(refresh)
     }
     override fun onPause() {
         feedbackUi.leave(host.isChangingConfigurations)
-        visible = false; handler.removeCallbacks(refresh)
+        visible = false; handler.removeCallbacks(refresh); handler.removeCallbacks(refreshUndoExpiry)
+        unsubscribeWaterTank?.invoke(); unsubscribeWaterTank = null
+        waterTankDetailDialog?.dialog?.dismiss(); waterTankDetailDialog = null
         boilerDisplay.clear()
         boilerDials.forEach(BoilerTemperatureDial::suspendMotion)
         transientDialogs.forEach { it.dismiss() }; transientDialogs.clear()
@@ -1188,6 +1263,8 @@ class HomeFragment : androidx.fragment.app.Fragment() {
             s.coffeeState == DeviceState.READY && owner?.machineSettingsFresh == true && freshAwakeIdle
         machineModes.render(owner)
         dialogMachineModes?.render(owner)
+        val tankDisplay = resolveWaterTankDisplayState(owner, now)
+        studioBentoFooter?.renderWaterTank(tankDisplay) ?: waterTankBar.render(tankDisplay)
         boilerRow.setMachineRunMode(NavHomeWordmark.isStudioRunMode(s.settings))
         val leverFeedback = owner?.takeIf { it.pendingSetting is MachineSettingChange.LeverMode }
             ?.let { SettingsOperationFeedback.lever(it.settingWriteState) }

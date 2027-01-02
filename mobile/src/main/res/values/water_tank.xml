@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="water_tank_label">水箱</string>
+    <string name="water_tank_section_title">水箱水位预测</string>
+    <string name="water_tank_detail_title">水箱水位</string>
+    <string name="water_tank_capacity_settings_action">容量设置</string>
+
+    <string name="water_tank_action_refill">加满</string>
+    <string name="water_tank_action_filled">已加满</string>
+    <string name="water_tank_action_refill_prompt">已加满？</string>
+    <string name="water_tank_action_undo">已加满 · 撤销</string>
+    <string name="water_tank_action_calibrate">校准</string>
+    <string name="water_tank_action_full_reset">已加满水 · 重置为 %1$s</string>
+
+    <string name="water_tank_state_uncalibrated">加满后校准</string>
+    <string name="water_tank_state_uncalibrated_short">待校准</string>
+    <string name="water_tank_state_approx">约 %1$s</string>
+    <string name="water_tank_state_approx_percent">约 %1$s · %2$d%%</string>
+    <string name="water_tank_state_low">偏低 · 约 %1$s</string>
+    <string name="water_tank_state_low_narrow">偏低 · %1$s</string>
+    <string name="water_tank_state_tail_water">尾水 · 需加水</string>
+    <string name="water_tank_state_empty">需加水</string>
+    <string name="water_tank_state_offline_suffix">%1$s · 离线</string>
+
+    <string name="water_tank_meta_dispensed">本箱已用</string>
+    <string name="water_tank_meta_last_refill">上次加满</string>
+    <string name="water_tank_meta_never">未记录</string>
+
+    <string name="water_tank_drift_hint">离线期间新增 %1$d 杯萃取，余量可能偏高，可在此校准</string>
+    <string name="water_tank_quick_calibrate_title">目测校准</string>
+    <string name="water_tank_preset_full">满水</string>
+    <string name="water_tank_preset_three_quarters">3/4</string>
+    <string name="water_tank_preset_half">半箱</string>
+    <string name="water_tank_preset_quarter">1/4</string>
+    <string name="water_tank_disclaimer">自动统计曲线、左/右拨杆及冲洗出水；蒸汽与热水暂不计入。</string>
+
+    <string name="water_tank_settings_enable">启用水位预测</string>
+    <string name="water_tank_settings_plumbed_paused">当前为管路供水，水位预测已自动暂停</string>
+    <string name="water_tank_settings_current_label">当前估算余量</string>
+    <string name="water_tank_settings_capacity_label">满水容量</string>
+    <string name="water_tank_settings_capacity_custom">自定义</string>
+    <string name="water_tank_settings_capacity_decrease">减少满水容量</string>
+    <string name="water_tank_settings_capacity_increase">增加满水容量</string>
+    <string name="water_tank_settings_filter_hint">检测到已装滤芯，可按实际可用水量微调（如 1600 mL）</string>
+    <string name="water_tank_settings_threshold_label">低水位预警</string>
+    <string name="water_tank_settings_threshold_off">关闭</string>
+    <string name="water_tank_settings_threshold_volume">约 %1$s</string>
+
+    <string name="device_hub_coffee_param_water_tank">水箱余量</string>
+    <string name="water_tank_cd_open_detail">打开水箱水位详情与校准</string>
+</resources>

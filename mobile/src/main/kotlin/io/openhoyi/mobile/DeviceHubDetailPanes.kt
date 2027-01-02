@@ -1238,6 +1238,7 @@ internal class CoffeeDetailPane(
             DeviceHubV3Policy.CoffeeParamItemKey.BREW_HEATING -> R.string.device_hub_coffee_param_brew_heat
             DeviceHubV3Policy.CoffeeParamItemKey.STEAM_HEATING -> R.string.device_hub_coffee_param_steam_heat
             DeviceHubV3Policy.CoffeeParamItemKey.WATER_SUPPLY -> R.string.device_hub_coffee_param_water
+            DeviceHubV3Policy.CoffeeParamItemKey.WATER_TANK_LEVEL -> R.string.device_hub_coffee_param_water_tank
             DeviceHubV3Policy.CoffeeParamItemKey.LEVER_MODE -> R.string.device_hub_coffee_param_lever_mode
             DeviceHubV3Policy.CoffeeParamItemKey.RUN_MODE -> R.string.device_hub_coffee_param_run_mode
             DeviceHubV3Policy.CoffeeParamItemKey.LIGHTING -> R.string.device_hub_coffee_param_light
@@ -1252,6 +1253,7 @@ internal class CoffeeDetailPane(
         is DeviceHubV3Policy.CoffeeParamValue.TenthsCelsius -> "${value.tenths / 10.0} °C"
         is DeviceHubV3Policy.CoffeeParamValue.Toggle -> host.getString(if (value.enabled) R.string.setting_on else R.string.setting_off)
         is DeviceHubV3Policy.CoffeeParamValue.WaterSupply -> host.getString(if (value.piped) R.string.setting_water_piped else R.string.setting_water_tank)
+        is DeviceHubV3Policy.CoffeeParamValue.WaterTankLevel -> value.summary
         is DeviceHubV3Policy.CoffeeParamValue.LeverMode -> host.getString(
             when (value.mode) {
                 DeviceHubV3Policy.CoffeeLeverModeValue.PRESSURE_CONSTANT -> R.string.device_hub_coffee_mode_pressure_constant
@@ -1392,7 +1394,21 @@ internal class CoffeeDetailPane(
 
         // Structured inline active machine parameters (no modal dialog)
         val reported = snapshot?.settings
-        val readback = DeviceHubV3Policy.coffeeReadbackSnapshot(reported.takeIf { ready })
+        val waterTankDisplay = service?.waterTankDisplayState()
+        val waterTankSummary = waterTankDisplay?.takeIf { it.visibleOnHome }?.let { display ->
+            val rec = display.record
+            when (display.visualState) {
+                WaterTankVisualState.UNCALIBRATED -> host.getString(R.string.water_tank_state_uncalibrated_short)
+                WaterTankVisualState.EMPTY -> host.getString(R.string.water_tank_state_empty)
+                WaterTankVisualState.TAIL_WATER_C16 -> host.getString(R.string.water_tank_state_tail_water)
+                else -> host.getString(
+                    R.string.water_tank_state_approx_percent,
+                    WaterTankFormatter.formatHonestVolume(rec.remainingTenthsMl),
+                    rec.percentInt,
+                )
+            }
+        }
+        val readback = DeviceHubV3Policy.coffeeReadbackSnapshot(reported.takeIf { ready }, waterTankSummary)
         renderParamsCard(readback)
 
         // Flat maintenance details

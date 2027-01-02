@@ -52,6 +52,8 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     private data class ScheduleCard(val heading: TextView, val period: TextView, var enabled: Boolean = false)
     private var wideScheduleTiles = false
     private var machineModes:MachineModeControls?=null
+    private var waterTankSettingsCard: WaterTankSettingsCard? = null
+    private var waterTankDetailDialog: WaterTankDetailDialog? = null
     private var documentMode = false
     var statusChanged: (String) -> Unit = {}
     var cupCountChanged: (String) -> Unit = {}
@@ -335,6 +337,11 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
             confirm(MachineSettingChange.RunMode(it))
         }
         controlButtons += listOf(brewHeatingButton, steamHeatingButton, lightButton, waterSupplyButton, runModeButton)
+        if (!documentMode) {
+            waterTankSettingsCard = WaterTankSettingsCard(host, visual, ::openWaterTankDetail).also { card ->
+                functionsSection.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            }
+        }
         val standbyCard = card(standbySection, getString(R.string.machine_settings_standby_title))
         val standbyDelay = action(standbyCard, getString(R.string.machine_settings_standby_delay_set)) { chooseStandbyDelay() }
         standbyDelayButton = standbyDelay
@@ -569,6 +576,9 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
                     targetRows.forEach { it.alignTabletQuantities(tablet) }
                     machineModes?.setWidePanel(split)
                 }).apply { tag = "settings/machine/main-columns" })
+            waterTankSettingsCard = WaterTankSettingsCard(host, visual, ::openWaterTankDetail).also { card ->
+                body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            }
             body.addView(queueBannerView.root, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             (settings.parent as? android.view.ViewGroup)?.removeView(settings)
             body.addView(settings)
@@ -677,6 +687,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
     }
     fun stop() {
         dialogs.forEach { it.dismiss() }; dialogs.clear()
+        waterTankDetailDialog?.dialog?.dismiss(); waterTankDetailDialog = null
         visible = false
         handler.removeCallbacks(refresh)
         release()
@@ -976,6 +987,7 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         status(waterSupplyButton,R.string.machine_settings_supply_label,if(snapshot.settings?.flags?.and(0x02)==0x02)R.string.setting_water_piped else R.string.setting_water_tank,R.string.setting_water_supply_status)
         status(runModeButton,R.string.machine_settings_run_mode_label,if(snapshot.settings?.flags?.and(0x04)==0x04)R.string.setting_run_studio else R.string.setting_run_cafe,R.string.setting_run_mode_status)
         machineModes?.render(service)
+        waterTankSettingsCard?.render(service)
         if (sleepScheduleButton is HoyiSwitch) {
             val switchControl = sleepScheduleButton as HoyiSwitch
             val recovery = owner?.settingWriteState == SettingsWriteTracker.State.UNKNOWN &&
@@ -1001,6 +1013,19 @@ internal class MachineSettingsControls(private val host: ThemedActivity, supplie
         change is MachineSettingChange.StandbyDelay ||
             change is MachineSettingChange.StandbyTemperature ||
             change is MachineSettingChange.SleepScheduleEnabled
+
+    private fun openWaterTankDetail(address: String) {
+        if (waterTankDetailDialog?.dialog?.isShowing == true) return
+        val store = (host.application as MobileApplication).waterTankStore
+        waterTankDetailDialog = WaterTankDetailDialog(
+            activity = host,
+            address = address,
+            store = store,
+            liveStateProvider = { service?.waterTankDisplayState() },
+            onOpenCapacitySettings = { /* Already on machine settings */ },
+            onDismissed = { waterTankDetailDialog = null; render() },
+        )
+    }
 
     private fun showBlockedBanner(message: String) {
         transientBlockedBanner = message

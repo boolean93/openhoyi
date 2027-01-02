@@ -12,6 +12,7 @@ internal class MachineModeControls(context: Context, private val submit: (Machin
         this(context, submit, settingsPanel)
     private var rendering = false
     private var widePanel = false
+    internal var bentoFillRow = false
     private val light = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK !=
         android.content.res.Configuration.UI_MODE_NIGHT_YES
     fun setWidePanel(wide: Boolean) {
@@ -115,13 +116,14 @@ internal class MachineModeControls(context: Context, private val submit: (Machin
         logic.layoutParams.width = logic.requiredWidth()
         mode.measure(MeasureSpec.makeMeasureSpec(mode.requiredWidth(), MeasureSpec.EXACTLY), free)
         logic.measure(MeasureSpec.makeMeasureSpec(logic.requiredWidth(), MeasureSpec.EXACTLY), free)
+        val gapDp = if (bentoFillRow) 8 else 12
         val vertical = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
-            mode.measuredWidth + logic.measuredWidth + dp(12) > available
+            mode.measuredWidth + logic.measuredWidth + dp(gapDp) > available
         row.orientation = if (vertical) VERTICAL else HORIZONTAL
-        (logic.layoutParams as LayoutParams).apply { marginStart = if (vertical) 0 else dp(12) }
-        if (settingsPanel) {
+        (logic.layoutParams as LayoutParams).apply { marginStart = if (vertical) 0 else dp(gapDp) }
+        if (settingsPanel || bentoFillRow) {
             val equal = !vertical && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
-                maxOf(mode.requiredWidth(), logic.requiredWidth()) * 2 + dp(12) <= available
+                maxOf(mode.requiredWidth(), logic.requiredWidth()) * 2 + dp(gapDp) <= available
             listOf(mode, logic).forEach { choice ->
                 (choice.layoutParams as LayoutParams).apply {
                     width = if (equal) 0 else choice.requiredWidth()

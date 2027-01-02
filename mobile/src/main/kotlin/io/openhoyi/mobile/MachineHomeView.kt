@@ -325,15 +325,16 @@ internal class MachineHomeView(
             (innerWidth - dp(budget.image + budget.imageGap)).coerceAtLeast(0)
         val cardWidth = if (stackCards) boilerWidth else
             ((boilerWidth - dp(budget.cardGap) * (boilers.childCount - 1)) / boilers.childCount.coerceAtLeast(1)).coerceAtLeast(0)
+        val studioCardPad = if (studio) dp(if (compactStudioLandscape) 2 else 4) else dp(budget.cardPadding)
+        val studioBoilerGap = dp(if (studio && !compactStudioLandscape) 12 else budget.cardGap)
         var naturalCardHeight = 0
         for (index in 0 until boilers.childCount) {
             val card = boilers.getChildAt(index)
-            val cardPad = if (studio) dp(if (compactStudioLandscape) 2 else 4) else dp(budget.cardPadding)
-            card.setPadding(cardPad, card.paddingTop, cardPad, card.paddingBottom)
+            card.setPadding(studioCardPad, card.paddingTop, studioCardPad, card.paddingBottom)
             (card.layoutParams as LayoutParams).apply {
                 this.width = if (stackCards) -1 else 0
                 weight = if (stackCards) 0f else 1f
-                marginStart = if (!stackCards && index > 0) dp(if (studio && !compactStudioLandscape) 12 else budget.cardGap) else 0
+                marginStart = if (!stackCards && index > 0) studioBoilerGap else 0
                 topMargin = if (stackCards && index > 0) dp(8) else 0
                 resolveLayoutDirection(card.layoutDirection)
             }
@@ -343,6 +344,12 @@ internal class MachineHomeView(
                 else maxOf(naturalCardHeight, card.measuredHeight)
         }
         val footerHeight = studioFooter?.let { footer ->
+            if (footer is HomeStudioBentoFooter) {
+                footer.syncBoilerAlignment(
+                    outerInsetPx = studioCardPad,
+                    seamGapPx = studioCardPad * 2 + studioBoilerGap,
+                )
+            }
             footer.measure(MeasureSpec.makeMeasureSpec(boilerWidth, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
             footer.measuredHeight + dp(if (compactStudioLandscape) 6 else 12)

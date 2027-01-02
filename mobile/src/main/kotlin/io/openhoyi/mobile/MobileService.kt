@@ -151,6 +151,63 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     internal fun brewFeedbackHistoryIdFor(result: BrewFeedbackResult): String? =
         brewFeedbackHistoryId?.takeIf { brewFeedbackResult?.shotId == result.shotId }
     private val passiveShot = PassiveShotDetector()
+    private val waterTankMeter by lazy {
+        WaterTankMeter((application as MobileApplication).waterTankStore) { addr, raw, prev, dt ->
+            logs.record("water_tank.spike_rejected", mapOf(
+                "ownerId" to ownerId,
+                "address" to addr,
+                "rawTenths" to raw.toString(),
+                "prevTenths" to prev.toString(),
+                "dtMs" to dt.toString(),
+            ))
+        }
+    }
+    internal val waterTankAddress: String?
+        get() = if (mock != null) mockNearbyCoffee
+        else hub?.coffeeAddress
+            ?: recentReadyCoffeeAddress
+            ?: (application as? MobileApplication)?.waterTankStore?.lastActiveMachineAddress()
+
+    internal fun waterTankDisplayState(nowElapsedMs: Long = elapsedNow()): WaterTankDisplayState? {
+        val app = application as? MobileApplication ?: return null
+        val addr = waterTankAddress ?: return null
+        val record = app.waterTankStore.recordFor(addr)
+        val connected = snapshot.coffeeState == DeviceState.READY &&
+            (mock != null || hub?.coffeeAddress.equals(addr, ignoreCase = true))
+        val liveSettings = snapshot.settings.takeIf { connected }
+        return WaterTankPolicy.projectDisplay(
+            record = record,
+            connected = connected,
+            liveSettings = liveSettings,
+            activeC11 = waterTankMeter.activeC11,
+            activeC16 = waterTankMeter.activeC16,
+            undo = app.waterTankStore.activeUndoFor(addr),
+            nowElapsedMs = nowElapsedMs,
+        )
+    }
+
+    private fun observeMockWaterTank(nowElapsedMs: Long) {
+        if (fixtureShotEffects != null || mock == null) return
+        val hsActive = hotSwitchController?.active == true
+        snapshot.settings?.let { s ->
+            waterTankMeter.observeRawFrame(
+                address = mockNearbyCoffee,
+                generation = 1L,
+                frame = s,
+                nowElapsedMs = nowElapsedMs,
+                deferToHotSwitch = false,
+            )
+        }
+        snapshot.coffee?.let { frame ->
+            waterTankMeter.observeRawFrame(
+                address = mockNearbyCoffee,
+                generation = 1L,
+                frame = frame,
+                nowElapsedMs = nowElapsedMs,
+                deferToHotSwitch = hsActive && frame is ExtractionTelemetry,
+            )
+        }
+    }
     private val passiveScaleTare = PassiveScaleTareController()
     private val rightLeverAuto = RightLeverAutoController()
     private var passiveCurveId: String = ShotHistory.MANUAL_CURVE_ID
@@ -855,6 +912,7 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
                 handler.postDelayed(this, 200L)
                 return
             }
+            observeMockWaterTank(now)
             (snapshot.coffee as? IdleTelemetry)?.let { idle ->
                 val currentSettings = snapshot.settings
                 if (currentSettings != null && brewPreparation.observe(++idleSampleSerial,
@@ -1782,6 +1840,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             else -> Unit
         }
         if (role == DeviceRole.COFFEE && state != DeviceState.READY) {
+            if (fixtureShotEffects == null && state in setOf(DeviceState.DISCONNECTED, DeviceState.FAILED)) {
+                waterTankMeter.onDisconnected(hub?.coffeeAddress ?: recentReadyCoffeeAddress, elapsedNow())
+            }
             replacePendingPreheatFollowUp(null)
             syncPreheatBackgroundGuard(preheatActive = false)
             temperatureWrite.disconnected(settingsSampleSerial)
@@ -1829,6 +1890,20 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
     private fun onCoffeeFrame(frame: HoyiMessage) = onCoffeeFrame(frame, elapsedNow())
 
     private fun onCoffeeFrame(frame: HoyiMessage, receivedAtMs: Long) {
+        if (fixtureShotEffects == null) {
+            val wtAddr = if (mock != null) mockNearbyCoffee else hub?.coffeeAddress ?: recentReadyCoffeeAddress
+            val wtGen = if (mock != null) 1L else hub?.coffeeGeneration ?: 0L
+            val hsActive = hotSwitchController?.active == true
+            if (wtAddr != null) {
+                waterTankMeter.observeRawFrame(
+                    address = wtAddr,
+                    generation = wtGen,
+                    frame = frame,
+                    nowElapsedMs = receivedAtMs,
+                    deferToHotSwitch = hsActive && frame is ExtractionTelemetry,
+                )
+            }
+        }
         if (frame is io.openhoyi.protocol.ExtractionTelemetry && (frame.valveOpen || frame.brewWait))
             interruptUpdateInstallation()
         snapshot = when (frame) {
@@ -2603,7 +2678,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         }
         if (mock != null) {
             running = true
-            snapshot = mock.sample(elapsedNow())
+            val mockNow = elapsedNow()
+            snapshot = mock.sample(mockNow)
+            observeMockWaterTank(mockNow)
             handler.post(mockTick)
             event(ResourceMessage(R.string.service_event_mock_started), "mock.started")
             val app = application as MobileApplication
@@ -6781,6 +6858,19 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
             hs != null -> hs.projectExtractionFrame(frame, atMs)
             else -> frame
         }
+        if (fixtureShotEffects == null && hs != null && hs.active) {
+            val wtAddr = if (mock != null) mockNearbyCoffee else hub?.coffeeAddress ?: recentReadyCoffeeAddress
+            val wtGen = if (mock != null) 1L else hub?.coffeeGeneration ?: 0L
+            if (wtAddr != null) {
+                waterTankMeter.observeHotSwitchStitchedWater(
+                    address = wtAddr,
+                    generation = wtGen,
+                    stitchedWaterTenthsMl = hs.lastStitchedWaterTenths,
+                    brewWait = frame.brewWait,
+                    nowElapsedMs = atMs,
+                )
+            }
+        }
         if (hs != null && effectiveFrame != frame) {
             snapshot = snapshot.copy(coffee = effectiveFrame)
         }
@@ -7726,6 +7816,9 @@ class MobileService private constructor(detachedCore:Boolean) : Service() {
         appVisibility.unobserve(ownerId)
         finishBrewFeedback(false)
         if (isFirmwareVmActive) MockFirmwareVm.releaseDrivers()
+        if (fixtureShotEffects == null) {
+            waterTankMeter.onDisconnected(waterTankAddress, elapsedNow())
+        }
         if (passiveShot.disconnected() == PassiveShotDetector.Event.Interrupted) {
             brewWaitPassiveShotStarted = false
             passiveBrewWaitOwner = null
