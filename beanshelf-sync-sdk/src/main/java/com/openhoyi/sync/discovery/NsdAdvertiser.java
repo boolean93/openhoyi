@@ -19,9 +19,9 @@ public final class NsdAdvertiser {
     }
 
     private final NsdManager nsdManager;
-    private NsdManager.RegistrationListener registrationListener;
-    private String registeredName;
-    private boolean started;
+    NsdManager.RegistrationListener registrationListener;
+    String registeredName;
+    boolean started;
 
     public NsdAdvertiser(Context context) {
         if (context == null) throw new IllegalArgumentException("Context required");

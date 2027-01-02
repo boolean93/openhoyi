@@ -7,6 +7,7 @@ import com.openhoyi.sync.transport.TinyHttpClient;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,7 @@ public final class SyncClientEngine {
         public int serverLedgerEventsApplied;
         public int newBrewsApplied;
         public int revertedShotsApplied;
+        public int clientRevertedShotsAcked;
         public int serverNoteUpdatesApplied;
         public long committedEventSeq;
         public long committedBrewSeq;
@@ -78,6 +80,13 @@ public final class SyncClientEngine {
         );
 
         List<SyncDtos.BrewNoteUpdateDto> collectClientBrewNoteUpdates(String serverId, long sinceMs);
+
+        default List<SyncDtos.RevertedShotDto> collectClientRevertedShots(String serverId) {
+            return Collections.emptyList();
+        }
+
+        default void onClientRevertedShotsApplied(String serverId, List<String> appliedShotIds) {}
+
         void applyBrewsFromServer(
             String serverId,
             List<SyncDtos.BrewRecordDto> brews,
@@ -225,8 +234,14 @@ public final class SyncClientEngine {
             brewsReq.peerId = clientId; brewsReq.sessionId = sid; brewsReq.sinceBrewSeq = sinceBrewSeq;
             List<SyncDtos.BrewNoteUpdateDto> noteUpdates = delegate.collectClientBrewNoteUpdates(serverId, sinceMs);
             if (noteUpdates != null) brewsReq.clientNoteUpdates = noteUpdates;
+            List<SyncDtos.RevertedShotDto> clientReverts = delegate.collectClientRevertedShots(serverId);
+            if (clientReverts != null) brewsReq.clientRevertedShots = clientReverts;
             SyncDtos.SyncBrewsResponse brewsResp = SyncDtos.syncBrewsRespFromJson(
                 signedPost(host, port, SyncProtocol.PATH_SYNC_BREWS, clientId, authToken, SyncDtos.toJson(brewsReq)));
+            if (!brewsResp.appliedClientRevertShotIds.isEmpty()) {
+                delegate.onClientRevertedShotsApplied(serverId, brewsResp.appliedClientRevertShotIds);
+                report.clientRevertedShotsAcked = brewsResp.appliedClientRevertShotIds.size();
+            }
             List<String> ackedShots = new ArrayList<String>();
             List<String> ackedReverts = new ArrayList<String>();
             delegate.applyBrewsFromServer(

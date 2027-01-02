@@ -215,11 +215,36 @@ public class SyncLoopbackE2ETest {
         assertTrue(clientDelegate.appliedBrews.get(0).historicalBackfill);
         assertTrue(clientDelegate.appliedBrews.get(0).stockAlreadySettled);
         assertEquals(Integer.valueOf(5), serverDelegate.receivedClientNotes.get(0).rating);
+        assertEquals(1, report.clientRevertedShotsAcked);
+        assertEquals(1, serverDelegate.receivedClientReverts.size());
+        assertEquals("shot-client-del-1", serverDelegate.receivedClientReverts.get(0).shotId);
+        assertEquals(Collections.singletonList("shot-client-del-1"), clientDelegate.ackedClientReverts);
+        assertTrue(client.probeHello("127.0.0.1", port, "bs-cli-e2e").capabilities.contains(SyncProtocol.CAP_CLIENT_BREW_REVERT_V1));
+    }
+
+    @Test
+    public void legacyClientWithoutClientRevertedShotsRemainsFullyCompatible() throws Exception {
+        // Verify JSON without clientRevertedShots / appliedClientRevertShotIds parses cleanly to empty lists
+        JSONObject legacyReqJson = new JSONObject()
+            .put("peerId", "legacy-cli")
+            .put("sinceBrewSeq", 3L)
+            .put("clientNoteUpdates", new org.json.JSONArray());
+        SyncDtos.SyncBrewsRequest parsedReq = SyncDtos.syncBrewsReqFromJson(legacyReqJson);
+        assertTrue(parsedReq.clientRevertedShots.isEmpty());
+
+        JSONObject legacyRespJson = new JSONObject()
+            .put("brewSeq", 4L)
+            .put("brews", new org.json.JSONArray())
+            .put("revertedShots", new org.json.JSONArray())
+            .put("noteUpdatesFromServer", new org.json.JSONArray());
+        SyncDtos.SyncBrewsResponse parsedResp = SyncDtos.syncBrewsRespFromJson(legacyRespJson);
+        assertTrue(parsedResp.appliedClientRevertShotIds.isEmpty());
     }
 
     private static final class FakeServerDelegate implements SyncServerHost.SyncServerDelegate {
         final Map<String, String> tokens = new HashMap<String, String>();
         final List<SyncDtos.BrewNoteUpdateDto> receivedClientNotes = new ArrayList<SyncDtos.BrewNoteUpdateDto>();
+        final List<SyncDtos.RevertedShotDto> receivedClientReverts = new ArrayList<SyncDtos.RevertedShotDto>();
         final List<String> ackedShotIds = new ArrayList<String>();
         final List<String> ackedRevertShotIds = new ArrayList<String>();
 
@@ -298,7 +323,11 @@ public class SyncLoopbackE2ETest {
         @Override
         public SyncDtos.SyncBrewsResponse syncBrews(String clientId, SyncDtos.SyncBrewsRequest request) {
             receivedClientNotes.addAll(request.clientNoteUpdates);
+            receivedClientReverts.addAll(request.clientRevertedShots);
             SyncDtos.SyncBrewsResponse r = new SyncDtos.SyncBrewsResponse();
+            for (SyncDtos.RevertedShotDto rev : request.clientRevertedShots) {
+                if (rev != null && !rev.shotId.isEmpty()) r.appliedClientRevertShotIds.add(rev.shotId);
+            }
             r.brewSeq = 20L;
             SyncDtos.BrewRecordDto brew = new SyncDtos.BrewRecordDto();
             brew.shotId = "shot-1";
@@ -342,6 +371,7 @@ public class SyncLoopbackE2ETest {
         long committedBrewSeq;
         final List<SyncDtos.BrewRecordDto> appliedBrews = new ArrayList<SyncDtos.BrewRecordDto>();
         final List<SyncDtos.RevertedShotDto> appliedReverts = new ArrayList<SyncDtos.RevertedShotDto>();
+        final List<String> ackedClientReverts = new ArrayList<String>();
 
         @Override public String getClientAppId() { return SyncProtocol.APP_ID_BEANSHELF; }
         @Override public String getClientVersionName() { return "5.64.27"; }
@@ -406,6 +436,16 @@ public class SyncLoopbackE2ETest {
             u.taste = "莓果香气极佳";
             u.notesUpdatedAtMs = 1_766_217_900_000L;
             return Collections.singletonList(u);
+        }
+
+        @Override
+        public List<SyncDtos.RevertedShotDto> collectClientRevertedShots(String serverId) {
+            return Collections.singletonList(new SyncDtos.RevertedShotDto("shot-client-del-1", "cellar-revert:shot-client-del-1", 1_766_217_950_000L));
+        }
+
+        @Override
+        public void onClientRevertedShotsApplied(String serverId, List<String> appliedShotIds) {
+            ackedClientReverts.addAll(appliedShotIds);
         }
 
         @Override

@@ -67,7 +67,7 @@ public final class NsdDiscoverer {
     private final Queue<NsdServiceInfo> resolveQueue = new LinkedList<NsdServiceInfo>();
 
     private NsdManager.DiscoveryListener discoveryListener;
-    private Listener listener;
+    Listener listener;
     private boolean running;
     private boolean resolving;
 
@@ -160,7 +160,7 @@ public final class NsdDiscoverer {
         }
     }
 
-    private synchronized void enqueueResolve(NsdServiceInfo info) {
+    synchronized void enqueueResolve(NsdServiceInfo info) {
         if (!running) return;
         resolveQueue.offer(info);
         if (!resolving) {
@@ -168,7 +168,7 @@ public final class NsdDiscoverer {
         }
     }
 
-    private void drainNextResolveLocked() {
+    void drainNextResolveLocked() {
         if (!running || nsdManager == null) {
             resolving = false;
             return;
@@ -223,7 +223,7 @@ public final class NsdDiscoverer {
         }
     }
 
-    private void handleResolved(NsdServiceInfo info) {
+    void handleResolved(NsdServiceInfo info) {
         if (info == null) return;
         InetAddress addr = info.getHost();
         int port = info.getPort();
@@ -264,7 +264,7 @@ public final class NsdDiscoverer {
         }
     }
 
-    private void removeByServiceName(String serviceName) {
+    void removeByServiceName(String serviceName) {
         if (serviceName == null || serviceName.isEmpty()) return;
         synchronized (this) {
             String key = serviceNameToKey.remove(serviceName);
@@ -282,11 +282,11 @@ public final class NsdDiscoverer {
         mainHandler.post(() -> l.onServersChanged(snapshot));
     }
 
-    private void postError(final Listener l, final String stage, final int code) {
+    void postError(final Listener l, final String stage, final int code) {
         mainHandler.post(() -> l.onError(stage, code));
     }
 
-    private static String nn(String s) { return s == null ? "" : s; }
+    static String nn(String s) { return s == null ? "" : s; }
 
     private static String txtAttr(Map<String, byte[]> attrs, String key) {
         if (attrs == null) return "";
